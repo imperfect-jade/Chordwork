@@ -6,6 +6,8 @@
 
 ## 单 Agent 项目文件
 
+目录模式用 `node --test tests/files.test.mjs` 验证单轮授权、项目内子目录边界、忽略规则、分页、长文件、重复片段、失败读取和外部版本冲突。终端与浏览器使用同一文件服务。网页回归时，在根目录、src 与被忽略路径中放入相同关键词，授权 src「探索并改副本」，检查模型只收到 src 内允许的内容。依次调用 cw_list、cw_search、cw_read、cw_edit 和 cw_read。核对仅所选位置变化、采用前磁盘未写入、下一轮无隐式权限。窄屏复测选择根目录及取消。
+
 运行 `npm run typecheck` 后执行 `node --test tests/files.test.mjs tests/pi-tools.test.mjs`。临时项目验证路径限制、文本格式、版本冲突、CLI 文件操作与 Pi 工具循环。模型使用回环 HTTP 模拟，检查实际请求和磁盘内容。
 
 浏览器验证使用单独的临时数据目录和项目目录。使用支持工具调用的本地模拟端点，示例见 `tests/support/model.mjs` 和 `tests/files.test.mjs`。默认回显演示不主动调用工具。

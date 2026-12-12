@@ -7,6 +7,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   FolderTree,
   Lightbulb,
   PanelLeft,
@@ -342,6 +343,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             {c.files && (
               <div className="fileScope">
                 <div>
+                  {c.files.directory && (
+                    <button
+                      type="button"
+                      disabled={c.sending}
+                      title={c.files.directory.path || '项目根目录'}
+                      aria-label="移除目录授权"
+                      onClick={() => c.setFiles(undefined)}
+                    >
+                      <FolderSearch />
+                      {c.files.directory.editable ? '探索并改副本' : '只读探索'}
+                      <span>{c.files.directory.path || '项目根目录'}</span>
+                      <X />
+                    </button>
+                  )}
                   {c.files.entries.map((entry) => (
                     <button
                       type="button"
@@ -361,7 +376,10 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   ))}
                 </div>
                 <label>
-                  仅本轮向所选模型提供文件 · 最多
+                  {c.files.directory
+                    ? '本轮模型可按需读取目录及子目录'
+                    : '仅本轮向所选模型提供文件'}{' '}
+                  · 最多
                   <select
                     aria-label="本轮模型请求上限"
                     disabled={c.sending}
@@ -420,6 +438,19 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 </span>
                 <ChevronDown />
               </button>
+              {project?.status === 'ready' && !discussion && (
+                <button
+                  type="button"
+                  aria-label="探索目录"
+                  title="选择 Pi 本轮可探索的目录"
+                  className="exploreButton"
+                  disabled={!inputReady}
+                  onClick={() => viewFiles(true)}
+                >
+                  <FolderSearch />
+                  探索目录
+                </button>
+              )}
               {c.running ? (
                 <button
                   className="send"
@@ -555,7 +586,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </dl>
           <p>
             对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。
-            {project && '只向模型提供本轮选定的文件。建议须经你采用才会写入原文件。'}
+            {project &&
+              !discussion &&
+              '模型只能读取本轮授权的目录或文件。建议须经你采用才会写入原文件。'}
           </p>
         </aside>
       )}

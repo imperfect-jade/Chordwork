@@ -220,6 +220,49 @@
   gap: 7px;
   padding-bottom: 12px;
 }
+.exploreButton {
+  flex: none;
+  margin-right: auto;
+  font-size: 13px;
+  padding: 6px;
+  color: #535664;
+  gap: 6px;
+}
+.composer .picker {
+  min-width: 0;
+}
+.composer .send {
+  flex: none;
+}
+.directoryGrant {
+  display: flex;
+  gap: 10px;
+  padding: 14px 18px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  background: #faf9ff;
+}
+.directoryGrant > div {
+  flex: 1;
+  min-width: 0;
+}
+.directoryGrant strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.directoryGrant :where(strong) span {
+  color: var(--accent);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.directoryGrant small {
+  display: block;
+  margin-top: 3px;
+}
 .fileScope > div {
   display: flex;
   gap: 6px;
@@ -292,6 +335,21 @@
   background: #e2defa;
 }
 @media (max-width: 760px) {
+  .directoryGrant {
+    padding: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .directoryGrant > div {
+    flex-basis: 100%;
+  }
+  .directoryGrant button {
+    flex: 1;
+  }
+  .exploreButton {
+    font-size: 12px;
+    gap: 4px;
+  }
   .sheet.fileDialog {
     width: 100vw;
     height: 100dvh;

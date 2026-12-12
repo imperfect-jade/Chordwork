@@ -13,6 +13,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  FolderSearch,
   FolderTree,
   RefreshCw,
   Save,
@@ -132,6 +133,7 @@ export default function Files({ client, project, access, select, close }: Props)
   }
   function attach(editable: boolean) {
     if (!file || !select || dirty) return;
+    if (access?.directory && !window.confirm('改为只授权当前文件，移除本轮目录授权？')) return;
     const entries = access?.entries.filter((e) => e.path !== file.path) ?? [];
     if (entries.length >= 8) {
       setError('每轮最多选择 8 个文件，请先在输入框移除部分文件');
@@ -144,6 +146,16 @@ export default function Files({ client, project, access, select, close }: Props)
     entries.push({ path: file.path, version: file.version, editable });
     setError('');
     select({ entries, maxRequests: access?.maxRequests ?? 6 });
+  }
+  function explore(editable: boolean) {
+    if (!select || !listing || dirty || busy) return;
+    if (access?.entries.length && !window.confirm('改为授权当前目录，移除本轮逐文件选择？')) return;
+    select({
+      entries: [],
+      directory: { path: folder, editable },
+      maxRequests: access?.maxRequests ?? 10,
+    });
+    close();
   }
   return (
     <dialog
@@ -163,7 +175,7 @@ export default function Files({ client, project, access, select, close }: Props)
         {busy && <small role="status">处理中…</small>}
         {access && (
           <button type="button" className="linkButton" onClick={dismiss}>
-            返回对话 · 已选 {access.entries.length}
+            返回对话 · {access.directory ? '已选目录' : `已选 ${access.entries.length}`}
           </button>
         )}
         <button
@@ -427,13 +439,44 @@ export default function Files({ client, project, access, select, close }: Props)
               {select && (
                 <>
                   <br />
-                  本轮可选 8 个文件，共 64 KiB。发送消息后 Pi 才能读取所选副本。
+                  可逐个选择文件，也可在下方授权 Pi 自己查找。
                 </>
               )}
             </p>
           </div>
         )}
       </div>
+      {select && !results && (
+        <div className="directoryGrant">
+          <div>
+            <strong>
+              <FolderSearch />
+              本轮探索范围 <span title={folder || project.name}>{folder || '项目根目录'}</span>
+            </strong>
+            <small>
+              {dirty
+                ? '请先保存或放弃当前编辑。'
+                : '模型可按需读取此目录和子目录，跳过隐藏项和忽略项。修改须审查后写入。'}
+            </small>
+          </div>
+          <button
+            className="outline"
+            type="button"
+            disabled={busy || dirty || !listing}
+            onClick={() => explore(false)}
+          >
+            只读探索
+          </button>
+          <button
+            className="solid"
+            type="button"
+            disabled={busy || dirty || !listing}
+            onClick={() => explore(true)}
+          >
+            探索并改副本
+          </button>
+        </div>
+      )}
     </dialog>
   );
 }
