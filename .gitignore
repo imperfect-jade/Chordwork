@@ -1,0 +1,31 @@
+# Dependencies and local tool caches
+node_modules/
+.npm/
+.cache/
+.vite/
+*.tsbuildinfo
+
+# Build and test output
+dist/
+coverage/
+test-results/
+playwright-report/
+*.log
+
+# Local credentials, application state and scratch work
+.env
+.env.*
+!.env.example
+.chordwork/
+*.local
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+/tmp/
+
+# OS and editor state
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
