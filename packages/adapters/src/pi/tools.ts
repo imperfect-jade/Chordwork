@@ -22,7 +22,7 @@ export function workspaceTools(
       signal.throwIfAborted();
       result = await run(signal);
     } catch (e) {
-      if (workspace.directory && e instanceof ChatError) {
+      if (e instanceof ChatError) {
         report(e.status === 409 ? 'conflict' : [400, 403].includes(e.status) ? 'denied' : 'failed');
         throw new Error(e.message);
       }
@@ -37,58 +37,71 @@ export function workspaceTools(
     report('completed');
     return { content: [{ type: 'text' as const, text: result.text }], details: undefined };
   };
-  if (workspace.directory) return directoryTools(workspace.directory, invoke);
-
-  const name = Type.String({ description: 'Exact file ID returned by cw_list' });
-  const tools: ToolDefinition[] = [
-    defineTool({
-      name: 'cw_list',
-      label: '文件列表',
-      description: 'List authorized files by ID.',
-      parameters: Type.Object({}, { additionalProperties: false }),
-      execute: (id, _, signal) =>
-        invoke(id, 'list', signal, async () => ({ text: JSON.stringify([...files.keys()]) })),
-    }),
-    defineTool({
-      name: 'cw_read',
-      label: '读取文件',
-      description: 'Read an authorized text file.',
-      parameters: Type.Object({ name }, { additionalProperties: false }),
-      execute: (id, { name }, signal) =>
-        invoke(
-          id,
-          'read',
-          signal,
-          async (signal) => {
-            const file = files.get(name);
-            if (!file) return { error: 'denied' };
-            return { text: await file.read(signal) };
-          },
-          name,
-        ),
-    }),
-  ];
-  if ([...files.values()].some((file) => file.replace))
+  const name = Type.String({
+    minLength: 1,
+    maxLength: 4096,
+    description: 'Exact file ID returned by cw_list or cw_search',
+  });
+  const tools: ToolDefinition[] = workspace.directory
+    ? directoryTools(workspace.directory, invoke)
+    : [
+        defineTool({
+          name: 'cw_list',
+          label: '文件列表',
+          description: 'List authorized files by ID.',
+          parameters: Type.Object({}, { additionalProperties: false }),
+          execute: (id, _, signal) =>
+            invoke(id, 'list', signal, async () => ({ text: JSON.stringify([...files.keys()]) })),
+        }),
+        defineTool({
+          name: 'cw_read',
+          label: '读取文件',
+          description: 'Read an authorized text file.',
+          parameters: Type.Object({ name }, { additionalProperties: false }),
+          execute: (id, { name }, signal) =>
+            invoke(
+              id,
+              'read',
+              signal,
+              async (signal) => {
+                const file = files.get(name);
+                if (!file) return { error: 'denied' };
+                return { text: await file.read(signal) };
+              },
+              name,
+            ),
+        }),
+      ];
+  if (workspace.directory?.edit || [...files.values()].some((file) => file.replace))
     tools.push(
       defineTool({
         name: 'cw_edit',
         label: '修改副本',
-        description: 'Replace an authorized text file if its complete contents still match before.',
+        description:
+          'After cw_read, replace one exact fragment of the isolated copy. Include enough context to match once, or supply its 1-based starting line. Empty before is valid only for an empty file.',
         parameters: Type.Object(
-          { name, before: Type.String(), after: Type.String() },
+          {
+            name,
+            before: Type.String(),
+            after: Type.String(),
+            line: Type.Optional(Type.Integer({ minimum: 1 })),
+          },
           { additionalProperties: false },
         ),
         executionMode: 'sequential',
-        execute: (id, { name, before, after }, signal) =>
+        execute: (id, { name, ...patch }, signal) =>
           invoke(
             id,
             'edit',
             signal,
             async (signal) => {
-              const file = files.get(name);
-              if (!file?.replace) return { error: 'denied' };
-              const result = await file.replace({ before, after }, signal);
-              if (result !== 'applied') return { error: result };
+              if (workspace.directory?.edit) workspace.directory.edit(name, patch);
+              else {
+                const file = files.get(name);
+                if (!file?.replace) return { error: 'denied' };
+                const result = await file.replace(patch, signal);
+                if (result !== 'applied') return { error: result };
+              }
               return { text: 'Applied to isolated copy' };
             },
             name,

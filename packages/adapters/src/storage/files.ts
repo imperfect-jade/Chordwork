@@ -277,8 +277,8 @@ export class ProjectFiles {
         );
         return { entries, skipped: listing.skipped + listing.entries.length - entries.length };
       },
-      search: (folder, query, kind, signal, offset, limit) =>
-        this.search(query, kind, signal, view, folder, offset, limit),
+      search: (folder, query, kind, signal, offset, limit, snapshot) =>
+        this.search(query, kind, signal, view, folder, offset, limit, snapshot),
     };
     return view;
   }
@@ -291,6 +291,7 @@ export class ProjectFiles {
     start = '',
     offset = 0,
     limit = 200,
+    snapshot?: (file: TextFile) => TextFile,
   ): Promise<SearchResult> {
     const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
     const queue = [start];
@@ -324,6 +325,7 @@ export class ProjectFiles {
           let file: TextFile;
           try {
             file = source.read(path);
+            if (snapshot) file = snapshot(file);
           } catch (e) {
             if (e instanceof ChatError && [403, 404, 413, 415].includes(e.status)) {
               result.skipped++;

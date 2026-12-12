@@ -1,5 +1,5 @@
 import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
-import { type FileTask, prepareCopies } from './copies.js';
+import { type FileTask, prepareCopies, prepareDirectory } from './copies.js';
 import { ChatError } from './error.js';
 import type { AgentSession } from './runtime.js';
 import type { ProjectSource } from './workspace.js';
@@ -99,11 +99,11 @@ export class Conversations {
         throw new ChatError(400, '仅普通项目对话支持授权文件副本');
       const source = this.source(project);
       task = input.files.directory
-        ? {
-            workspace: { files: new Map(), directory: source.forAgent(input.files.directory.path) },
-            maxRequests: input.files.maxRequests,
-            changes: () => [],
-          }
+        ? prepareDirectory(
+            source.forAgent(input.files.directory.path),
+            input.files.directory.editable,
+            input.files.maxRequests,
+          )
         : prepareCopies(input.files, (path) => source.read(path));
     }
     const { history, omitted } = selectContext(saved?.turns ?? []);

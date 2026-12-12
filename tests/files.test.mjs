@@ -552,3 +552,105 @@ test('directory results can be paged without sending whole files or listings', a
   assert.ok(result(5).next > 1);
   assert.doesNotMatch(JSON.stringify(requests), /END_OF_FILE/);
 });
+
+test('directory patch requires a read, rejects ambiguous matches and reuses the edited copy', async (t) => {
+  const name = 'src/render.ts';
+  const args = { name, before: 'size = 512', after: 'size = 1024' };
+  const steps = [
+    { tool: 'cw_edit', args },
+    { tool: 'cw_read', args: { name, start: 9001, count: 3 } },
+    { tool: 'cw_edit', args },
+    { tool: 'cw_edit', args: { ...args, line: 9003 } },
+    { tool: 'cw_search', args: { query: 'size = 1024', kind: 'text' } },
+    { tool: 'cw_read', args: { name, start: 9001, count: 3 } },
+    { tool: 'cw_edit', args: { name, before: 'size = 1024', after: 'size = 2048' } },
+    { parts: ['等待审查'] },
+  ];
+  const { dir, requests, run, cli, id } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    'src',
+    true,
+  );
+  const original = `\uFEFF${'// untouched\r\n'.repeat(9000)}let size = 512;\r\n// shadow\r\nlet size = 512;\r\n`;
+  const disk = join(dir, 'render.ts');
+  writeFileSync(disk, original);
+  const turn = await run();
+  assert.equal(turn.status, 'completed');
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['denied', 'completed', 'conflict', 'completed', 'completed', 'completed', 'completed'],
+  );
+  assert.deepEqual(
+    JSON.parse(requests[5].body.messages.at(-1).content).hits.map((h) => h.line),
+    [9003],
+  );
+  assert.equal(
+    JSON.parse(requests[6].body.messages.at(-1).content).text,
+    'let size = 512;\n// shadow\nlet size = 1024;',
+  );
+  assert.doesNotMatch(JSON.stringify(requests), /untouched/);
+  assert.equal(readFileSync(disk, 'utf8'), original);
+  assert.equal(turn.changes.length, 1);
+  const [change] = turn.changes;
+  await cli.saveFile(id, change.path, change.text, change.version);
+  assert.equal(
+    readFileSync(disk, 'utf8'),
+    original.replace('shadow\r\nlet size = 512', 'shadow\r\nlet size = 2048'),
+  );
+});
+
+test('directory patch conflicts if the file changes between read and edit', async (t) => {
+  const name = 'src/a.ts';
+  const { dir, run } = await directoryTurn(
+    t,
+    (_, n) => {
+      if (n === 1) return { tool: 'cw_read', args: { name } };
+      if (n === 2) {
+        writeFileSync(join(dir, 'a.ts'), 'external\nsize=1');
+        return { tool: 'cw_edit', args: { name, before: 'size=1', after: 'size=2' } };
+      }
+      return { parts: ['已变化'] };
+    },
+    'src',
+    true,
+  );
+  writeFileSync(join(dir, 'a.ts'), 'size=1');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['completed', 'conflict'],
+  );
+  assert.deepEqual(turn.changes, []);
+  assert.equal(readFileSync(join(dir, 'a.ts'), 'utf8'), 'external\nsize=1');
+});
+
+test('selected file patch preserves surrounding lines and literal replacement syntax', async (t) => {
+  const name = 'src/f.txt';
+  const { web, input, run, id } = await directoryTurn(t, (_, n) =>
+    n === 1
+      ? { tool: 'cw_edit', args: { name, before: 'old', after: '$& new' } }
+      : { parts: ['ok'] },
+  );
+  const { version } = await web.saveFile(id, name, 'keep\nold\nkeep\n', null);
+  input.files = { entries: [{ path: name, editable: true, version }], maxRequests: 2 };
+  const turn = await run();
+  assert.deepEqual(turn.changes, [{ path: name, version, text: 'keep\n$& new\nkeep\n' }]);
+});
+
+test('an out-of-range directory read cannot unlock an edit', async (t) => {
+  const name = 'src/module.ts';
+  const steps = [
+    { tool: 'cw_read', args: { name, start: 90 } },
+    { tool: 'cw_edit', args: { name, before: 'x', after: 'y' } },
+    { parts: ['ok'] },
+  ];
+  const { dir, run } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
+  writeFileSync(join(dir, 'module.ts'), 'x');
+  const turn = await run();
+  assert.deepEqual(turn.changes, []);
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['failed', 'denied'],
+  );
+});

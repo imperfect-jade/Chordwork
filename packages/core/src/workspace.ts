@@ -1,4 +1,5 @@
 import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
+import type { readSlice } from './lines.js';
 
 /** The host restricts every operation to a single project subtree. No disk writes. */
 export interface DirectorySource {
@@ -12,7 +13,14 @@ export interface DirectorySource {
     signal: AbortSignal,
     offset: number,
     limit: number,
+    view?: (file: TextFile) => TextFile,
   ): Promise<SearchResult>;
+}
+
+export interface TextEdit {
+  before: string;
+  after: string;
+  line?: number | undefined;
 }
 
 export interface ProjectSource {
@@ -24,14 +32,15 @@ export interface ProjectSource {
 export interface WorkspaceFile {
   read(signal: AbortSignal): Promise<string>;
   /** Host checks authorization and the current baseline immediately before applying a change. */
-  replace?(
-    change: { before: string; after: string },
-    signal: AbortSignal,
-  ): Promise<'applied' | 'denied' | 'conflict'>;
+  replace?(change: TextEdit, signal: AbortSignal): Promise<'applied' | 'denied' | 'conflict'>;
+}
+export interface DirectoryWorkspace extends Pick<DirectorySource, 'path' | 'list' | 'search'> {
+  read(path: string, start: number, count: number, column: number): ReturnType<typeof readSlice>;
+  edit?(name: string, patch: TextEdit): void;
 }
 export interface TaskWorkspace {
   files: ReadonlyMap<string, WorkspaceFile>;
-  directory?: DirectorySource;
+  directory?: DirectoryWorkspace;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
 }

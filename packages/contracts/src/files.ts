@@ -9,9 +9,7 @@ export const fileAccessSchema = z
       .array(z.strictObject({ path, version: fileVersion, editable: z.boolean() }))
       .max(8)
       .default([]),
-    directory: z
-      .strictObject({ path: z.string().max(4096), editable: z.literal(false) })
-      .optional(),
+    directory: z.strictObject({ path: z.string().max(4096), editable: z.boolean() }).optional(),
     maxRequests: z.int().min(1).max(12),
   })
   .refine(({ entries, directory }) => (directory ? entries.length === 0 : entries.length > 0));

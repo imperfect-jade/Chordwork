@@ -39,7 +39,7 @@ const Message = memo(function Message({
             <details className="fileTrace">
               <summary>
                 {turn.files.directory
-                  ? `只读目录 · ${turn.files.directory.path || '项目根目录'}`
+                  ? `${turn.files.directory.editable ? '目录可改副本' : '只读目录'} · ${turn.files.directory.path || '项目根目录'}`
                   : `${turn.files.entries.length} 个文件`}{' '}
                 · {turn.tools?.length ?? 0} 次工具操作
               </summary>

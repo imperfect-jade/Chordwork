@@ -1,4 +1,4 @@
-import type { DirectorySource, ToolEvent } from '@chordwork/core';
+import type { DirectoryWorkspace, ToolEvent } from '@chordwork/core';
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
@@ -35,48 +35,7 @@ function json(value: unknown) {
   return { text: JSON.stringify(value) };
 }
 
-function readSlice(text: string, start: number, count: number, column: number) {
-  const lines = text.split('\n');
-  const first = lines[start - 1];
-  if (first === undefined || column > first.length + 1)
-    return { error: 'outside file', total: lines.length };
-  const selected = lines.slice(start - 1, start - 1 + count);
-  selected[0] = first.slice(column - 1);
-  const block = selected.join('\n');
-  const limit = 8192;
-  if (block.length > limit) {
-    const boundary = block.lastIndexOf('\n', limit);
-    if (boundary >= 0) {
-      const part = block.slice(0, boundary);
-      return {
-        start,
-        column,
-        text: part,
-        next: start + part.split('\n').length,
-        total: lines.length,
-      };
-    }
-    const end = /[\uD800-\uDBFF]/.test(block.charAt(limit - 1)) ? limit - 1 : limit;
-    return {
-      start,
-      column,
-      text: block.slice(0, end),
-      next: start,
-      nextColumn: column + end,
-      total: lines.length,
-    };
-  }
-  const next = start + selected.length;
-  return {
-    start,
-    column,
-    text: block,
-    next: next <= lines.length ? next : undefined,
-    total: lines.length,
-  };
-}
-
-export function directoryTools(source: DirectorySource, invoke: Invoke): ToolDefinition[] {
+export function directoryTools(source: DirectoryWorkspace, invoke: Invoke): ToolDefinition[] {
   function resolve(path?: string) {
     return !path || path === '.' ? source.path : path;
   }
@@ -162,8 +121,7 @@ export function directoryTools(source: DirectorySource, invoke: Invoke): ToolDef
           'read',
           signal,
           async () => {
-            const file = source.read(name);
-            return json(readSlice(file.text, start, count, column));
+            return json(source.read(name, start, count, column));
           },
           name,
         ),
