@@ -1,4 +1,4 @@
-import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
+import type { Listing, TextFile } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 // Relative to the registered project, even when a turn is scoped to a subdirectory.
@@ -21,19 +21,18 @@ export interface WritableFiles {
   save(path: string, text: string, version: string | null): TextFile;
 }
 
+/** Host-only location for Pi. The model receives authorized relative paths only. */
+export interface SearchTarget {
+  root: string;
+  allows(relative: string, directory: boolean): boolean;
+}
+
 /** Operations resolve under the authorized root, including at the point of write. */
 export interface DirectorySource extends WritableFiles {
   path: string;
   checkNew(path: string): void;
   list(path: string): Promise<Listing>;
-  search(
-    path: string,
-    query: string,
-    kind: 'path' | 'text' | 'glob',
-    signal: AbortSignal,
-    offset: number,
-    limit: number,
-  ): Promise<SearchResult>;
+  searchTarget(path: string, allowFile: boolean): SearchTarget;
 }
 
 /** Full snapshots. The Harness computes the patch before submitting it to the host. */
@@ -56,7 +55,8 @@ export interface WorkspaceFile {
     signal: AbortSignal,
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
-export interface DirectoryWorkspace extends Pick<DirectorySource, 'path' | 'list' | 'search'> {
+export interface DirectoryWorkspace
+  extends Pick<DirectorySource, 'path' | 'list' | 'searchTarget'> {
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
 }

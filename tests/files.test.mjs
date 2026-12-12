@@ -137,7 +137,7 @@ test('UTF-8 edits compare raw versions, preserve BOM, CRLF and mode, and never c
   assert.equal(writes.filter((w) => w.status === 'fulfilled').length, 1);
   assert.equal(writes.find((w) => w.status === 'rejected').reason.status, 409);
 });
-test('literal project search distinguishes paths, reports skipped content and avoids links', async (t) => {
+test('Pi powers literal project search and omits app data and links', async (t) => {
   const { web, id, dir, root, home } = await setup(t);
   writeFileSync(join(root, 'index.ts'), 'header\nfoo[1] bar\n');
   writeFileSync(join(dir, 'index.ts'), 'FoO[1] baz\n');
@@ -146,6 +146,10 @@ test('literal project search distinguishes paths, reports skipped content and av
   writeFileSync(join(dir, 'large'), 'x'.repeat(1024 * 1024 + 1));
   symlinkSync(home, join(dir, 'loop'), 'junction');
   writeFileSync(join(root, '.env'), 'foo[1]');
+  writeFileSync(join(root, '.ignore'), '.env\n');
+  writeFileSync(join(root, 'private/internal.txt'), 'foo[1]');
+  writeFileSync(join(home, 'outside.txt'), 'foo[1]');
+  linkSync(join(home, 'outside.txt'), join(root, 'alias.txt'));
   assert.deepEqual((await web.searchFiles(id, 'INDEX', 'path')).hits.map((h) => h.path).sort(), [
     'index.ts',
     'src/index.ts',
@@ -156,11 +160,41 @@ test('literal project search distinguishes paths, reports skipped content and av
     ['src/index.ts', 1],
   ]);
   assert.equal(result.incomplete, false);
-  assert.ok(result.skipped >= 3);
+  assert.ok(result.skipped >= 2);
+  assert.deepEqual((await web.searchFiles(id, 'internal.txt', 'path')).hits, []);
+  const named = 'src/场景-1- demo[2].ts';
+  writeFileSync(join(root, named), 'header\npriority:42: ok');
+  assert.deepEqual((await web.searchFiles(id, '[2]', 'path')).hits, [{ path: named }]);
+  assert.deepEqual((await web.searchFiles(id, 'priority', 'text')).hits, [
+    { path: named, line: 2, excerpt: 'priority:42: ok' },
+  ]);
   for (const path of ['src/binary', 'src/invalid', 'src/large'])
     await assert.rejects(web.readFile(id, path), (e) => e.status === 413 || e.status === 415);
   assert.deepEqual((await web.index()).chats, []);
 });
+test('offline searches report missing Pi binaries without falling back to a host scan', async (t) => {
+  const { root, home, dir } = await setup(t);
+  writeFileSync(join(dir, 'sample.ts'), 'fixture');
+  // A separate process keeps PATH and Pi discovery isolated from other test cases.
+  const probe = `
+    import assert from 'node:assert/strict';
+    import { localFolders, ProjectFiles } from '@chordwork/adapters';
+    process.env.PATH = process.argv[1];
+    const files = new ProjectFiles(localFolders.bind(process.argv[1], false, []), ':memory:');
+    for (const [kind, binary] of [['path', 'fd'], ['text', 'rg']]) {
+      const request = { action: 'search', kind, query: kind === 'path' ? 'sample' : 'fixture' };
+      await assert.rejects(files.execute(request, new AbortController().signal),
+        error => error.status === 503 && error.message.includes(binary));
+    }
+  `;
+  const child = execFile(process.execPath, ['--input-type=module', '-e', probe, root], {
+    env: { ...process.env, PI_CODING_AGENT_DIR: home, PI_OFFLINE: '1' },
+    windowsHide: true,
+  });
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 0);
+});
+
 test('a replaced project root suspends file access even when an identical name reappears', async (t) => {
   const { web, id, root } = await setup(t);
   const nested = join(root, 'src');
@@ -435,7 +469,10 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
     { tool: 'ls', args: {} },
     { tool: 'ls', args: { path: 'src/render' } },
     { tool: 'find', args: { pattern: '**/settings.ts' } },
-    { tool: 'cw_search', args: { query: 'shadowSize', kind: 'text', path: 'src/render' } },
+    {
+      tool: 'grep',
+      args: { pattern: 'SHADOW(size|width)', path: 'src/render', ignoreCase: true, glob: '*.ts' },
+    },
     { tool: 'read', args: { path: 'src/render/settings.ts', offset: 260, limit: 2 } },
     { parts: ['定位成功'] },
   ];
@@ -457,10 +494,7 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
   assert.equal(result(1), 'render/\nsettings.ts');
   assert.equal(result(2), 'settings.ts');
   assert.deepEqual(result(3).split('\n').sort(), ['render/settings.ts', 'settings.ts']);
-  assert.deepEqual(
-    JSON.parse(result(4)).hits.map((h) => [h.path, h.line]),
-    [['src/render/settings.ts', 261]],
-  );
+  assert.equal(result(4), 'settings.ts:261: const shadowSize = 512;');
   assert.ok(result(5).startsWith('// 阴影\nconst shadowSize = 512;'));
   assert.match(result(5), /offset=262/);
   assert.doesNotMatch(JSON.stringify(requests), /not requested|outside scope|shadowSize = 123/);
@@ -473,7 +507,7 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
 test('directory grants still exclude other paths, links and private application data', async (t) => {
   const denied = ['README.md', 'src/../README.md', 'src2/wrong', 'src/jump/file'];
   const steps = [
-    { tool: 'cw_search', args: { query: 'token', kind: 'text' } },
+    { tool: 'grep', args: { pattern: 'token', ignoreCase: true } },
     ...denied.map((name) => ({ tool: 'read', args: { path: name } })),
     { tool: 'ls', args: { path: 'src2' } },
     { parts: ['done'] },
@@ -500,12 +534,45 @@ test('directory grants still exclude other paths, links and private application 
   assert.equal(requests.length, steps.length);
 });
 
+test('Pi native searches enforce scoped roots and exclude private data from model output', async (t) => {
+  const steps = [
+    { tool: 'find', args: { pattern: '*.txt' } },
+    { tool: 'grep', args: { pattern: 'fixture', context: 1 } },
+    { tool: 'grep', args: { pattern: 'fixture', path: 'private' } },
+    { tool: 'find', args: { pattern: '*', path: '../' } },
+    { tool: 'grep', args: { pattern: 'fixture', path: 'link' } },
+    { tool: 'grep', args: { pattern: 'fixture', path: 'alias.txt' } },
+    { parts: ['done'] },
+  ];
+  const { root, dir, home, requests, run } = await directoryTurn(t, (_, n) => steps[n - 1], '');
+  writeFileSync(join(dir, 'show.txt'), 'visible\nfixture\nok');
+  writeFileSync(join(root, 'private/internal.txt'), 'private_marker\nfixture_private');
+  writeFileSync(join(home, 'outside.txt'), 'fixture_outside');
+  linkSync(join(home, 'outside.txt'), join(root, 'alias.txt'));
+  symlinkSync(home, join(root, 'link'), 'junction');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'completed', 'denied', 'denied', 'denied', 'denied'],
+  );
+  assert.equal(requests[1].body.messages.at(-1).content, 'src/show.txt');
+  assert.equal(
+    requests[2].body.messages.at(-1).content,
+    'src/show.txt-1- visible\nsrc/show.txt:2: fixture\nsrc/show.txt-3- ok',
+  );
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /private_marker|fixture_private|fixture_outside|internal\.txt/,
+  );
+  assert.ok(!JSON.stringify(requests).includes(JSON.stringify(root).slice(1, -1)));
+});
+
 test('Pi lists dotfiles, finds hidden config and edits ignored paths without exposing them in searches', async (t) => {
   const path = 'src/build/result.ts';
   const steps = [
     { tool: 'ls', args: {} },
     { tool: 'find', args: { pattern: '*.yml' } },
-    { tool: 'cw_search', args: { kind: 'text', query: 'fixture' } },
+    { tool: 'grep', args: { pattern: 'fixture' } },
     { tool: 'read', args: { path: 'src/.gitignore' } },
     { tool: 'read', args: { path: 'src/.env.example' } },
     { tool: 'read', args: { path: 'src/local.ts' } },
@@ -520,12 +587,13 @@ test('Pi lists dotfiles, finds hidden config and edits ignored paths without exp
     'src',
     true,
   );
+  mkdirSync(join(root, '.git'));
   mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
   mkdirSync(join(dir, '.vscode'));
   mkdirSync(join(dir, 'build'));
   for (const [name, content] of Object.entries({
     '.gitignore': 'src/local.ts\n',
-    'src/.gitignore': 'skip.yml\n',
+    'src/.gitignore': 'skip.yml\n.env\nbuild/\n',
     'src/.env.example': 'fixture_template',
     'src/.env': 'fixture_secret',
     'src/.github/workflows/ci.yml': 'fixture_ci',
@@ -542,8 +610,9 @@ test('Pi lists dotfiles, finds hidden config and edits ignored paths without exp
   assert.equal(result(2), '.github/workflows/ci.yml');
   const expected = ['src/.env.example', 'src/.github/workflows/ci.yml'];
   assert.deepEqual(
-    JSON.parse(result(3))
-      .hits.map((h) => h.path)
+    result(3)
+      .split('\n')
+      .map((line) => `src/${line.split(':')[0]}`)
       .sort(),
     expected,
   );
@@ -551,7 +620,7 @@ test('Pi lists dotfiles, finds hidden config and edits ignored paths without exp
     (await web.searchFiles(id, 'fixture', 'text')).hits.map((h) => h.path).sort(),
     expected,
   );
-  assert.equal(result(4), 'skip.yml\n');
+  assert.equal(result(4), 'skip.yml\n.env\nbuild/\n');
   assert.equal(result(5), 'fixture_template');
   assert.equal(result(6), 'fixture_local');
   assert.equal(result(7), 'fixture_previous');
@@ -641,8 +710,8 @@ test('directory results can be paged without sending whole files or listings', a
   const steps = [
     { tool: 'ls', args: { limit: 2 } },
     { tool: 'ls', args: { offset: 2, limit: 2 } },
-    { tool: 'cw_search', args: { kind: 'text', query: 'match', limit: 2 } },
-    { tool: 'cw_search', args: { kind: 'text', query: 'match', offset: 2, limit: 2 } },
+    { tool: 'grep', args: { pattern: 'match', limit: 2 } },
+    { tool: 'grep', args: { pattern: 'match', path: 'src/c.ts', context: 1 } },
     { tool: 'read', args: { path: 'src/c.ts' } },
     { parts: ['ok'] },
   ];
@@ -651,15 +720,12 @@ test('directory results can be paged without sending whole files or listings', a
     writeFileSync(join(dir, `${name}.ts`), `match\n${'// content\n'.repeat(9000)}END_OF_FILE`);
   const turn = await run();
   assert.equal(turn.status, 'completed');
-  const result = (n) => JSON.parse(requests[n].body.messages.at(-1).content);
+  const result = (n) => requests[n].body.messages.at(-1).content;
   assert.match(requests[1].body.messages.at(-1).content, /a\.ts\nb\.ts/);
   assert.doesNotMatch(requests[1].body.messages.at(-1).content, /c\.ts/);
   assert.equal(requests[2].body.messages.at(-1).content, 'c.ts');
-  assert.equal(result(3).next, 2);
-  assert.deepEqual(
-    result(4).hits.map((e) => e.path),
-    ['src/c.ts'],
-  );
+  assert.match(result(3), /2 matches limit reached/);
+  assert.equal(result(4), 'c.ts:1: match\nc.ts-2- // content');
   assert.match(requests[5].body.messages.at(-1).content, /offset=\d+/);
   assert.doesNotMatch(JSON.stringify(requests), /END_OF_FILE/);
 });
@@ -678,7 +744,7 @@ test('directory patch requires a read, rejects ambiguous matches and rereads the
         edits: [{ oldText: '// shadow\nlet size = 512', newText: '// shadow\nlet size = 1024' }],
       },
     },
-    { tool: 'cw_search', args: { query: 'size = 1024', kind: 'text' } },
+    { tool: 'grep', args: { pattern: 'size = 1024', literal: true } },
     { tool: 'read', args: { path: name, offset: 9001, limit: 3 } },
     {
       tool: 'edit',
@@ -696,10 +762,7 @@ test('directory patch requires a read, rejects ambiguous matches and rereads the
     turn.tools.map((t) => t.state),
     ['denied', 'completed', 'conflict', 'completed', 'completed', 'completed', 'completed'],
   );
-  assert.deepEqual(
-    JSON.parse(requests[5].body.messages.at(-1).content).hits.map((h) => h.line),
-    [9003],
-  );
+  assert.equal(requests[5].body.messages.at(-1).content, 'render.ts:9003: let size = 1024;');
   assert.equal(
     requests[6].body.messages.at(-1).content.split('\n\n[')[0],
     'let size = 512;\n// shadow\nlet size = 1024;',
@@ -829,7 +892,7 @@ test('Pi writes a new file visible to ls, find, text search, read, edit and CLI 
     { tool: 'write', args: { path, content: 'const shadowSize = 512;\n' } },
     { tool: 'ls', args: {} },
     { tool: 'find', args: { pattern: '*.ts' } },
-    { tool: 'cw_search', args: { kind: 'text', query: 'shadowSize' } },
+    { tool: 'grep', args: { pattern: 'shadowSize' } },
     { tool: 'read', args: { path } },
     { tool: 'edit', args: { path, edits: [{ oldText: '512', newText: '1024' }] } },
     { tool: 'read', args: { path } },
@@ -851,7 +914,7 @@ test('Pi writes a new file visible to ls, find, text search, read, edit and CLI 
   const result = (n) => requests[n].body.messages.at(-1).content;
   assert.equal(result(2), '阴影.ts');
   assert.equal(result(3), '阴影.ts');
-  assert.equal(JSON.parse(result(4)).hits[0].path, path);
+  assert.equal(result(4), '阴影.ts:1: const shadowSize = 512;');
   assert.equal(result(5), 'const shadowSize = 512;\n');
   const text = 'const shadowSize = 1024;\n';
   assert.equal(result(7), text);
@@ -929,8 +992,8 @@ test('read-only directories expose neither edit nor write', async (t) => {
   const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
   const turn = await run();
   assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
-    'cw_search',
     'find',
+    'grep',
     'ls',
     'read',
   ]);

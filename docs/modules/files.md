@@ -9,7 +9,7 @@
 | action | 输入与行为 |
 | --- | --- |
 | list | path 为空表示根目录。列出当前一层，含点文件和忽略项。目录优先，返回过滤数量。只读元数据目录带 `readOnly: true` |
-| search | query 为大小写不敏感的字面量。kind 选 path 查路径或 text 查内容和行号。采用下方的递归搜索规则，返回 skipped。最多遍历 5000 个条目，读入文本累计达到 16 MiB 后停止，最多 200 条命中。incomplete 提示提前停止 |
+| search | Web 和 CLI 传入字面量 query，kind 选 path 查路径或 text 查正文。调用 Pi 的 find 或 grep，设 limit 为 200。返回项目相对路径，正文附行号和摘录。skipped 统计返回前排除的条目，incomplete 表示 Pi 截断了结果 |
 | read | path 指定 UTF-8 文本，最多 1 MiB。返回标准化为 LF 的文本、原始字节数、BOM、换行格式和原始字节的 SHA-256 版本。只读元数据文件带 `readOnly: true` |
 | mkdir | path 指定新目录，父目录须已存在 |
 | save | path、text 与 version。新文件传 null，不能覆盖。编辑传读取时的版本。冲突返回 409，用户保留草稿并核对新内容 |
@@ -34,8 +34,7 @@ Web 和 CLI 在发送时携带当前所选连接的 modelKey 与预期权限 per
 
 - **按路径访问。** `ls`、`read`、`edit` 和 `write` 遵循项目、会话和本轮授权。点文件、扩展名、构建目录和 `.gitignore` 不影响读写权限。例如可在同一轮查看 `.github/workflows/`、更新 `.env.example`、按路径读取 `build/result.ts`。用户在 Web 或 CLI 手动操作文件也能访问这些路径。
 - **只读元数据。** 参照 [Codex 工作区默认策略](https://learn.chatgpt.com/docs/agent-approvals-security)，将登记的项目根目录下的 `.git`、`.agents`、`.codex`、`.aws` 及其内容设为只读。路径以整个段匹配，`.gitignore` 和 `.github` 不受影响。Web、CLI、Pi、逐文件授权和撤销共用此限制。Chordwork 在文件服务中检查项目相对路径，不提供操作系统沙箱。
-- **递归查找。** Web、CLI 搜索和 Pi 的 `find`、`cw_search` 遵循各级 `.gitignore`，默认跳过 `.git`、`node_modules`、`dist`、`build`、`target`、`.cache` 和 `.venv`。每次搜索重新加载需要的规则，同一轮内修改忽略文件后，下次搜索即生效。
-- **正文搜索。** 为减少无关搜索带出凭据，额外跳过常见环境文件、凭据目录和密钥扩展名。保留 `.env.example`、`.env.sample`、`.env.template` 等示例。具体默认值见[搜索规则](../../packages/adapters/src/storage/search-ignore.ts)。
+- **递归搜索。** Agent、Web 和 CLI 共用 Pi 的原生搜索工具。由 fd 和 ripgrep 处理匹配和忽略规则。Pi 会搜索点文件，未被忽略的 `.env`、构建产物和依赖文件也可能命中。Git 仓库可使用 `.gitignore`，普通目录可使用 `.ignore`。指定文件或显式 glob 的搜索结果可能与默认递归搜索不同。
 
 **授权目录意味着模型可按路径读取其中的文件，包括 `.env` 和被 Git 忽略的文件。** 模型可以自行调用 `read`，无需用户逐个点选。文件名无法判断内容是否敏感。需要限制资料范围时，选定子目录、逐文件授权或关闭文件访问。只读模式仍允许模型读取。
 
@@ -47,7 +46,7 @@ Web 和 CLI 在发送时携带当前所选连接的 modelKey 与预期权限 per
 | --- | --- |
 | ls | 省略 path 从授权目录开始。返回相对于所列目录的名称，子目录带 /。默认 50 项，可用从 0 开始的 offset 翻页 |
 | find | 用 pattern 在授权目录内匹配文件。例 `*.ts` 匹配任意深度，`render/**/*.ts` 限定子树。结果相对于搜索起点 |
-| cw_search | 传 query 和 kind（text 或 path）查大小写不敏感的字面量。返回项目相对路径，正文附行号和短摘录。默认 20 项，最多 100 项，next 传回 offset。扫描不完整时缩小范围 |
+| grep | pattern 默认为正则，可设置 literal、ignoreCase、glob、context 和 limit。path 可指向目录或单个文件。结果含相对路径、行号和正文，默认上限 100 个匹配 |
 | read | path 为项目相对路径。offset 从第 1 行开始，limit 默认 100 行。Pi 最多返回 2000 行或 50 KiB，按提示继续。单行超限时不会解锁编辑，可用正文搜索定位 |
 
 工具输入均使用项目相对路径。若授权 `src`，在 `ls` 结果中看到 `render/`，下一次列举传 `src/render`。
@@ -56,9 +55,11 @@ Web 和 CLI 在发送时携带当前所选连接的 modelKey 与预期权限 per
 
 ### 复用边界
 
-使用锁定的 Pi 1.10.0 公开 ToolDefinition 和 Operations。Pi 处理列表格式、读取分页、批量替换与差异生成。宿主按本轮权限提供数据，[`find` 的 glob 操作](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/find.ts)复用文件服务遍历，沿用 Pi 在 Windows 使用的 minimatch 和点文件、大小写匹配方式。全小写模式忽略大小写。Pi 的 `ls` 只有 limit，适配器增加 offset。单轮只向模型开放已注册的受控工具。
+使用 Pi 1.10.0 公开 API。[`find`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/find.ts) 调用 fd，[`grep`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/grep.ts) 调用 ripgrep。两者直接执行 Pi 工具，不覆盖 glob 或另写文件遍历。Pi 还处理 ls 的列表格式、read 的分页、edit 的批量替换和 write 的写入操作。宿主用 Operations 接入权限与磁盘版本检查，ls 额外支持 offset。
 
-Pi 1.10.0 的[原生 grep](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/grep.ts)直接启动 ripgrep。`GrepOperations` 仅支持判断搜索起点是否为目录，不能接管遍历或读取。临时工程实测原生工具会命中项目内的应用私有目录和指向项目外文件的硬链接。因此 `cw_search` 继续复用文件服务的受限搜索，保留字面量查找和分页。点文件本身不构成保留自定义工具的理由。
+搜索依赖按 Pi 默认顺序从其 bin 目录或 PATH 查找，fd 也可用 fdfind。缺少时 Pi 可能从 GitHub 下载。离线使用需预装 fd 和 rg 并设置 `PI_OFFLINE=1`。二进制不可用时明确报错。
+
+搜索起点由宿主按本轮授权解析，工具只接收该位置。Pi 1.10.0 返回带路径的文本。宿主在交给模型、Web 或 CLI 前核对结果路径，排除应用私有目录和不支持的链接，将 Web 和 CLI 命中转换为结构化结果。**这是结果过滤。** 本地子进程在搜索授权目录时仍可能扫描这些文件，未实现操作系统级读取隔离。建议将 Chordwork 数据目录放在项目外。
 
 ## 直接写入、差异与撤销
 

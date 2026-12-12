@@ -6,10 +6,10 @@
 
 ## 单 Agent 项目文件
 
-运行 `npm run typecheck` 和 `node --test tests/files.test.mjs tests/pi-tools.test.mjs tests/projects.test.mjs`。使用临时项目与回环模型，覆盖授权、目录边界、版本冲突、真实写入和撤销。
+准备 fd（或 fdfind）和 rg，离线验证设置 `PI_OFFLINE=1`。运行 `npm run typecheck` 和 `node --test tests/files.test.mjs tests/pi-tools.test.mjs tests/projects.test.mjs`。使用临时项目与回环模型，覆盖授权、目录边界、版本冲突、真实写入和撤销。
 
 1. 设置项目默认可写，让会话 A 跟随项目，会话 B 单独只读。切换项目默认值，检查 B 未被改变。用 CLI 读取权限，重启服务复测。
-2. 让 Pi 用 ls、find、cw_search、read、edit 查找和更新 `.github/workflows/`、`.env.example` 和 `.gitignore`。确认递归搜索跳过忽略项，按路径仍能读写，修改忽略规则后同一轮搜索立即生效。用占位文本验证 `.env` 可按路径读取。核对 `.git/config` 可读且不能写，应用数据和外部硬链接内容不进入搜索结果。只读对话没有 edit、write。
+2. 让 Pi 用 ls、find、grep、read、edit 查找和更新 `.github/workflows/`、`.env.example` 和 `.gitignore`。验证文件名 glob、正文正则、单文件上下文和结果截断。在 Git 仓库用 `.gitignore`，普通目录用 `.ignore`，验证默认递归搜索跳过忽略项，按路径仍能读写。用占位文本验证 `.env` 可按路径读取。核对 `.git/config` 可读且不能写，应用数据和外部硬链接内容不进入搜索结果。只读对话没有 edit、write。
 3. 从历史消息和输入框上方打开文件差异。先验证版本匹配时能撤销，再外部编辑，撤销应失败。撤销新建后手动重建同名文件，旧记录不能再次删除它。窄屏复测权限选择和范围限制。
 
 ## 项目与对话归属

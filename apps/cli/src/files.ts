@@ -8,7 +8,7 @@ export const fileUsage = `  files list <项目ID> [目录] | files read <项目I
   旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
   send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
   或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录
-  授权读取后，模型也可按路径读取 .env 等隐藏文件和忽略项。`;
+  授权读取后，模型可搜索 .env 等隐藏文件，也能按路径读取忽略项。`;
 
 async function stdin(keepBom: boolean) {
   if (process.stdin.isTTY) throw new Error('请通过管道传入 UTF-8 文本');

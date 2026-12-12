@@ -74,7 +74,7 @@ export function prepareFiles(
       path: directory.path,
       editable,
       list: directory.list,
-      search: directory.search,
+      searchTarget: directory.searchTarget,
       open(path, mode) {
         if (!editable && mode !== 'read') throw new ChatError(403, '目录只读');
         return open(path, mode);

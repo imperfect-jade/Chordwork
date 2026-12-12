@@ -18,7 +18,6 @@ import {
 } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
   type DirectorySource,
@@ -28,12 +27,11 @@ import {
   type Listing,
   type ProjectRecord,
   requireWritablePath,
-  type SearchResult,
+  type SearchTarget,
   type TextFile,
 } from '@chordwork/core';
-import { Minimatch } from 'minimatch';
+import { searchProject } from '../pi/search.js';
 import { localFolders } from './folders.js';
-import { SearchIgnore } from './search-ignore.js';
 
 const maxBytes = 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -96,7 +94,7 @@ function decode(path: string, raw: Buffer): TextFile {
   };
 }
 
-// The registered root is the only source of absolute paths. Pi receives copies, never this object.
+// Only the registered project can resolve a host path for Pi's native search tools.
 export class ProjectFiles {
   private readonly privateRoot: string | undefined;
   constructor(
@@ -112,13 +110,13 @@ export class ProjectFiles {
     return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   }
 
-  private locate(path: string, kind: 'file' | 'directory' | 'new') {
+  private locate(path: string, kind: 'file' | 'directory' | 'new' | 'search') {
     const root = this.project.root;
     if (localFolders.status(this.project) !== 'ready')
       throw new ChatError(409, '工作文件夹已失联或被替换，请先检查项目');
     if (this.protectedPath(root)) throw new ChatError(403, '不能访问应用数据目录');
     if (kind === 'new') requireWritablePath(path);
-    if (!path && kind === 'directory') return root;
+    if (!path && (kind === 'directory' || kind === 'search')) return root;
     const parts = path.split('/');
     for (const part of parts) validate(part);
     let full = root;
@@ -134,7 +132,8 @@ export class ProjectFiles {
       if (info.isSymbolicLink() || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)))
         throw new ChatError(403, '不支持链接、联接点和特殊文件');
       if (last && kind === 'new') throw new ChatError(409, '同名文件或目录已存在');
-      if (info.isDirectory() !== (kind === 'directory' || !last))
+      const expected = last ? kind : 'directory';
+      if (expected !== 'search' && info.isDirectory() !== (expected === 'directory'))
         throw new ChatError(400, '文件与目录类型不匹配');
       if (realpathSync.native(full) !== full)
         throw new ChatError(403, '请使用目录中显示的实际路径');
@@ -289,7 +288,7 @@ export class ProjectFiles {
       )
         throw new ChatError(409, '授权目录已被替换');
     };
-    const view: DirectorySource = {
+    return {
       path,
       save: (name, text, version) => {
         check(name);
@@ -309,101 +308,30 @@ export class ProjectFiles {
         check(name);
         return listing;
       },
-      search: (folder, query, kind, signal, offset, limit) =>
-        this.search(query, kind, signal, view, folder, offset, limit),
+      searchTarget: (name, allowFile) => {
+        check(name);
+        return this.searchTarget(name, allowFile, () => check(name));
+      },
     };
-    return view;
   }
 
-  private async search(
-    query: string,
-    kind: 'path' | 'text' | 'glob',
-    signal: AbortSignal,
-    source: Pick<DirectorySource, 'list' | 'read'> = this,
-    start = '',
-    offset = 0,
-    limit = 200,
-  ): Promise<SearchResult> {
-    const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
-    const queue = [start];
-    const term = query.toLowerCase();
-    const ignores = new SearchIgnore((name) => this.read(name), kind === 'text');
-    // Match Pi find's dotfile and smart-case behavior in the scoped glob operation.
-    const pattern =
-      kind === 'glob'
-        ? new Minimatch(query.replace(/^(?:\.\/)+/, ''), {
-            dot: true,
-            matchBase: true,
-            noext: true,
-            nocase: query === term,
-          })
-        : undefined;
-    let visited = 0;
-    let bytes = 0;
-    while (queue.length) {
-      signal.throwIfAborted();
-      const folder = queue.pop() as string;
-      const listing = await source.list(folder);
-      result.skipped += listing.skipped;
-      for (const entry of listing.entries) {
-        if (++visited > 5000 || bytes >= 16 * maxBytes || result.hits.length >= limit) {
-          result.incomplete = true;
-          return result;
+  private searchTarget(path: string, allowFile: boolean, verify?: () => void): SearchTarget {
+    const root = this.locate(path, allowFile ? 'search' : 'directory');
+    const file = allowFile && lstatSync(root).isFile();
+    return {
+      root,
+      allows: (relative, directory) => {
+        verify?.();
+        const name = file ? path : path ? `${path}/${relative}` : relative;
+        try {
+          this.locate(name, directory ? 'directory' : 'file');
+          return true;
+        } catch (e) {
+          if (e instanceof ChatError && [400, 403, 404].includes(e.status)) return false;
+          throw e;
         }
-        const { path, directory } = entry;
-        if (ignores.ignores(path, directory)) {
-          result.skipped++;
-          continue;
-        }
-        if (directory) {
-          queue.push(path);
-        } else if (kind !== 'text') {
-          const match = pattern
-            ? pattern.match(start ? path.slice(start.length + 1) : path)
-            : path.toLowerCase().includes(term);
-          if (match) {
-            if (offset > 0) offset--;
-            else result.hits.push({ path });
-          }
-        } else {
-          if (visited % 16 === 0) {
-            await setImmediate();
-            signal.throwIfAborted();
-          }
-          let file: Pick<TextFile, 'text' | 'bytes'>;
-          try {
-            file = source.read(path);
-          } catch (e) {
-            if (e instanceof ChatError && [403, 404, 413, 415].includes(e.status)) {
-              result.skipped++;
-              continue;
-            }
-            throw e;
-          }
-          bytes += file.bytes;
-          let number = 0;
-          for (const line of file.text.split('\n')) {
-            number++;
-            const at = line.toLowerCase().indexOf(term);
-            if (at < 0) continue;
-            if (offset > 0) {
-              offset--;
-              continue;
-            }
-            result.hits.push({
-              path,
-              line: number,
-              excerpt: line.slice(Math.max(0, at - 60), at + term.length + 100),
-            });
-            if (result.hits.length >= limit) {
-              result.incomplete = true;
-              return result;
-            }
-          }
-        }
-      }
-    }
-    return result;
+      },
+    };
   }
 
   async execute(input: FileRequest, signal: AbortSignal) {
@@ -414,7 +342,7 @@ export class ProjectFiles {
         case 'read':
           return this.read(input.path);
         case 'search':
-          return await this.search(input.query, input.kind, signal);
+          return await searchProject(this.searchTarget('', false), input.query, input.kind, signal);
         case 'mkdir':
           mkdirSync(this.locate(input.path, 'new'), { mode: 0o700 });
           return { path: input.path, directory: true };

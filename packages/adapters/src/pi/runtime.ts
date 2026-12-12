@@ -33,7 +33,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   let pending: Promise<TurnResult> | undefined;
   let closed = false;
   const connection = await connect(config, () => current?.reserve(budget) ?? false);
-  // Give Pi a virtual cwd. Tools access the host only through scoped operations.
+  // Keep host paths out of the session. Only scoped tools receive resolved search targets.
   const cwd = '/chordwork';
   const customTools = options.workspace
     ? workspaceTools(
