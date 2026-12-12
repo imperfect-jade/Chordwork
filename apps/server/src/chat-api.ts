@@ -90,17 +90,19 @@ export class ChatApi {
     }
     this.engine = new Conversations(
       this.store,
-      async (key, history, discussion) => {
+      async (key, history, discussion, task) => {
         const selected = this.services.resolve(key);
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: 1,
+          maxRequests: task?.maxRequests ?? 1,
+          ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
         });
       },
       (e) => this.broadcast(e),
+      (projectId, path) => this.files(projectId).read(path),
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);
@@ -108,6 +110,11 @@ export class ChatApi {
     });
   }
 
+  private files(projectId: string) {
+    const project = this.store.findProject(projectId);
+    if (!project) throw new ChatError(404, '找不到项目');
+    return new ProjectFiles(project, this.path);
+  }
   issueCode() {
     this.code = randomBytes(6).toString('hex');
     this.expires = Date.now() + 300000;
@@ -140,11 +147,9 @@ export class ChatApi {
     if (post) {
       if (path === '/v1/files') {
         const input = parse(fileRequestSchema, await body(req, 7 * 1024 * 1024));
-        const project = this.store.findProject(input.projectId);
-        if (!project) throw new ChatError(404, '找不到项目');
         const controller = new AbortController();
         res.once('close', () => controller.abort());
-        const result = await new ProjectFiles(project, this.path).execute(input, controller.signal);
+        const result = await this.files(input.projectId).execute(input, controller.signal);
         return reply(res, result);
       }
       const data = await body(req);

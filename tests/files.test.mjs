@@ -20,6 +20,7 @@ import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
+import { modelServer } from './support/model.mjs';
 
 async function setup(t) {
   const home = mkdtempSync(join(tmpdir(), 'cw-disk-'));
@@ -164,4 +165,88 @@ test('a replaced project root suspends file access even when an identical name r
   await assert.rejects(web.saveFile(p.id, 'demo.txt', 'oops', null), { status: 409 });
   assert.deepEqual(readdirSync(nested), []);
   assert.equal((await web.listFiles(id)).entries.length, 2);
+});
+
+async function runTurn(client, input) {
+  for await (const e of client.events(AbortSignal.timeout(10000))) {
+    if (e.type === 'ready') await client.send(input);
+    if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
+  }
+}
+test('Pi sees only the chosen file versions and produces reviewable changes without writing', async (t) => {
+  const { web, cli, id, dir } = await setup(t);
+  const path = 'src/volume.ts';
+  const calls = [
+    { tool: 'cw_list', args: {} },
+    { tool: 'cw_read', args: { name: 'src/secret.ts' } },
+    { tool: 'cw_read', args: { name: path } },
+    { tool: 'cw_edit', args: { name: path, before: '80', after: '70' } },
+    { tool: 'cw_edit', args: { name: path, before: '70', after: '60' } },
+    { parts: ['等待采用'] },
+    { parts: ['后续'] },
+  ];
+  const mock = await modelServer((_, n) => calls[n - 1]);
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const original = await web.saveFile(id, path, '80', null);
+  writeFileSync(join(dir, 'secret.ts'), 'never send this');
+  const files = { entries: [{ path, version: original.version, editable: true }], maxRequests: 6 };
+  const input = {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: id,
+    modelKey: key,
+    version: 0,
+    input: '降低默认音量',
+    files,
+  };
+  await assert.rejects(web.send({ ...input, projectId: undefined }), { status: 400 });
+  await assert.rejects(web.send({ ...input, files: { ...files, maxRequests: 1000 } }), {
+    status: 400,
+  });
+  assert.equal(mock.requests.length, 0);
+  const turn = await runTurn(web, input);
+  assert.equal(turn.status, 'completed');
+  assert.equal(turn.tools.find((e) => e.state === 'denied').action, 'read');
+  assert.deepEqual(turn.changes, [{ path, version: original.version, text: '60' }]);
+  assert.equal(turn.usage.output, 24);
+  assert.equal(mock.requests[1].body.messages.at(-1).content, JSON.stringify([path]));
+  assert.doesNotMatch(JSON.stringify(mock.requests), /never send this/);
+  assert.equal((await cli.readFile(id, path)).text, '80');
+  const [change] = (await cli.history(input.chatId)).turns[0].changes;
+  await cli.saveFile(id, change.path, change.text, change.version);
+  assert.equal(readFileSync(join(dir, 'volume.ts'), 'utf8'), '60');
+  await assert.rejects(web.send({ ...input, id: crypto.randomUUID(), version: 1 }), {
+    status: 409,
+  });
+  assert.equal(mock.requests.length, 6);
+  await runTurn(web, { ...input, id: crypto.randomUUID(), version: 1, files: undefined });
+  assert.equal(mock.requests[6].body.tools?.length ?? 0, 0);
+  assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
+});
+test('read-only selection and a one-request limit cannot yield a write', async (t) => {
+  const { web, id } = await setup(t);
+  const mock = await modelServer(() => ({ tool: 'cw_read', args: { name: 'note.txt' } }));
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { path, version } = await web.saveFile(id, 'note.txt', 'test', null);
+  const turn = await runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: id,
+    modelKey: key,
+    version: 0,
+    input: 'test',
+    files: { entries: [{ path, version, editable: false }], maxRequests: 1 },
+  });
+  assert.equal(turn.status, 'failed');
+  assert.match(turn.error, /上限/);
+  assert.equal(mock.requests.length, 1);
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
+    'cw_list',
+    'cw_read',
+  ]);
+  assert.ok(!turn.changes?.length);
 });

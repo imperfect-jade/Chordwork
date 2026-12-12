@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fileAccessSchema, fileChangeSchema, toolRecordSchema } from './files.js';
 
 // Avoid dynamic evaluation when these schemas run under the local UI's CSP.
 z.config({ jitless: true });
@@ -24,6 +25,7 @@ export const sendSchema = z.strictObject({
   projectId: id.optional(),
   version: count,
   modelKey: key,
+  files: fileAccessSchema.optional(),
   input: z.string().trim().min(1).max(8000),
 });
 export const cancelSchema = z.strictObject({ chatId: id, id });
@@ -46,6 +48,9 @@ export const turnSchema = z.object({
   answer: z.string(),
   created: count,
   omitted: count,
+  files: fileAccessSchema.optional(),
+  tools: z.array(toolRecordSchema).optional(),
+  changes: z.array(fileChangeSchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
   error: z.string().nullable(),
   usage: z.object({ input: count, output: count, cacheRead: count, cacheWrite: count }).nullable(),

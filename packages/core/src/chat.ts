@@ -1,4 +1,14 @@
-import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
+import type {
+  Chat,
+  ChatEvent,
+  History,
+  ModelInfo,
+  SendInput,
+  TextFile,
+  Turn,
+} from '@chordwork/contracts';
+import { type FileTask, prepareCopies } from './copies.js';
+import { ChatError } from './error.js';
 import type { AgentSession } from './runtime.js';
 
 export type { Chat, History, Turn };
@@ -11,16 +21,12 @@ export interface ConversationStore {
   save(chat: Chat, turn: Turn): void;
 }
 
-export class ChatError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-type Open = (key: string, history: Turn[], discussion: boolean) => Promise<AgentSession>;
+type Open = (
+  key: string,
+  history: Turn[],
+  discussion: boolean,
+  task?: FileTask,
+) => Promise<AgentSession>;
 interface Job {
   chat: Chat;
   turn: Turn;
@@ -59,6 +65,7 @@ export class Conversations {
     private store: ConversationStore,
     private open: Open,
     private emit: (event: ChatEvent) => void,
+    private readFile?: (projectId: string, path: string) => TextFile,
   ) {}
 
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
@@ -76,6 +83,7 @@ export class Conversations {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
+        JSON.stringify(previous.files) !== JSON.stringify(input.files) ||
         saved?.chat.model.key !== modelKey ||
         saved.turns[version]?.id !== id
       )
@@ -91,6 +99,14 @@ export class Conversations {
       throw new ChatError(409, '本对话正在生成回复');
     if ((saved?.chat.version ?? 0) !== version || (saved && saved.chat.model.key !== modelKey))
       throw new ChatError(409, '对话已更新，请刷新后再发送');
+    let task: FileTask | undefined;
+    if (input.files) {
+      const project = input.projectId;
+      const read = this.readFile;
+      if (!project || saved?.chat.workflow || !read)
+        throw new ChatError(400, '仅普通项目对话支持授权文件副本');
+      task = prepareCopies(input.files, (path) => read(project, path));
+    }
     const { history, omitted } = selectContext(saved?.turns ?? []);
     const created = Date.now();
     const chat: Chat = {
@@ -110,6 +126,7 @@ export class Conversations {
       created,
       omitted,
       input: input.input,
+      files: input.files,
       answer: '',
       status: 'running',
       error: null,
@@ -119,7 +136,7 @@ export class Conversations {
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
-    job.done = this.execute(job, history);
+    job.done = this.execute(job, history, task);
     return turn;
   }
 
@@ -128,18 +145,26 @@ export class Conversations {
     this.emit({ type: 'turn', chat: job.chat, turn: job.turn });
   }
 
-  private async execute(job: Job, history: Turn[]) {
+  private async execute(job: Job, history: Turn[], task?: FileTask) {
     const { chat, turn } = job;
     const timer = setTimeout(() => this.stop(job, 'timeout'), 120000);
     try {
-      job.session = await this.open(chat.model.key, history, !!chat.workflow);
+      job.session = await this.open(chat.model.key, history, !!chat.workflow, task);
       if (job.stopped) return;
       const result = await job.session.run(turn.input, (event) => {
         if (job.stopped) return;
         if (event.type === 'text') turn.answer += event.delta;
         else if (event.type === 'usage') {
           const { input, output, cacheRead, cacheWrite } = event;
-          turn.usage = { input, output, cacheRead, cacheWrite };
+          turn.usage = {
+            input: input + (turn.usage?.input ?? 0),
+            output: output + (turn.usage?.output ?? 0),
+            cacheRead: cacheRead + (turn.usage?.cacheRead ?? 0),
+            cacheWrite: cacheWrite + (turn.usage?.cacheWrite ?? 0),
+          };
+        } else if (event.type === 'tool' && event.state !== 'started') {
+          turn.tools ??= [];
+          turn.tools.push({ action: event.action, state: event.state, file: event.file });
         } else return;
         if (!job.flush)
           job.flush = setTimeout(() => {
@@ -153,6 +178,7 @@ export class Conversations {
       });
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;
+      if (task && !job.stopped && result.status === 'completed') turn.changes = task.changes();
       if (result.status === 'failed') turn.error = reasons[result.reason];
     } catch {
       turn.status = 'failed';

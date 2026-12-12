@@ -1,5 +1,5 @@
 import type { Chat, CreateProject, Discussion, ModelInfo, Project } from '@chordwork/contracts';
-import { ChatError } from './chat.js';
+import { ChatError } from './error.js';
 
 export type { Project };
 export interface ProjectRecord extends Omit<Project, 'status'> {
