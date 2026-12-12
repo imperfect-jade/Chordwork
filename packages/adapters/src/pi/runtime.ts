@@ -13,6 +13,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { connect, type PiConnection, validate } from './connection.js';
 import { resources } from './resources.js';
+import { workspaceTools } from './tools.js';
 
 export type { PiConnection } from './connection.js';
 
@@ -29,6 +30,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   let pending: Promise<TurnResult> | undefined;
   let closed = false;
   const connection = await connect(config, () => current?.reserve(budget) ?? false);
+  const customTools = options.workspace
+    ? workspaceTools(
+        options.workspace,
+        (event) => current?.emit(event),
+        () => !!current && !current.cancelled && !current.failure,
+      )
+    : [];
   // Pi includes its cwd in the system message. No real user path or native file access.
   const cwd = '/chordwork';
   const sessionManager = SessionManager.inMemory(cwd);
@@ -40,7 +48,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     sessionManager,
     thinkingLevel: 'off',
     resourceLoader: resources(instructions),
-    tools: [],
+    tools: customTools.map((tool) => tool.name),
+    customTools,
     settingsManager: SettingsManager.inMemory({
       cacheWarming: 'off',
       retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },

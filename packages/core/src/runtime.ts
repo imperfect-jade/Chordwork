@@ -1,12 +1,16 @@
+import type { TaskWorkspace, ToolEvent } from './workspace.js';
+
 // Only the host may construct a session. This interface is never an HTTP payload.
 export interface SessionOptions {
   instructions: string;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
   budget: RequestBudget;
+  workspace?: TaskWorkspace;
 }
 
 export type RuntimeEvent =
+  | ToolEvent
   | { type: 'request'; purpose: 'chat' | 'compaction' }
   | { type: 'text'; delta: string }
   | {

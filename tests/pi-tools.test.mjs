@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createPiRuntime } from '@chordwork/adapters';
+import { RequestBudget } from '@chordwork/core';
+import { modelServer } from './support/model.mjs';
+
+const name = '游戏设置.json';
+const defaults = (volume) => JSON.stringify({ volume });
+const edit = (from, to) => ({
+  tool: 'cw_edit',
+  args: { name, before: defaults(from), after: defaults(to) },
+});
+const read = { tool: 'cw_read', args: { name } };
+const check = { tool: 'cw_check', args: {} };
+
+async function game(t, replies, { allow = true, limit = replies.length } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'chordwork-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const settings = join(dir, name);
+  const save = join(dir, 'old.json');
+  await writeFile(settings, defaults(80));
+  await writeFile(save, defaults(35));
+  const load = async () => readFile(settings, 'utf8');
+  const writes = [];
+  const workspace = {
+    files: new Map([
+      [
+        name,
+        {
+          read: load,
+          async replace({ before, after }, signal) {
+            if (!allow) return 'denied';
+            if ((await load()) !== before) return 'conflict';
+            signal.throwIfAborted();
+            await writeFile(settings, after);
+            writes.push(after);
+            return 'applied';
+          },
+        },
+      ],
+    ]),
+    async check() {
+      const loadGame = async (saved = {}) => ({ ...JSON.parse(await load()), ...saved });
+      const existing = JSON.parse(await readFile(save, 'utf8'));
+      return JSON.stringify({ fresh: await loadGame(), previous: await loadGame(existing) });
+    },
+  };
+  const mock = await modelServer((_, index) => replies[index - 1] ?? { status: 500 });
+  t.after(() => mock.close());
+  const runtime = createPiRuntime(mock.config);
+  const session = await runtime.open({
+    instructions: '只修改已授权的文件副本。',
+    workspace,
+    budget: new RequestBudget(limit),
+  });
+  t.after(() => session.close());
+  const events = [];
+  const run = (input) => session.run(input, (event) => events.push(event));
+  return { run, events, writes, load, requests: mock.requests, workspace };
+}
+
+test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the same session', async (t) => {
+  const { run, events, requests, load, writes, workspace } = await game(t, [
+    { tool: 'cw_list', args: {} },
+    read,
+    edit(80, 60),
+    check,
+    { parts: ['已验证 60%'] },
+    edit(60, 50),
+    check,
+    { parts: ['已验证 50%'] },
+  ]);
+  const result = await run('默认音量调为 60%，保留旧存档');
+  assert.deepEqual(result, { status: 'completed', text: '已验证 60%' });
+  assert.equal(await load(), defaults(60));
+  assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
+    'cw_check',
+    'cw_edit',
+    'cw_list',
+    'cw_read',
+  ]);
+  assert.equal(requests[1].body.messages.at(-1).content, JSON.stringify([name]));
+  assert.equal(requests[2].body.messages.at(-1).content, defaults(80));
+  assert.deepEqual(JSON.parse(requests[4].body.messages.at(-1).content), {
+    fresh: { volume: 60 },
+    previous: { volume: 35 },
+  });
+  assert.deepEqual(
+    events.filter((e) => e.type === 'tool' && e.state === 'completed').map((e) => e.action),
+    ['list', 'read', 'edit', 'check'],
+  );
+  assert.equal((await run('改成 50%')).status, 'completed');
+  assert.match(JSON.stringify(requests[5].body.messages), /保留旧存档/);
+  assert.deepEqual(writes, [defaults(60), defaults(50)]);
+  assert.deepEqual(JSON.parse(await workspace.check()), {
+    fresh: { volume: 50 },
+    previous: { volume: 35 },
+  });
+});
+
+test('T24 denied writes and unrecognized file IDs have no side effects', async (t) => {
+  const { run, events, writes, load, requests } = await game(
+    t,
+    [
+      edit(80, 60),
+      { tool: 'cw_read', args: { name: '../old.json' } },
+      { parts: ['没有权限'] },
+      read,
+      { parts: ['仍是 80%'] },
+    ],
+    { allow: false },
+  );
+  await run('修改音量');
+  assert.equal((await run('目前音量是多少')).text, '仍是 80%');
+  assert.equal(await load(), defaults(80));
+  assert.deepEqual(writes, []);
+  assert.equal(events.filter((e) => e.state === 'denied').length, 2);
+  assert.match(requests[1].body.messages.at(-1).content, /denied/i);
+  assert.match(requests[2].body.messages.at(-1).content, /denied/i);
+});
+
+test('obsolete edits are rejected, errors are sanitized and tool returns require another grant', async (t) => {
+  const { run, events, writes, requests, workspace } = await game(
+    t,
+    [edit(60, 50), read, { parts: ['检查失败'] }],
+    { limit: 3 },
+  );
+  workspace.files.get(name).read = async () => {
+    throw new Error('private diagnostic');
+  };
+  await run('修改音量');
+  assert.deepEqual(writes, []);
+  assert.ok(events.some((e) => e.state === 'conflict'));
+  assert.ok(events.some((e) => e.state === 'failed'));
+  assert.doesNotMatch(JSON.stringify([requests, events]), /private diagnostic/);
+  assert.match(requests[2].body.messages.at(-1).content, /Tool failed/);
+  assert.deepEqual(await run('继续'), { status: 'failed', reason: 'budget' });
+  assert.equal(requests.length, 3);
+});
+
+test('the request budget also blocks the next model call after a tool', async (t) => {
+  const { run, requests, events } = await game(t, [read]);
+  assert.deepEqual(await run('读取'), { status: 'failed', reason: 'budget' });
+  assert.equal(requests.length, 1);
+  assert.ok(events.some((e) => e.action === 'read' && e.state === 'completed'));
+});
+
+test('T26 read-only sessions cannot invoke editing tools even if the model requests them', async (t) => {
+  const mock = await modelServer((_, i) => (i === 1 ? edit(80, 60) : { parts: ['只读'] }));
+  t.after(() => mock.close());
+  const session = await createPiRuntime(mock.config).open({
+    instructions: '只读',
+    budget: new RequestBudget(2),
+    workspace: { files: new Map([[name, { read: async () => defaults(80) }]]) },
+  });
+  t.after(() => session.close());
+  const events = [];
+  await session.run('尝试修改', (e) => events.push(e));
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
+    'cw_list',
+    'cw_read',
+  ]);
+  assert.ok(!events.some((e) => e.action === 'edit'));
+  assert.match(mock.requests[1].body.messages.at(-1).content, /not found|unknown|not available/i);
+});
+
+test('T60 compression after a tool call does not replay a write', async (t) => {
+  let applied = 0;
+  const mock = await modelServer(
+    (_, i) =>
+      [
+        { parts: ['早期对话'] },
+        edit(80, 60),
+        { parts: ['修改完成'], input: 7500 },
+        { parts: ['summary'] },
+        { parts: ['继续'] },
+      ][i - 1] ?? { status: 500 },
+  );
+  t.after(() => mock.close());
+  const session = await createPiRuntime({
+    ...mock.config,
+    compaction: { reserveTokens: 1024, keepRecentTokens: 100 },
+  }).open({
+    instructions: '修改',
+    budget: new RequestBudget(5),
+    workspace: {
+      files: new Map([
+        [
+          name,
+          {
+            read: async () => defaults(80),
+            replace: async () => {
+              applied++;
+              return 'applied';
+            },
+          },
+        ],
+      ]),
+    },
+  });
+  t.after(() => session.close());
+  const events = [];
+  const collect = (e) => events.push(e);
+  await session.run('previous '.repeat(250), collect);
+  await session.run('recent '.repeat(120), collect);
+  assert.ok(events.some((e) => e.type === 'compaction' && e.state === 'completed'));
+  assert.equal((await session.run('继续', collect)).status, 'completed');
+  assert.equal(applied, 1);
+  assert.equal(mock.requests.length, 5);
+});
