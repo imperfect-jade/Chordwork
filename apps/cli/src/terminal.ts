@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
 import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
-import { fileCommand, fileSummary, selectFiles, type sendOptions } from './files.js';
+import { fileCommand, fileSummary, selectFiles, sendOptions } from './files.js';
 import { describe, discuss, getProject, projectCommand } from './projects.js';
 
 export function clean(text: string) {
@@ -112,6 +112,7 @@ export async function interactive(client: ChatClient, initial: string) {
   let selected: string | undefined;
   let project: Project | undefined;
   let workflow = '';
+  let pendingFiles: ReturnType<typeof sendOptions>['access'];
   async function openChat(chatId: string) {
     const data = await client.history(chatId);
     project = data.chat.projectId ? await getProject(client, data.chat.projectId) : undefined;
@@ -131,15 +132,33 @@ export async function interactive(client: ChatClient, initial: string) {
     );
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
+    console.log(
+      '仅下一条消息  /explore 次数 目录  /edit-dir 次数 目录  /nofiles 清除授权 · . 表示项目根目录',
+    );
     if (id !== 'new') await openChat(id);
     else printIndex(await client.index(), 'models');
     for (;;) {
-      const label = [project?.name ?? '独立对话', workflow, '你'].filter(Boolean).join(' › ');
+      const folder = pendingFiles?.directory;
+      const scope = folder
+        ? `${folder.editable ? '可改副本' : '只读'} ${folder.path || '.'} · 最多 ${pendingFiles?.maxRequests} 次`
+        : '';
+      const label = [project?.name ?? '独立对话', workflow, scope, '你']
+        .filter(Boolean)
+        .join(' › ');
       const line = (await rl.question(clean(`\n${label}  `)).catch(() => '/exit')).trim();
       if (!line) continue;
       if (line === '/exit') break;
       try {
-        if (line === '/services' || line === '/services --refresh') {
+        if (/^\/(new|project|move|workflow|model|open|explore|edit-dir|nofiles)(\s|$)/u.test(line))
+          pendingFiles = undefined;
+        if (line === '/nofiles') console.log('已清除文件授权');
+        else if (/^\/(explore|edit-dir)(\s|$)/u.test(line)) {
+          if (!project || workflow) throw new Error('请先进入普通项目对话');
+          const args = /^\/(explore|edit-dir)\s+(\d+)\s+(.+)$/u.exec(line);
+          if (!args?.[2] || !args[3]) throw new Error('用法 /explore 10 src 或 /edit-dir 10 .');
+          pendingFiles = sendOptions([`--${args[1]}`, args[3], '--requests', args[2]]).access;
+          console.log('下一次发送允许模型按需读取该目录及子目录，可能多次计费。/nofiles 可取消。');
+        } else if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
         } else if (/^\/(files|read|find)(\s|$)/u.test(line)) {
@@ -198,6 +217,8 @@ export async function interactive(client: ChatClient, initial: string) {
           throw new Error('请检查命令参数');
         } else {
           active = new AbortController();
+          const access = pendingFiles;
+          pendingFiles = undefined;
           const turn = await exchange(
             client,
             id,
@@ -206,6 +227,7 @@ export async function interactive(client: ChatClient, initial: string) {
             false,
             active.signal,
             project?.id ?? null,
+            access,
           );
           id = turn.chatId;
         }

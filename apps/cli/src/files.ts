@@ -5,7 +5,8 @@ export const fileUsage = `  files list <项目ID> [目录] | files read <项目I
   files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
   files create <项目ID> <路径> --stdin | files save <项目ID> <路径> <版本> --stdin
   files review <对话ID> <回合ID> <路径> | files apply <对话ID> <回合ID> <路径> --yes
-  send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费`;
+  send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
+  或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录`;
 
 async function stdin(keepBom: boolean) {
   if (process.stdin.isTTY) throw new Error('请通过管道传入 UTF-8 文本');
@@ -100,15 +101,22 @@ export function sendOptions(args: string[]) {
       selection.push({ path: value, editable: name === '--edit' });
     else other.push(name, value);
   }
-  const options = flags(other, ['--model', '--project', '--requests']);
+  const options = flags(other, ['--model', '--project', '--requests', '--explore', '--edit-dir']);
+  const folder = options.get('--explore') ?? options.get('--edit-dir');
+  if (folder && (selection.length || (options.has('--explore') && options.has('--edit-dir'))))
+    throw new Error('只读目录、可改副本目录和逐文件授权不可混用');
+  const directory = folder
+    ? { path: folder === '.' ? '' : folder, editable: options.has('--edit-dir') }
+    : undefined;
   const maxRequests = Number(options.get('--requests'));
-  if (!selection.length && options.has('--requests')) throw new Error('请同时指定文件');
+  const hasFiles = !!directory || selection.length > 0;
+  if (!hasFiles && options.has('--requests')) throw new Error('请同时指定文件或目录');
   if (
-    selection.length &&
+    hasFiles &&
     (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 12 || selection.length > 8)
   )
     throw new Error('最多选 8 个文件，并用 --requests 指定 1 到 12 次请求上限');
-  return { options, access: selection.length ? { selection, maxRequests } : undefined };
+  return { options, access: hasFiles ? { selection, directory, maxRequests } : undefined };
 }
 
 export async function selectFiles(
@@ -122,7 +130,7 @@ export async function selectFiles(
     const { version } = await client.readFile(projectId, path);
     entries.push({ path, editable, version });
   }
-  return { entries, maxRequests: access.maxRequests };
+  return { entries, directory: access.directory, maxRequests: access.maxRequests };
 }
 
 export function fileSummary(turn: Turn) {

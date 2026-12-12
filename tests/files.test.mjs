@@ -654,3 +654,27 @@ test('an out-of-range directory read cannot unlock an edit', async (t) => {
     ['failed', 'denied'],
   );
 });
+
+test('CLI exploration supports root and subdirectory scopes and forbids mixing access modes', async (t) => {
+  const name = 'src/mode.ts';
+  const steps = [
+    { tool: 'cw_list', args: {} },
+    { parts: ['ok'] },
+    { tool: 'cw_read', args: { name } },
+    { tool: 'cw_edit', args: { name, before: 'low', after: 'high' } },
+    { parts: ['ok'] },
+  ];
+  const { id, dir, command, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  writeFileSync(join(dir, 'mode.ts'), 'quality=low');
+  const send = ['send', 'new', '检查质量', '--project', id, '--requests', '5'];
+  const view = await command([...send, '--explore', '.']);
+  assert.deepEqual(view.files.directory, { path: '', editable: false });
+  assert.equal(view.tools[0].state, 'completed');
+  const edit = await command([...send, '--edit-dir', 'src']);
+  assert.deepEqual(edit.files.directory, { path: 'src', editable: true });
+  assert.equal(edit.changes[0].text, 'quality=high');
+  assert.equal(readFileSync(join(dir, 'mode.ts'), 'utf8'), 'quality=low');
+  await assert.rejects(command([...send, '--explore', 'src', '--edit', name]), /混用/);
+  await assert.rejects(command([...send, '--explore', 'src', '--edit-dir', '.']), /混用/);
+  assert.equal(requests.length, 5);
+});
