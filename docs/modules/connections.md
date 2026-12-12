@@ -1,0 +1,82 @@
+# 模型服务管理中心
+
+[开发总览](../03-开发规格.md) · [模型选择](routing.md) · [运行时与接入](runtime.md) · [预算与权限](policy.md)
+
+首版在同一个界面管理订阅账户、API 和本机 Harness。各节点配置独立，使用原生登录或服务商提供的兼容端点。本地协议转换服务留到后续。以下界面为设计示例，官方资料用于确定验证路径，尚未在本应用中跑通。
+
+## 用户如何检查现有资源
+
+浏览器提供“模型服务”页，TUI 建议用 `/services` 打开同一份清单。页面以执行主机为准。浏览器从 Windows 连接 Linux 服务时，显示 Linux 上的 Harness。
+
+```text
+模型服务    执行主机 linux-dev     [刷新状态] [新增连接]
+
+订阅账户                 状态          可用范围               额度
+ChatGPT · Codex          已登录        Codex 节点             未知
+DeepSeek · DSH           需要登录      暂不可用               未知
+
+API 服务                 认证          模型                   计费
+百炼 · 北京              已验证        [查看可用模型]         按量
+火山方舟                 已配置        [检查 Seed 端点]       按量
+
+本机 Harness             安装状态      能力                   操作
+Pi                       内置          主会话、节点           [查看连接]
+Codex                    已检测        可交互                 [查看详情]
+Claude Code              未检测到      —                      [指定路径]
+```
+
+| 区域 | 展示与操作 |
+| --- | --- |
+| 订阅账户 | 脱敏账号、认证来源、登录状态、已知套餐、可用模型、剩余额度与重置时间、上次核对时间。提供登录、重新验证和查看共享额度。未暴露的信息显示“未知”，不能将登录成功等同于订阅有效 |
+| API 服务 | 汇总配置的供应商、端点、区域、认证状态、计费渠道和模型。可新增、编辑、停用和测试。没有列举模型接口时允许录入准确的模型或部署 ID，验证前不标为可用 |
+| 本机 Harness | 发现实际可执行文件，显示版本、路径、登录方式、可用模型和交互能力。允许用户指定路径。程序存在、账号可用、特定模型可用、满足节点要求分别判断 |
+
+三类资源关联到同一份连接记录。点击一个模型可查看其可用执行端和受限原因。优先读取工具公开状态和非计费接口。付费试调需单独授权，不能用真实项目资料探测。明确区分未检测、无法查询、需要登录、不可用和可用。展示最近一次检查时间，配置变更后只刷新受影响连接。刷新不切换任何已选模型。
+
+## 六类模型首版接入核对
+
+[Pi 服务商清单](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md)列出 OpenAI、Anthropic、DeepSeek、Google Gemini 的 API 接入和 Qwen Token Plan。其他端点按 [Pi 自定义模型配置](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)逐项验证。以下每一行都是接入候选，不能把整个系列标为全面兼容。
+
+| 模型系列 | Pi 主会话或节点的优先验证路径 | 特别检查 |
+| --- | --- | --- |
+| GPT | OpenAI API，另测受支持的 ChatGPT 授权 | 账号可用的具体模型、工具、额度与 API 路径分开检查 |
+| DeepSeek | Pi 内置 DeepSeek API 接入 | 多轮推理与工具结果回传。DSH 登录只证明该执行端有账号路径 |
+| Claude | Pi 内置 Anthropic API 接入 | 模型权限、工具调用与缓存计量。不能从 Claude Code 登录推断 Pi 可用 |
+| Gemini | Pi 内置 Google Gemini API 接入 | 文本、图片理解、实际出图和文件返回分开验证 |
+| Qwen | 百炼按量兼容端点，另核对 Pi 支持的套餐 | 按地域、端点和[具体模型的工具调用能力](https://help.aliyun.com/zh/model-studio/qwen-function-calling)判断。限定交互场景的套餐不能作为通用后台连接 |
+| Seed | 火山方舟兼容端点与 Pi 自定义配置 | 验证对应模型或部署 ID、流式事件、[函数调用](https://docs.volcengine.com/docs/ark/function-calling?lang=zh)与多轮工具结果 |
+
+建议每家先选一个可用的具体模型做通用测试。先跑文本与流式输出，再用无副作用的工具完成“查询指定记录 → 接收结果 → 根据结果修订计划”，检查中断、恢复和计量。仅能生成文本的连接可用于符合要求的文本节点，不能列为具备工具能力的主会话连接。节点另测其交付、监督与隔离要求。
+
+## 用户在连接页配置什么
+
+每个可执行选项由模型、Harness、服务端点、认证方式和计费来源组成。同一模型可有多条连接。页面区分账号套餐、按量 API、专用套餐 Key 和本地服务。凭据仅保存受控引用。外部 Harness 自己管理的登录只登记连接和状态。
+
+| 用户已有资源 | 优先尝试的路径 | 计费与限制 |
+| --- | --- | --- |
+| 已登录的 Codex | 作为节点由应用调用 Codex，探测可用模型、当前认证模式和原生事件 | 按该次实际认证与套餐处理。[Codex 登录说明](https://developers.openai.com/codex/auth/)区分 ChatGPT 订阅与 API Key |
+| 希望在内置 Pi 中用 GPT，未配 OpenAI API Key | 核验 [Pi 套餐登录](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/subscriptions.md)与嵌入方式，按支持路径由用户授权 | 核验可用模型、套餐和适用场景。[OpenAI 官方授权说明](https://developers.openai.com/siwc/token-sharing-open-source)区分应用类型和符合条件的请求。不能直接继承已登录 Codex 的会话凭据 |
+| 已登录的 DeepSeek Harness | 作为 DSH 节点执行，优先验证能否限定为账号路径并报告计费方式 | [DSH 认证插件](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/account/deepseek-auth/README.md)区分账号与 Key，部分能力可自动选择。无法保证只走账号时，不能标注为“仅用套餐” |
+| Qwen API | 使用 Pi 的兼容端点，或验证[百炼官方 Claude Code 配置](https://help.aliyun.com/zh/model-studio/claude-code) | 用百炼对应的凭据与额度。[百炼接入说明](https://help.aliyun.com/zh/model-studio/base-url)区分按量与限定交互式工具的套餐。后者不能按通用后台 API 使用 |
+| Seed API | 对照[火山方舟兼容说明](https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk?lang=en)验证 Pi 直连及具体模型的工具调用 | 按方舟对应端点计费。兼容 OpenAI SDK 不保证支持 Codex 所需的全部事件和工具 |
+
+## 主模型与节点如何使用连接
+
+- **主模型列表**只将可供内置主会话使用的连接列为可选。仅能通过外部 Harness 执行的模型显示“仅工作流节点可用”及原因。若支持官方独立登录，给出授权入口。只有 DSH 登录且没有可用的 Pi 连接时，不能承诺 DeepSeek 可直接作为内置主模型。
+- **节点审查**在模型与 Harness 旁显示提供方、认证及扣费路径、可用额度或未知状态、资料接收方、是否经过转换。使用 Claude Code 调用 Qwen 时，模型请求发往所选百炼端点，不能推断会消耗 Claude 订阅。辅助工具、搜索、出图等有独立费用时单列。
+- **额度管理**同一套餐通过多条连接使用时，按实际共享的额度池聚合并发和用量。不能核实时显示未知，不按零元或无限额度计算。用户可设定只用指定账户、允许按量付费上限、调用次数与并发。套餐耗尽后只允许已审查并明确授权的备选，未经授权不得转付费 API。
+- **凭据边界**应用不读取或转发外部 Harness 私有登录令牌。官方授权给本应用的凭据只用于获准的目标与请求。为其他模型配置独立凭据，不将旧登录附加到新端点。若原生工具可能自行切换凭据且无法约束，拒绝要求严格限定扣费来源的任务。
+
+## 节点独立运行
+
+- 每次尝试绑定模型 ID、Harness、连接、授权版本、工具集合、独立会话和工作目录。内置 Pi 的模型、凭据解析与设置按实例传入，不通过修改全局环境切换模型。外部 Harness 使用受控进程配置与隔离目录，不修改用户日常客户端或其他节点的设置。
+- 共享账号可共用受控凭据引用与额度账本。聊天、缓存中的私有内容、写入、工具审批、取消和重试以节点和尝试为边界。共享项目成果只通过已授权版本传递。
+- 无法确保隔离的组合不列为当前节点可用选项。临时资源冲突可排队。需要改写全局配置或读取其他节点私有会话的组合，即使串行也不得自动启用。
+
+## 兼容模块的交付顺序
+
+1. **统一连接管理。** 用 [Pi 原生与自定义模型配置](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)接入支持的 API。外部工具走自己的受支持接口，保留原生账号、审批与会话。优先验证无 API Key 的 Codex、DSH 节点和 Pi 中的官方登录。
+2. **按节点适配配置。** 优先使用服务商已提供的兼容端点和 Harness 自带的供应商配置。每个进程使用独立配置、凭据引用和工作目录，避免更改用户日常客户端的全局设置。无法隔离的组合不并行切换。先测 Claude Code 与 Qwen 按量 API、Pi 与 Seed。
+3. **首版之后再评估本地协议转换。** 借鉴 [CC Switch 的 Codex 路由说明](https://github.com/farion1231/cc-switch/blob/main/docs/guides/codex-deepseek-routing-guide-zh.md)。当 Harness 要求 Responses、上游仅支持 Chat Completions 时，可评估局部转换。只对验证通过的组合开放。转换不会增加账号权限、模型能力或套餐额度。
+
+如采用本地转换服务，仅监听本机，按运行和节点绑定短期凭据、目标端点和模型，隔离并行请求。测试多轮工具调用与返回 ID、流式增量、取消、错误、用量、图像输入和上下文接续。禁止为完成转换静默丢弃工具、审批或输入。原生 Harness 的文件变更、用户干预和审批仍由执行适配器负责。能回答一句话只证明基础连通。
