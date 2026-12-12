@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@chordwork/adapters": "0.1.0-dev",
+    "@chordwork/core": "0.1.0-dev",
     "@chordwork/contracts": "0.1.0-dev"
   }
 }

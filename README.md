@@ -28,6 +28,12 @@ npm start
 | `npm test` | 构建并在临时回环端口运行集成测试 |
 | `npm run check` | 执行 lint、构建和自动化测试，与 CI 保持一致 |
 
+## 试运行 Pi
+
+在根目录执行 `npm run pi:demo`。无需启动服务器或配置密钥。演示使用真实 Pi 会话、脚本化的本机模型响应和内存文件副本。可以看到文件清单、读取、修改和验证四步。演示会核对返回给模型的证据，确认新存档默认音量为 60%，旧存档仍为 35%。这次演示验证工具调用链，模型自主决策能力需要单独实测。
+
+可选的 `npm run pi:probe -- --live` 会向你配置的 Chat Completions 端点发送一次**可能计费**的固定文本请求。只用于有明确授权的连接。先在服务进程的环境中提供 `CHORDWORK_PI_BASE_URL`（含接口前缀，例如 `https://example.invalid/v1`）、`CHORDWORK_PI_MODEL`、`CHORDWORK_PI_API_KEY`。不要把密钥写进源码或提交到 Git。命令不加载项目文件和工具，只报告检查结果。详见[验证范围](docs/modules/runtime.md)。
+
 ## 体验设计原型
 
 ![Chordwork 工作流主会话中的任务卡片](docs/prototypes/task-cards.png)
