@@ -5,14 +5,14 @@ import { type ConnectionInput, localAddress } from '@chordwork/contracts';
 import { ChatApi } from './chat-api.js';
 import { createLocalServer } from './server.js';
 
-export function start(initial?: ConnectionInput, onClose?: () => void) {
+export function start(initial?: ConnectionInput, demo?: { close: () => void }) {
   const origin = localAddress(process.env.CHORDWORK_PORT);
   const port = Number(new URL(origin).port || 80);
   const root = process.env.CHORDWORK_HOME || join(homedir(), '.chordwork');
   mkdirSync(root, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') process.umask(0o077);
   const db = join(root, 'chat.sqlite');
-  const api = new ChatApi(db, initial);
+  const api = new ChatApi(db, initial, !!demo);
   if (process.platform !== 'win32') chmodSync(db, 0o600);
   const server = createLocalServer(api);
   const auth = join(root, `cli-${port}.token`);
@@ -26,7 +26,7 @@ export function start(initial?: ConnectionInput, onClose?: () => void) {
     server.closeAllConnections();
     if (wrote) unlinkSync(auth);
     await api.close();
-    onClose?.();
+    demo?.close();
   }
   server.on('error', () => {
     console.error('无法监听本机端口，请检查 CHORDWORK_PORT');

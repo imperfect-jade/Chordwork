@@ -4,7 +4,7 @@
 
 Chordwork 是一个面向本地工作的 AI Agent 应用。简单任务在一个对话中完成。复杂项目由用户与主 Agent 一起明确需求，再让不同模型和本机 Agent 工具分工协作。用户可以随时进入任何节点，查看修改、处理审批或调整方向。
 
-**M0 · Pi 接入验证。** 内置运行时已接入 Pi Coding Agent SDK，使用本机模拟模型测试。Web 和 CLI 目前提供只读状态检查。真实厂商连接、任务调度和交互式 TUI 仍待验证或开发。下图为使用示例数据的设计原型。
+**单 Agent 独立对话已接入。** 浏览器与终端共享本机 Pi 服务和 SQLite 历史。支持选择模型、流式回复、停止生成、查看用量和跨入口接续。已用本机模拟 Chat Completions 端点验证，真实厂商兼容性仍待逐项实测。独立对话只处理文本，项目文件工具、工作流与完整 TUI 仍在后续阶段。
 
 ## 启动开发环境
 
@@ -16,11 +16,22 @@ npm run check
 npm start
 ```
 
-在浏览器打开 [本地状态页](http://127.0.0.1:41731)，在另一个终端执行 `npm run cli -- status`。需要纯 JSON 时使用 `npm run --silent cli -- status --json`。按 Ctrl+C 停止服务。端口冲突时，在两个终端设置相同的 `CHORDWORK_PORT` 再启动。
+### 开始对话
+
+1. 打开服务启动后打印的一次性链接。也可打开[本地工作台](http://127.0.0.1:41731)输入配对码。链接五分钟内有效，可用 `npm run cli -- pair` 获取新链接。请勿分享配对链接。
+2. 在「模型连接」添加 Chat Completions 接口地址、模型 ID 和 API 密钥。地址应包含服务前缀，例如 `https://example.invalid/v1`，程序追加 `/chat/completions`。也可以在启动前设置下方的三个环境变量。配置时不请求模型，发送时会向所选端点传输输入和近期对话，可能计费。
+3. 新对话可选择连接。Enter 发送，Shift + Enter 换行，生成时点击停止。右上角展开详情可查看会话 ID 与用量。切换模型会另开对话，旧对话仍绑定原模型和端点。
+4. 在另一个终端运行 `npm run cli -- chat`，输入 `/list` 后用 `/open 对话ID` 接续。脚本可用 `npm run --silent cli -- send new "你好" --json`。多个连接时请指定 `--model 连接ID`。详见[终端说明](apps/cli/README.md)。
+
+**无密钥体验**可将最后一步 `npm start` 换成 `npm run demo`，打开打印的配对链接，选择「本机演示 · 回显」。它通过真实 Pi 会话返回模拟回复，不会解答问题。
+
+**存储与恢复**使用当前用户目录下的 `.chordwork`，会话以明文保存到 `chat.sqlite`。浏览器添加的 API 密钥只保留在服务内存。重启后重新配对，并恢复相同的模型和接口地址即可续聊。关闭页面不会中断生成。Ctrl+C 停止服务。可用 `CHORDWORK_HOME` 和 `CHORDWORK_PORT` 指定私有数据目录与端口，两个终端须设置一致。同一数据目录只运行一个服务实例。
 
 | 命令 | 用途 |
 | --- | --- |
 | `npm run dev` | 构建并启动服务，修改源码后重新运行 |
+| `npm run demo` | 构建并启动带本机模拟模型的对话服务 |
+| `npm run cli -- status` | 检查本地服务，追加 `--json` 获取机器可读结果 |
 | `npm run build` | 按 TypeScript 项目依赖编译，再构建 React 页面 |
 | `npm run typecheck` | 执行 TypeScript 项目构建检查，生成后端和共享包的类型及代码 |
 | `npm run lint` | 检查格式、代码质量和跨包依赖 |

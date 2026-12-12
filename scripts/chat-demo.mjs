@@ -18,7 +18,8 @@ const mock = await modelServer((body) => {
 });
 try {
   console.log('演示模式 · 模拟模型只回显输入，无需密钥。');
-  start({ ...mock.config, model: '本机演示 · 回显' }, () => mock.close());
+  const { baseUrl, apiKey } = mock.config;
+  start({ baseUrl, apiKey, model: '本机演示 · 回显' }, mock);
 } catch (error) {
   mock.close();
   throw error;

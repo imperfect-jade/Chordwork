@@ -59,7 +59,10 @@ test('server delivers the built web client and its local scripts and styles', as
   for (const [, path] of assets) {
     const asset = await fetch(origin + path);
     assert.equal(asset.status, 200);
-    assert.match(asset.headers.get('content-type'), /text\/(css|javascript)/);
+    assert.match(
+      asset.headers.get('content-type'),
+      path.endsWith('.svg') ? /image\/svg\+xml/ : /text\/(css|javascript)/,
+    );
     await asset.body.cancel();
   }
 });

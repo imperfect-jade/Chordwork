@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+// Avoid dynamic evaluation when these schemas run under the local UI's CSP.
+z.config({ jitless: true });
+
 const id = z.uuid();
 const count = z.int().nonnegative();
 const key = z.string().regex(/^[a-f0-9]{32}$/);

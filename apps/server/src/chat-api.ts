@@ -55,8 +55,8 @@ export class ChatApi {
   private store: ChatStore;
   private engine: Conversations;
 
-  constructor(path: string, initial?: ConnectionInput) {
-    if (initial) this.configure(parse(connectionSchema, initial));
+  constructor(path: string, initial?: ConnectionInput, demo = false) {
+    if (initial) this.configure(parse(connectionSchema, initial), demo);
     this.store = new ChatStore(path);
     this.engine = new Conversations(
       this.store,
@@ -75,17 +75,17 @@ export class ChatApi {
     return this.code;
   }
 
-  private configure(input: ConnectionInput) {
+  private configure(input: ConnectionInput, demo = false) {
     try {
       const url = new URL(input.baseUrl);
       const baseUrl = url.href.replace(/\/+$/, '');
       const config = { ...input, baseUrl, contextWindow: 32768, maxTokens: 4096 };
       createPiRuntime(config);
       const key = createHash('sha256')
-        .update(JSON.stringify([baseUrl, input.model]))
+        .update(demo ? 'chordwork:local-demo' : JSON.stringify([baseUrl, input.model]))
         .digest('hex')
         .slice(0, 32);
-      const info = { key, name: input.model, endpoint: url.origin };
+      const info = { key, name: input.model, endpoint: demo ? '本机模拟' : url.origin };
       this.connections.set(key, { info, config });
       return info;
     } catch {

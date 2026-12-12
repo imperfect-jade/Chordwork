@@ -10,12 +10,18 @@ async function serveAsset(path: string, res: ServerResponse) {
   // Only expose the entry document and generated Vite assets.
   const file = path === '/' ? 'index.html' : path.slice(1);
   const page = file === 'index.html';
-  if (!page && !/^assets\/[\w-]+\.(css|js)$/.test(file)) {
+  if (!page && !/^assets\/[\w-]+\.(css|js|svg)$/.test(file)) {
     res.writeHead(404).end();
     return;
   }
   const bytes = await readFile(new URL(file, webRoot));
-  const type = page ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
+  const type = page
+    ? 'text/html'
+    : file.endsWith('.js')
+      ? 'text/javascript'
+      : file.endsWith('.svg')
+        ? 'image/svg+xml'
+        : 'text/css';
   res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(bytes);
 }
 
