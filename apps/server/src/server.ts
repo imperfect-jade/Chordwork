@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { HEALTH_PATH, type ServiceHealth } from '@chordwork/contracts';
+import type { ChatApi } from './chat-api.js';
 
 const webRoot = new URL('../../web/dist/', import.meta.url);
 const health: ServiceHealth = { service: 'chordwork', apiVersion: 1, status: 'ok' };
@@ -18,7 +19,7 @@ async function serveAsset(path: string, res: ServerResponse) {
   res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(bytes);
 }
 
-export function createLocalServer() {
+export function createLocalServer(api?: ChatApi) {
   return createServer((request, response) => {
     const { headers, method, url = '' } = request;
     const host =
@@ -33,11 +34,15 @@ export function createLocalServer() {
       "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     response.setHeader('Cache-Control', 'no-store');
+    const path = url.split('?')[0] ?? '';
+    if (api && path.startsWith('/v1/') && path !== HEALTH_PATH) {
+      api.handle(request, response, path);
+      return;
+    }
     if (method !== 'GET') {
       response.writeHead(405, { Allow: 'GET' }).end();
       return;
     }
-    const path = url.split('?')[0] ?? '';
     if (path === HEALTH_PATH) {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(health));
       return;

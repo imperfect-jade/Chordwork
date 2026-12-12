@@ -1,3 +1,5 @@
+export * from './chat.js';
+
 import { HEALTH_PATH, parseServiceHealth, type ServiceHealth } from '@chordwork/contracts';
 
 export { localAddress, type ServiceHealth } from '@chordwork/contracts';

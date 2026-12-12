@@ -26,7 +26,11 @@ export async function modelServer(reply) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     }
     send({ role: 'assistant' });
-    for (const part of response.parts ?? []) send({ content: part });
+    for (const part of response.parts ?? []) {
+      if (response.delay) await new Promise((resolve) => setTimeout(resolve, response.delay));
+      if (res.destroyed) return;
+      send({ content: part });
+    }
     if (response.tool)
       send({
         tool_calls: [

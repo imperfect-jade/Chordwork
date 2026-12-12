@@ -1,0 +1,104 @@
+import {
+  type ChatEvent,
+  type ConnectionInput,
+  eventSchema,
+  historySchema,
+  indexSchema,
+  modelSchema,
+  pairingSchema,
+  type SendInput,
+  tokenSchema,
+  turnSchema,
+} from '@chordwork/contracts';
+
+export type {
+  Chat,
+  ChatEvent,
+  ChatIndex,
+  ConnectionInput,
+  History,
+  ModelInfo,
+  SendInput,
+  Turn,
+} from '@chordwork/contracts';
+
+export class ServiceError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class ChatClient {
+  constructor(
+    private origin: string,
+    private token = '',
+  ) {}
+  private async request(path: string, data?: unknown, signal?: AbortSignal) {
+    const response = await fetch(new URL(`/v1/${path}`, this.origin), {
+      method: data ? 'POST' : 'GET',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: {
+        ...(data ? { 'Content-Type': 'application/json' } : {}),
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      },
+      ...(data ? { body: JSON.stringify(data) } : {}),
+      signal: signal ?? AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      const reason = await response.json().catch(() => null);
+      throw new ServiceError(
+        response.status,
+        typeof reason?.error === 'string' ? reason.error : '服务请求失败',
+      );
+    }
+    return response;
+  }
+
+  async pair(code: string) {
+    return tokenSchema.parse(await (await this.request('pair', { code })).json()).token;
+  }
+  async pairingCode() {
+    return pairingSchema.parse(await (await this.request('pairing-code', {})).json()).code;
+  }
+  async configure(data: ConnectionInput) {
+    return modelSchema.parse(await (await this.request('models', data)).json());
+  }
+  async index() {
+    return indexSchema.parse(await (await this.request('conversations')).json());
+  }
+  async history(id: string) {
+    return historySchema.parse(
+      await (await this.request(`conversations/${encodeURIComponent(id)}`)).json(),
+    );
+  }
+  async send(input: SendInput) {
+    return turnSchema.parse(await (await this.request('messages', input)).json());
+  }
+  async cancel(chatId: string, id: string) {
+    return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
+  }
+  async *events(signal: AbortSignal): AsyncGenerator<ChatEvent> {
+    const response = await this.request('events', undefined, signal);
+    if (!response.body) throw new Error('未收到事件流');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) if (line) yield eventSchema.parse(JSON.parse(line));
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (!signal.aborted) throw new Error('服务连接中断');
+  }
+}
