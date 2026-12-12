@@ -1,6 +1,7 @@
 import {
   type ChatClient,
   type ChatIndex,
+  type FileAccess,
   type History,
   type Project,
   ServiceError,
@@ -23,6 +24,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [modelKey, setModel] = useState('');
+  const [files, setFiles] = useState<FileAccess>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = id || `new:${draftProject}`;
   const draft = drafts[draftKey] ?? '';
@@ -128,6 +130,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
 
   function choose(next: string, scope = '') {
     if (sending) return;
+    setFiles(undefined);
     setNotice('');
     if (next !== id) setHistory(undefined);
     setDraftProject(next ? '' : scope);
@@ -155,10 +158,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         chatId: target,
         projectId,
         input: draft,
+        files,
         modelKey: model.key,
         version: chat?.version ?? 0,
       });
       setDraft('');
+      setFiles(undefined);
       setDraftProject('');
       select(target);
     } catch (error) {
@@ -187,7 +192,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     chat,
     model,
     connected,
-    setModel,
+    setModel: (key: string) => {
+      if (model && model.key !== key) setFiles(undefined);
+      setModel(key);
+    },
+    files,
+    setFiles,
     turns: data?.turns ?? [],
     draft,
     setDraft,

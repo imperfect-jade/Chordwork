@@ -210,7 +210,7 @@ export default function ProjectDialog({
                 {createFolder
                   ? '请确保上级目录已存在，只创建最后一级。'
                   : '请填写已有文件夹的路径。'}
-                当前只绑定目录，不读取或上传项目文件。
+                创建项目时不会读取或上传文件内容。
               </small>
             </>
           )}

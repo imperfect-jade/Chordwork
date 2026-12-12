@@ -1,0 +1,349 @@
+.sheet.fileDialog {
+  width: min(1100px, 95vw);
+  height: min(748px, 92dvh);
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+}
+.fileDialog[open],
+.directories,
+.fileEditor,
+.fileCompare > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.comparePath small,
+.fileDialog small,
+.fileTrace,
+.fileScope label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fileTop,
+.fileBar,
+.fileBottom,
+.fileSearch,
+.createFile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fileTop {
+  padding: 13px 20px;
+  gap: 10px;
+}
+.fileTop > svg {
+  color: var(--accent);
+  width: 20px;
+  height: 20px;
+}
+.fileTop h2,
+.fileBar strong,
+.fileList span,
+.fileCount,
+.fileScope span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fileTop :where(h2) span {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 14px;
+}
+.fileDialog .error {
+  padding: 4px 18px;
+  overflow-wrap: anywhere;
+}
+.fileBody,
+.fileCompare {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: clamp(252px, 28%, 310px) minmax(0, 1fr);
+}
+.directories {
+  background: #fafafd;
+  border-right: 1px solid var(--line);
+}
+.fileSearch,
+.createFile {
+  padding: 12px;
+  gap: 4px;
+}
+.fileDialog input {
+  margin: 0;
+  padding: 6px 9px;
+  background: white;
+  min-width: 0;
+}
+.fileDialog select,
+.fileScope select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid #dedee8;
+  border-radius: 8px;
+  padding: 6px 3px;
+  background: white;
+}
+.fileBar {
+  padding: 8px 14px;
+  min-height: 48px;
+}
+.directories .fileBar {
+  gap: 3px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.fileBar button:where(:not(.solid)),
+.createFile button {
+  padding: 6px;
+  color: #656878;
+}
+.fileBar .solid {
+  padding: 6px 12px;
+}
+.fileList {
+  padding: 6px 8px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.fileList button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 7px 9px;
+  font-size: 13px;
+}
+.fileList button:where([aria-pressed="true"]) {
+  background: var(--pale);
+  color: var(--accent);
+}
+.fileList svg {
+  color: #817ac0;
+  width: 16px;
+  height: 16px;
+}
+.fileList small {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fileList p {
+  text-align: center;
+}
+.fileCount {
+  flex: none;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+}
+.fileEmpty {
+  margin: auto;
+  text-align: center;
+  padding: 24px;
+}
+.fileEmpty svg {
+  color: #9f97d8;
+  width: 35px;
+  height: 35px;
+  margin-bottom: 10px;
+}
+.fileReview textarea,
+.fileDialog textarea {
+  resize: none;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  tab-size: 4;
+  font:
+    14px / 22px "Cascadia Mono",
+    Consolas,
+    monospace;
+  padding: 16px 19px;
+  outline-offset: -2px;
+}
+.fileReview textarea:focus-visible,
+.fileDialog textarea:focus-visible {
+  outline: 2px solid #d6d1f4;
+}
+.fileBottom {
+  padding: 13px 16px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.fileBottom > :first-child {
+  margin-right: auto;
+}
+.fileBottom span {
+  font-size: 13px;
+}
+.details.fileReview {
+  width: clamp(360px, 37vw, 720px);
+  max-width: 100vw;
+  padding: 0;
+}
+.fileReview .error {
+  padding: 0 16px;
+}
+.comparePath {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 11px 18px;
+}
+.fileCompare {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.fileCompare h3 {
+  font-size: 13px;
+  padding: 9px 18px;
+  font-weight: 500;
+  background: #f5f5f9;
+}
+.fileCompare > div + div h3 {
+  color: var(--accent);
+  background: var(--pale);
+}
+.fileScope {
+  display: grid;
+  gap: 7px;
+  padding-bottom: 12px;
+}
+.fileScope > div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 105px;
+  overflow: auto;
+}
+.changeStrip {
+  display: flex;
+  padding: 4px 3px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px;
+}
+.changeStrip button,
+.changeLink {
+  min-width: 0;
+  padding: 4px;
+  color: var(--accent);
+  gap: 4px;
+}
+.changeLink {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.changeStrip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileScope button,
+.markdown .reviewFile {
+  background: var(--pale);
+  color: #574cb4;
+  max-width: 100%;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.fileScope button {
+  max-width: min(320px, 100%);
+  white-space: nowrap;
+  padding: 3px 9px;
+}
+.fileScope svg {
+  width: 14px;
+}
+.fileScope select {
+  margin: 0 5px;
+  padding: 1px 4px;
+}
+.fileTrace {
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.fileTrace summary {
+  cursor: pointer;
+}
+.fileTrace div {
+  white-space: pre-wrap;
+  padding: 2px 12px;
+}
+.markdown .reviewFile {
+  margin-bottom: 7px;
+  text-align: left;
+}
+.fileScope button:hover,
+.markdown .reviewFile:hover {
+  background: #e2defa;
+}
+@media (max-width: 760px) {
+  .sheet.fileDialog {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+  .fileTop {
+    padding: 8px 12px;
+  }
+  .fileBody {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(195px, 37%) minmax(0, 1fr);
+  }
+  .details.fileReview {
+    width: 100%;
+  }
+  .directories {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .fileCount {
+    display: none;
+  }
+  .fileSearch,
+  .createFile,
+  .fileBottom {
+    padding: 7px 10px;
+  }
+  .fileBar,
+  .directories .fileBar {
+    min-height: 36px;
+    padding: 4px 10px;
+  }
+  .fileDialog textarea {
+    padding: 10px;
+  }
+  .fileBottom small {
+    width: 100%;
+  }
+  .fileBottom button {
+    flex: 1;
+  }
+  .fileEmpty {
+    padding: 12px;
+  }
+}
+@media (max-height: 540px) {
+  .sheet.fileDialog {
+    overflow: auto;
+  }
+  .fileBody,
+  .fileCompare {
+    min-height: 420px;
+  }
+}

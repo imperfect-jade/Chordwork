@@ -1,4 +1,4 @@
-import { ChatClient } from '@chordwork/client';
+import { ChatClient, type FileChange } from '@chordwork/client';
 import {
   ArrowUp,
   ChevronDown,
@@ -7,6 +7,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   Lightbulb,
   PanelLeft,
   PanelRight,
@@ -26,6 +27,8 @@ import { useChat } from './useChat.js';
 const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
+const Files = lazy(() => import('./Files.js'));
+const FileReview = lazy(() => import('./FileReview.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
 if (initial) window.history.replaceState(null, '', location.pathname);
 
@@ -77,12 +80,14 @@ const ideas = [
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
   const [action, setAction] = useState<ProjectAction>();
+  const [fileView, viewFiles] = useState(false);
   const { project } = c;
   const discussion = c.chat?.workflow;
   const [models, setModels] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState<boolean | FileChange>(false);
+  const changes = c.turns.at(-1)?.changes;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -212,6 +217,19 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {project && <span className="slash">/</span>}
           <strong>{c.chat?.title ?? '新对话'}</strong>
           {discussion && <span className="phase">需求讨论</span>}
+          {project && (
+            <button
+              type="button"
+              className="transfer"
+              aria-label="项目文件"
+              title="项目文件"
+              disabled={project.status !== 'ready' || !inputReady}
+              onClick={() => viewFiles(true)}
+            >
+              <FolderTree />
+              <span>项目文件</span>
+            </button>
+          )}
           {c.chat && !c.projectId && (
             <button
               type="button"
@@ -232,7 +250,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             title="对话详情"
             aria-label="对话详情"
             className="icon"
-            onClick={() => setDetails(!details)}
+            onClick={() => setDetails(details !== true)}
           >
             <PanelRight />
           </button>
@@ -267,7 +285,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               )}
               <Suspense fallback={<p>正在显示消息…</p>}>
                 {c.turns.map((t) => (
-                  <Message key={t.id} turn={t} />
+                  <Message key={t.id} turn={t} review={setDetails} />
                 ))}
               </Suspense>
             </div>
@@ -289,6 +307,27 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
         )}
         <div className="column controls">
+          {changes && changes.length > 0 && (
+            <div className="changeStrip">
+              <span>本轮建议 · {changes.length} 个文件</span>
+              {changes.slice(0, 2).map((change) => (
+                <button
+                  type="button"
+                  title={change.path}
+                  key={change.path}
+                  onClick={() => setDetails(change)}
+                >
+                  <FileText />
+                  <span>{change.path}</span>
+                </button>
+              ))}
+              {changes.length > 2 && (
+                <button type="button" className="linkButton" onClick={() => setDetails(true)}>
+                  查看全部
+                </button>
+              )}
+            </div>
+          )}
           {c.notice && (
             <p role="alert" className="error">
               {c.notice}
@@ -300,6 +339,45 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             </p>
           )}
           <div className="composer">
+            {c.files && (
+              <div className="fileScope">
+                <div>
+                  {c.files.entries.map((entry) => (
+                    <button
+                      type="button"
+                      key={entry.path}
+                      title={entry.path}
+                      aria-label={`移除 ${entry.path}`}
+                      disabled={c.sending}
+                      onClick={() => {
+                        if (!c.files) return;
+                        const entries = c.files.entries.filter((f) => f.path !== entry.path);
+                        c.setFiles(entries.length ? { ...c.files, entries } : undefined);
+                      }}
+                    >
+                      {entry.editable ? '改副本' : '只读'} <span>{entry.path}</span>
+                      <X />
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  仅本轮向所选模型提供文件 · 最多
+                  <select
+                    aria-label="本轮模型请求上限"
+                    disabled={c.sending}
+                    value={c.files.maxRequests}
+                    onChange={(e) =>
+                      c.files && c.setFiles({ ...c.files, maxRequests: Number(e.target.value) })
+                    }
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((count) => (
+                      <option key={count}>{count}</option>
+                    ))}
+                  </select>
+                  次请求，可能多次计费
+                </label>
+              </div>
+            )}
             <textarea
               aria-label="输入消息"
               rows={3}
@@ -401,7 +479,18 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           )}
         </div>
       </main>
-      {details && (
+      {project && typeof details === 'object' && (
+        <Suspense fallback={null}>
+          <FileReview
+            key={details.path}
+            projectId={project.id}
+            client={client}
+            change={details}
+            close={() => setDetails(false)}
+          />
+        </Suspense>
+      )}
+      {details === true && (
         <aside className="details">
           <div className="row">
             <h2>对话详情</h2>
@@ -417,6 +506,19 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           <dl>
             <dt>运行环境</dt>
             <dd>Pi · {discussion ? '工作流主会话' : project ? '项目对话' : '独立对话'}</dd>
+            {changes && changes.length > 0 && (
+              <>
+                <dt>本轮修改建议</dt>
+                {changes.map((change) => (
+                  <dd key={change.path}>
+                    <button type="button" className="changeLink" onClick={() => setDetails(change)}>
+                      <FileText />
+                      {change.path}
+                    </button>
+                  </dd>
+                ))}
+              </>
+            )}
             {project && (
               <>
                 <dt>项目</dt>
@@ -453,9 +555,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </dl>
           <p>
             对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。
-            {project && '当前不会自动读取项目文件。'}
+            {project && '只向模型提供本轮选定的文件。建议须经你采用才会写入原文件。'}
           </p>
         </aside>
+      )}
+      {project && fileView && (
+        <Suspense fallback={<span role="status">正在打开文件…</span>}>
+          <Files
+            client={client}
+            project={project}
+            close={() => viewFiles(false)}
+            access={c.files}
+            select={discussion ? undefined : c.setFiles}
+          />
+        </Suspense>
       )}
       {action && (
         <Suspense fallback={null}>

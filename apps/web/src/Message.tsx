@@ -1,11 +1,25 @@
-import type { Turn } from '@chordwork/client';
-import { Check, Copy } from 'lucide-react';
+import type { FileChange, Turn } from '@chordwork/client';
+import { Check, Copy, FileDiff } from 'lucide-react';
 import { memo, useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
 
-const Message = memo(function Message({ turn }: { turn: Turn }) {
+const actions = { list: '列出副本', read: '读取', edit: '修改副本', check: '检查' };
+const results = {
+  completed: '成功',
+  denied: '已拒绝',
+  conflict: '版本冲突',
+  failed: '失败',
+  cancelled: '已取消',
+};
+const Message = memo(function Message({
+  turn,
+  review,
+}: {
+  turn: Turn;
+  review: (change: FileChange) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const status = {
@@ -21,6 +35,26 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
       <div className="assistant">
         <Mark />
         <div className="markdown">
+          {turn.files && (
+            <details className="fileTrace">
+              <summary>
+                {turn.files.entries.length} 个文件 · {turn.tools?.length ?? 0} 次工具操作
+              </summary>
+              {turn.files.entries.map((f) => (
+                <div key={f.path}>
+                  {f.editable ? '可改副本' : '只读'} · {f.path}
+                </div>
+              ))}
+              <div>
+                {turn.tools
+                  ?.map(
+                    (t, i) =>
+                      `${i + 1}. ${actions[t.action]} ${t.file ?? ''} · ${results[t.state]}`,
+                  )
+                  .join('\n')}
+              </div>
+            </details>
+          )}
           {turn.omitted > 0 && <small>本轮省略了较早的 {turn.omitted} 轮历史</small>}
           <Markdown
             remarkPlugins={[gfm]}
@@ -39,6 +73,14 @@ const Message = memo(function Message({ turn }: { turn: Turn }) {
           >
             {turn.answer}
           </Markdown>
+          {turn.changes?.map((change) => (
+            <div key={change.path}>
+              <button type="button" className="reviewFile" onClick={() => review(change)}>
+                <FileDiff />
+                查看修改建议 · {change.path}
+              </button>
+            </div>
+          ))}
           {status && (
             <small className={turn.status === 'failed' ? 'error' : 'status'}>
               {status}

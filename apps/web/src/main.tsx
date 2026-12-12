@@ -3,6 +3,7 @@ import { App } from './App.js';
 import './styles.css';
 import './services.css';
 import './projects.css';
+import './files.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('缺少页面挂载点');
