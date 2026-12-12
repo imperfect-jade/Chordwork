@@ -4,9 +4,11 @@ import { dirname, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const allowed = {
+  '@chordwork/core': [],
+  '@chordwork/adapters': ['@chordwork/core'],
   '@chordwork/contracts': [],
   '@chordwork/client': ['@chordwork/contracts'],
-  '@chordwork/server': ['@chordwork/contracts'],
+  '@chordwork/server': ['@chordwork/contracts', '@chordwork/core', '@chordwork/adapters'],
   '@chordwork/cli': ['@chordwork/client'],
   '@chordwork/web': ['@chordwork/client'],
 };
@@ -25,6 +27,9 @@ for (const manifest of globSync(['apps/*/package.json', 'packages/*/package.json
   }
 
   for (const dep of Object.keys(dependencies)) {
+    if (dep.startsWith('@earendil-works/') && name !== '@chordwork/adapters') {
+      fail(manifest, 'Pi SDK 依赖只能在适配器中声明');
+    }
     if (dep.startsWith('@chordwork/') && !allowed[name].includes(dep)) {
       fail(manifest, `禁止依赖 ${dep}`);
     }
@@ -39,7 +44,7 @@ for (const manifest of globSync(['apps/*/package.json', 'packages/*/package.json
           fail(file, `跨包引用请使用公开入口 ${specifier}`);
         }
       } else if (isBuiltin(specifier)) {
-        if (!['@chordwork/server', '@chordwork/cli'].includes(name)) {
+        if (!['@chordwork/server', '@chordwork/cli', '@chordwork/adapters'].includes(name)) {
           fail(file, `浏览器共享代码不能依赖 ${specifier}`);
         }
       } else {

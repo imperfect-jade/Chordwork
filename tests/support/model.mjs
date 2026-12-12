@@ -1,0 +1,68 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+
+// A real HTTP peer. Only its answers are scripted. Pi still serializes requests and parses SSE.
+export async function modelServer(reply) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push({ path: req.url, authorization: req.headers.authorization, body });
+    const response = await reply(body, requests.length);
+    if (res.destroyed) return;
+    if (response.status) {
+      res.writeHead(response.status, response.headers).end('Sensitive provider diagnostic');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    function send(delta, finish = null, usage) {
+      const chunk = {
+        id: 'mock',
+        model: body.model,
+        choices: [{ index: 0, delta, finish_reason: finish }],
+        usage,
+      };
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+    }
+    send({ role: 'assistant' });
+    for (const part of response.parts ?? []) send({ content: part });
+    if (response.tool)
+      send({
+        tool_calls: [
+          {
+            index: 0,
+            id: `call_${requests.length}`,
+            type: 'function',
+            function: {
+              name: response.tool,
+              arguments: JSON.stringify(response.args),
+            },
+          },
+        ],
+      });
+    const input = response.input ?? 12;
+    send({}, response.finish ?? (response.tool ? 'tool_calls' : 'stop'), {
+      prompt_tokens: input,
+      completion_tokens: 4,
+      total_tokens: input + 4,
+    });
+    res.end('data: [DONE]\n\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    requests,
+    config: {
+      baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+      apiKey: 'test-key',
+      model: 'explicit-model',
+      contextWindow: 8192,
+      maxTokens: 512,
+    },
+    close() {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}

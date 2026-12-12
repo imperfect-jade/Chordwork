@@ -1,0 +1,55 @@
+// Only the host may construct a session. This interface is never an HTTP payload.
+export interface SessionOptions {
+  instructions: string;
+  /** Rebuild from host-filtered context after a restart or change of permissions. */
+  context?: string;
+  budget: RequestBudget;
+}
+
+export type RuntimeEvent =
+  | { type: 'request'; purpose: 'chat' | 'compaction' }
+  | { type: 'text'; delta: string }
+  | {
+      type: 'usage';
+      purpose: 'chat' | 'compaction';
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+    }
+  | { type: 'compaction'; state: 'started' | 'completed' | 'failed' };
+
+export type TurnResult =
+  | { status: 'completed'; text: string }
+  | { status: 'cancelled' }
+  | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' };
+
+export interface AgentSession {
+  run(input: string, emit: (event: RuntimeEvent) => void): Promise<TurnResult>;
+  followUp(input: string): Promise<void>;
+  cancel(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface AgentRuntime {
+  open(options: SessionOptions): Promise<AgentSession>;
+}
+
+/** Count network attempts, even if a response is lost. This is not a monetary limit. */
+export class RequestBudget {
+  #remaining: number;
+  constructor(limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid request limit');
+    this.#remaining = limit;
+  }
+
+  get remaining() {
+    return this.#remaining;
+  }
+
+  reserve(): boolean {
+    if (this.#remaining === 0) return false;
+    this.#remaining--;
+    return true;
+  }
+}
