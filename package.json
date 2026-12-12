@@ -1,0 +1,31 @@
+{
+  "name": "chordwork",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.12.1",
+  "engines": {
+    "node": ">=24.0.0",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc -b && npm run build --workspace @chordwork/web",
+    "typecheck": "tsc -b",
+    "lint": "biome check . && node scripts/check-boundaries.mjs",
+    "format": "biome check --write .",
+    "test": "npm run build && node --test \"tests/*.test.mjs\"",
+    "check": "npm run lint && npm test",
+    "dev": "npm run build && npm start",
+    "start": "node apps/server/dist/main.js",
+    "cli": "node apps/cli/dist/main.js"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~6.0.0"
+  }
+}

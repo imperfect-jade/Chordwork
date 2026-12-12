@@ -1,0 +1,101 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    15px / 1.65 system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+  color: #202b28;
+  background: #f6f8f6;
+}
+main {
+  max-width: 640px;
+  margin: clamp(36px, 14vh, 160px) auto;
+  padding: 0 20px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 650;
+  margin-bottom: 20px;
+}
+svg {
+  color: #157260;
+}
+small {
+  font-size: 13px;
+  color: #66746e;
+  font-weight: 500;
+  margin-left: auto;
+}
+section {
+  background: white;
+  border: 1px solid #dfe5e1;
+  border-radius: 18px;
+  padding: clamp(20px, 5vw, 36px);
+}
+h1 {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+h1::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #78928a;
+}
+.online::before {
+  background: #198369;
+  box-shadow: 0 0 0 5px #e5f6ee;
+}
+.offline::before {
+  background: #b54329;
+  box-shadow: 0 0 0 5px #fcece5;
+}
+p,
+dt {
+  color: #5b6b66;
+}
+dl {
+  margin: 26px 0;
+}
+dl div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 13px 0;
+  border-top: 1px solid #edf0ef;
+}
+dd {
+  margin: 0;
+  font:
+    14px / 1.6 Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+button {
+  cursor: pointer;
+  background: #136454;
+  color: white;
+  font: inherit;
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 20px;
+}
+button:hover {
+  background: #0d5043;
+}
+button:disabled {
+  opacity: 0.6;
+}

@@ -4,11 +4,33 @@
 
 Chordwork 是一个面向本地工作的 AI Agent 应用。简单任务在一个对话中完成。复杂项目由用户与主 Agent 一起明确需求，再让不同模型和本机 Agent 工具分工协作。用户可以随时进入任何节点，查看修改、处理审批或调整方向。
 
-**项目正在准备 M0 技术验证。** 仓库目前包含产品设计、开发规格、验收用例和可交互的浏览器原型。原型使用示例数据，尚未接入真实模型、工程文件或任务调度。
+**M0 · 工程初始化。** 本地服务、Web 和 CLI 已接通只读状态检查。Pi、模型调用、任务调度和交互式 TUI 尚未接入。下图为使用示例数据的设计原型。
+
+## 启动开发环境
+
+使用 Node.js 24 与 npm 11，在仓库根目录运行以下命令。首次安装与本地验证都不需要模型密钥。
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm start
+```
+
+在浏览器打开 [本地状态页](http://127.0.0.1:41731)，在另一个终端执行 `npm run cli -- status`。需要纯 JSON 时使用 `npm run --silent cli -- status --json`。按 Ctrl+C 停止服务。端口冲突时，在两个终端设置相同的 `CHORDWORK_PORT` 再启动。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 构建并启动服务，修改源码后重新运行 |
+| `npm run build` | 按 TypeScript 项目依赖编译，再构建 React 页面 |
+| `npm run typecheck` | 执行 TypeScript 项目构建检查，生成后端和共享包的类型及代码 |
+| `npm run lint` | 检查格式、代码质量和跨包依赖 |
+| `npm run format` | 应用 Biome 格式化与安全修复 |
+| `npm test` | 构建并在临时回环端口运行集成测试 |
+| `npm run check` | 执行 lint、构建和自动化测试，与 CI 保持一致 |
+
+## 体验设计原型
 
 ![Chordwork 工作流主会话中的任务卡片](docs/prototypes/task-cards.png)
-
-## 体验原型
 
 在本地浏览器打开 [workspace.html](docs/prototypes/workspace.html)，无需安装依赖。
 
@@ -28,6 +50,7 @@ Chordwork 是一个面向本地工作的 AI Agent 应用。简单任务在一个
 
 | 文档 | 内容 |
 | --- | --- |
+| [工程结构](docs/05-工程结构.md) | 目录职责、包依赖与新功能的归属 |
 | [产品设计](docs/02-产品设计.md) | 使用场景、已确认的决策与首版目标 |
 | [开发规格与模块索引](docs/03-开发规格.md) | 架构、共享对象、模块边界与里程碑 |
 | [运行时与接入](docs/modules/runtime.md) | Pi SDK、模型 API、本机 Harness 和客户端协议 |

@@ -1,0 +1,9 @@
+{
+  "name": "@chordwork/server",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@chordwork/contracts": "0.1.0-dev"
+  }
+}
