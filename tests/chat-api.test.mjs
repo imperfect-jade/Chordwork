@@ -155,6 +155,14 @@ test('terminal sends and resumes an authenticated browser conversation with JSON
       env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root },
     });
   await setupModel(service.web, mock);
+  const resources = JSON.parse((await run('services', '--json')).stdout);
+  assert.deepEqual(resources.host, await service.web.host());
+  assert.deepEqual(resources.services, await service.web.services());
+  assert.equal(resources.host.checkedAt, null);
+  await assert.rejects(run('services', 'test', resources.services[0].id, mock.config.model), {
+    code: 1,
+  });
+  assert.equal(mock.requests.length, 0);
   const first = await run('send', 'new', '第一回合', '--json');
   assert.equal(first.stderr, '');
   const { chatId } = JSON.parse(first.stdout);

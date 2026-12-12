@@ -62,3 +62,18 @@ export type SaveService = z.infer<typeof saveServiceSchema>;
 export type ServiceAction = z.infer<typeof serviceActionSchema>;
 export type ServiceCheck = z.infer<typeof checkServiceSchema>;
 export type CheckReport = z.infer<typeof reportSchema>;
+
+export const hostSchema = z.object({
+  host: z.string(),
+  platform: z.string(),
+  checkedAt: z.int().nullable(),
+  harnesses: z.array(
+    z.object({
+      name: z.string(),
+      path: z.string().nullable(),
+      version: z.string().nullable(),
+      login: z.enum(['unchecked', 'signed-in', 'signed-out', 'unknown', 'api-key', 'builtin']),
+    }),
+  ),
+});
+export type HostInfo = z.infer<typeof hostSchema>;

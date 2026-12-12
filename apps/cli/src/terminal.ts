@@ -21,7 +21,8 @@ export function printIndex(index: ChatIndex, command: 'list' | 'models') {
       console.log(clean(`${c.id}  ${c.running ? '●' : ' '} ${c.title} · ${c.model.name}`));
     if (!index.chats.length) console.log('暂无对话');
   } else {
-    for (const m of index.models) console.log(clean(`${m.key}  ${m.name} · ${m.endpoint}`));
+    for (const m of index.models)
+      console.log(clean(`${m.key}  ${m.name} · ${m.label ?? ''} · ${m.endpoint}`));
     if (!index.models.length) console.log('请在浏览器添加模型或配置服务环境变量');
   }
 }
@@ -94,7 +95,7 @@ export async function interactive(client: ChatClient, initial: string) {
   });
   try {
     console.log(
-      'Chordwork · /new  /list  /open ID  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
+      'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
     if (id !== 'new') printHistory(await client.history(id));
     else printIndex(await client.index(), 'models');
@@ -103,7 +104,10 @@ export async function interactive(client: ChatClient, initial: string) {
       if (!line) continue;
       if (line === '/exit') break;
       try {
-        if (line === '/new') {
+        if (line === '/services' || line === '/services --refresh') {
+          const { showResources } = await import('./services.js');
+          await showResources(client, line.endsWith('--refresh'));
+        } else if (line === '/new') {
           id = 'new';
           selected = undefined;
           console.log('新对话');

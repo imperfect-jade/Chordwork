@@ -4,6 +4,7 @@ import {
   discoveredSchema,
   eventSchema,
   historySchema,
+  hostSchema,
   indexSchema,
   modelSchema,
   pairingSchema,
@@ -24,6 +25,7 @@ export type {
   CheckReport,
   ConnectionInput,
   History,
+  HostInfo,
   ModelInfo,
   SaveService,
   SendInput,
@@ -80,6 +82,14 @@ export class ChatClient {
   }
   async discover(data: Pick<ServiceAction, 'id' | 'revision'>) {
     return discoveredSchema.parse(await (await this.request('services/discover', data)).json());
+  }
+
+  async host(refresh = false) {
+    return hostSchema.parse(
+      await (
+        await this.request(refresh ? 'host/inspect' : 'host', refresh ? {} : undefined)
+      ).json(),
+    );
   }
 
   async services() {

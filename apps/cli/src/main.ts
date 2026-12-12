@@ -2,10 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress } from '@chordwork/client';
+import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
   status | pair | models | list
+  services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
+  services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
+  services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
   send <new 或对话 ID> "消息" [--model 连接 ID]
   chat [对话 ID]   交互对话
@@ -24,6 +28,7 @@ async function main() {
     return;
   }
   const valid =
+    command === 'services' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
     (['history', 'cancel'].includes(command) && args.length === 2) ||
     (command === 'chat' && !json && args.length <= 2) ||
@@ -48,6 +53,7 @@ async function main() {
     },
   );
   const client = new ChatClient(origin, token);
+  if (command === 'services') return manage(client, args.slice(1), json);
   if (command === 'pair') {
     const code = await client.pairingCode();
     console.log(json ? JSON.stringify({ code }) : `${origin}/#pair=${code}`);

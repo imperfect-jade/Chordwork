@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inspectHost } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -208,4 +209,28 @@ test('listing a service does not contact a provider, explicit discovery uses GET
   assert.deepEqual(await client.discover(ref(service)), ['alpha', 'new']);
   assert.deepEqual(calls, [['GET', '/v1/models', 'Bearer fake-credential']]);
   assert.deepEqual(await client.index(), index);
+});
+
+test('T91 only explicit inspection runs fixed commands and reports no private login output', async () => {
+  const calls = [];
+  const host = {
+    find: (command) => (command === 'agy' ? null : `/trusted/${command}.exe`),
+    async run(file, args) {
+      calls.push([file, args]);
+      if (args[0] === '--version') return { ok: true, output: 'v1.2.3' };
+      if (file.includes('codex'))
+        return { ok: true, output: 'Logged in using ChatGPT private-account' };
+      return { ok: false, output: '{"loggedIn":false,"email":"private-account"}' };
+    },
+  };
+  const initial = await inspectHost(false, host);
+  assert.equal(initial.checkedAt, null);
+  assert.equal(calls.length, 0);
+  const result = await inspectHost(true, host);
+  assert.deepEqual(
+    result.harnesses.map((h) => h.login),
+    ['builtin', 'signed-in', 'signed-out', 'unknown', 'unchecked'],
+  );
+  assert.equal(calls.length, 5);
+  assert.doesNotMatch(JSON.stringify(result), /private-account/);
 });

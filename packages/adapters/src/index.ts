@@ -1,3 +1,4 @@
+export { inspectHost } from './harnesses/inspect.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';
 export { ChatStore } from './storage/chat.js';
 export { systemCredentials } from './storage/credentials.js';

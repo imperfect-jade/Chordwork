@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ChatStore, type systemCredentials } from '@chordwork/adapters';
+import { ChatStore, inspectHost, type systemCredentials } from '@chordwork/adapters';
 import {
   type ChatEvent,
   type ConnectionInput,
@@ -50,6 +50,8 @@ function parse<T>(
 }
 
 export class ChatApi {
+  private host = inspectHost(false);
+  private checking = false;
   readonly cliToken = randomBytes(32).toString('hex');
   private tokens = new Set<string>();
   private code = '';
@@ -116,6 +118,15 @@ export class ChatApi {
       throw new ChatError(401, '请重新配对本地服务');
     if (post) {
       const data = await body(req);
+      if (path === '/v1/host/inspect') {
+        if (!this.checking) {
+          this.checking = true;
+          this.host = inspectHost(true).finally(() => {
+            this.checking = false;
+          });
+        }
+        return reply(res, await this.host);
+      }
       if (path === '/v1/pairing-code' && cli) return reply(res, { code: this.issueCode() });
       if (path === '/v1/services/discover')
         return reply(res, await this.services.discover(parse(profileRef, data)));
@@ -147,6 +158,7 @@ export class ChatApi {
         return reply(res, await this.engine.cancel(chatId, id));
       }
     } else if (req.method === 'GET') {
+      if (path === '/v1/host') return reply(res, await this.host);
       if (path === '/v1/services') return reply(res, this.services.list());
       if (path === '/v1/conversations')
         return reply(res, {

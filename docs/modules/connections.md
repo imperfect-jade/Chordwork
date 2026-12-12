@@ -21,6 +21,10 @@
 
 ## 用户如何检查现有资源
 
+当前 `GET /v1/host` 返回服务进程所在主机的清单。启动时只在 PATH 中查找程序，显式刷新 `POST /v1/host/inspect` 才运行固定的版本查询、`codex login status` 和 [Claude Code 登录状态查询](https://code.claude.com/docs/en/cli-reference)。不读取登录文件，命令输出只归类为状态。DSH 与 Antigravity 仅探测安装与版本。显示未知的套餐、配额与模型不可用于自动派发。Windows 的 cmd、bat 包装脚本只显示路径，不通过 Shell 运行。
+
+可在服务启动环境指定可信程序的绝对路径，分别使用 `CHORDWORK_CODEX_PATH`、`CHORDWORK_CLAUDE_PATH`、`CHORDWORK_DSH_PATH`、`CHORDWORK_AGY_PATH`。只配置路径不代表工具已经接入调度。
+
 浏览器提供“模型服务”页，TUI 建议用 `/services` 打开同一份清单。页面以执行主机为准。浏览器从 Windows 连接 Linux 服务时，显示 Linux 上的 Harness。
 
 ```text
