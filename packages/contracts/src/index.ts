@@ -3,6 +3,7 @@ export * from './projects.js';
 export * from './services.js';
 
 export const DEFAULT_PORT = 41731;
+export const SERVER_PORT_FILE = 'server.port';
 export const HEALTH_PATH = '/v1/health';
 
 export interface ServiceHealth {

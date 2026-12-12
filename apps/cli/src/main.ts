@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ChatClient, getHealth, localAddress } from '@chordwork/client';
+import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
 import { flags, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
@@ -20,6 +20,17 @@ const usage = `Chordwork
   chat [对话 ID]   交互对话
 
 脚本命令可在最后追加 --json。交互终端不带参数时进入对话。`;
+
+async function resolveOrigin(root: string) {
+  if (process.env.CHORDWORK_PORT !== undefined) return localAddress(process.env.CHORDWORK_PORT);
+  try {
+    const port = await readFile(join(root, SERVER_PORT_FILE), 'utf8');
+    return localAddress(port.trim());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return localAddress();
+    throw new Error(`无法读取有效的 ${SERVER_PORT_FILE}，请检查 CHORDWORK_HOME 或重新启动服务`);
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -44,7 +55,8 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  const origin = localAddress(process.env.CHORDWORK_PORT);
+  const root = process.env.CHORDWORK_HOME || join(homedir(), '.chordwork');
+  const origin = await resolveOrigin(root);
   if (command === 'status') {
     const health = await getHealth(origin);
     console.log(
@@ -52,12 +64,13 @@ async function main() {
     );
     return;
   }
-  const root = process.env.CHORDWORK_HOME || join(homedir(), '.chordwork');
   const token = await readFile(join(root, `cli-${new URL(origin).port || 80}.token`), 'utf8').catch(
     () => {
       throw new Error('找不到凭据，请启动服务并核对 CHORDWORK_HOME 和 CHORDWORK_PORT');
     },
   );
+  // A port recorded before a crash may now belong to another program.
+  await getHealth(origin);
   const client = new ChatClient(origin, token);
   if (command === 'projects') {
     const result = await projectCommand(client, args.slice(1), json);
