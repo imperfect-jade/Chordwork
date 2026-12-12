@@ -2,6 +2,7 @@ import { ChatError, type TaskWorkspace, type ToolEvent, type WorkspaceFile } fro
 import {
   createEditToolDefinition,
   createReadToolDefinition,
+  createWriteToolDefinition,
   defineTool,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
@@ -46,10 +47,18 @@ export function workspaceTools(
     }
   };
 
-  function open(name: string, mode: 'read' | 'edit'): WorkspaceFile {
+  function open(name: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
     const file = directory ? directory.open(name, mode) : files.get(name);
-    if (!file || (mode === 'edit' && !file.replace)) throw new ChatError(403, 'Access denied');
+    if (!file || (mode !== 'read' && !file.replace)) throw new ChatError(403, 'Access denied');
     return file;
+  }
+
+  function writer(file: WorkspaceFile, before: string, signal: AbortSignal) {
+    return async (_path: string, after: string) => {
+      const status = await file.replace?.({ before, after }, signal);
+      if (status === 'conflict') throw new ChatError(409, 'Baseline changed');
+      if (status !== 'applied') throw new ChatError(403, 'Access denied');
+    };
   }
 
   // Retain Pi's schemas, argument preparation and result metadata. Bind each call to one
@@ -119,11 +128,7 @@ export function workspaceTools(
             const tool = createEditToolDefinition(cwd, {
               operations: {
                 ...snapshot(before),
-                writeFile: async (_path, after) => {
-                  const status = await file.replace?.({ before, after }, signal);
-                  if (status === 'conflict') throw new ChatError(409, 'Baseline changed');
-                  if (status !== 'applied') throw new ChatError(403, 'Access denied');
-                },
+                writeFile: writer(file, before, signal),
               },
             });
             return tool
@@ -143,7 +148,34 @@ export function workspaceTools(
           args.path,
         ),
     };
-    tools.push(defineTool(scopedEdit));
+    const write = createWriteToolDefinition(cwd);
+    const scopedWrite: typeof write = {
+      ...write,
+      executionMode: 'sequential',
+      description: directory
+        ? 'Propose a new UTF-8 file in an existing authorized directory, or a complete rewrite after read. Use a project-relative path. Only the user can apply it to disk.'
+        : 'Propose a complete rewrite of a selected editable copy. No new files.',
+      execute: (id, args, signal, update, ctx) =>
+        invoke(
+          id,
+          'write',
+          signal,
+          async (signal) => {
+            const file = open(args.path, 'write');
+            const before = await file.read(signal);
+            const tool = createWriteToolDefinition(cwd, {
+              operations: {
+                // The host already verified the parent. Proposals never create directories.
+                mkdir: async () => {},
+                writeFile: writer(file, before, signal),
+              },
+            });
+            return tool.execute(id, { ...args, path: `./${args.path}` }, signal, update, ctx);
+          },
+          args.path,
+        ),
+    };
+    tools.push(defineTool(scopedEdit), defineTool(scopedWrite));
   }
   if (check)
     tools.push(

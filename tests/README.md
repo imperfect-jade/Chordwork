@@ -8,6 +8,8 @@
 
 目录模式用 `node --test tests/files.test.mjs` 验证单轮授权、项目内子目录边界、忽略规则、分页、长文件、重复片段、失败读取和外部版本冲突。终端与浏览器使用同一文件服务。网页回归时，在根目录、src 与被忽略路径中放入相同关键词，授权 src「探索并改副本」，检查模型只收到 src 内允许的内容。依次调用 ls、find、cw_search、read、edit 和 read。核对仅所选位置变化、采用前磁盘未写入、下一轮无隐式权限。窄屏复测选择根目录及取消。
 
+使用 `write` 提议新建已有目录下的文件，确认 ls、find、正文搜索和 read 能访问副本。检查「确认新建」之前没有落盘。再提议另一个文件，审查期间手动创建同名文件，确认采用失败，刷新后可看到磁盘内容且不能覆盖。只读目录不应提供 edit 或 write。
+
 运行 `npm run typecheck` 后执行 `node --test tests/files.test.mjs tests/pi-tools.test.mjs`。临时项目验证路径限制、文本格式、版本冲突、CLI 文件操作与 Pi 工具循环。模型使用回环 HTTP 模拟，检查实际请求和磁盘内容。
 
 浏览器验证使用单独的临时数据目录和项目目录。使用支持工具调用的本地模拟端点，示例见 `tests/support/model.mjs` 和 `tests/files.test.mjs`。默认回显演示不主动调用工具。

@@ -81,6 +81,7 @@ test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the
     'edit',
     'ls',
     'read',
+    'write',
   ]);
   assert.equal(requests[1].body.messages.at(-1).content, name);
   assert.equal(requests[2].body.messages.at(-1).content, defaults(80));

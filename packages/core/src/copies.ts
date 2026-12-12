@@ -23,41 +23,65 @@ export function prepareDirectory(
   maxRequests: number,
 ): FileTask {
   const changes = new Map<string, FileChange>();
-  const observed = new Map<string, string>();
-  const current = (file: TextFile) => {
-    const change = changes.get(file.path);
-    if (!change) return file;
-    if (change.version !== file.version) throw new ChatError(409, '磁盘文件已变化，本轮副本已过期');
-    return { ...file, text: change.text };
-  };
+  const observed = new Map<string, string | null>();
+
+  function current(path: string, create = false) {
+    const change = changes.get(path);
+    if (create || change?.version === null) {
+      source.checkNew(path);
+      const text = change?.text ?? '';
+      return { version: null, original: null, text, bytes: bytes(text), eol: 'LF', bom: false };
+    }
+    const file = source.read(path);
+    if (change && change.version !== file.version)
+      throw new ChatError(409, '磁盘文件已变化，本轮副本已过期');
+    return {
+      ...file,
+      original: file.text,
+      ...(change ? { text: change.text, bytes: bytes(change.text) } : {}),
+    };
+  }
+
+  // Listing, search and direct tools share the same view, including pending creations.
+  async function list(folder: string) {
+    const listing = await source.list(folder);
+    for (const { path, version } of changes.values()) {
+      if (version !== null || path.split('/').slice(0, -1).join('/') !== folder) continue;
+      source.checkNew(path);
+      listing.entries.push({ path, directory: false });
+    }
+    return listing;
+  }
 
   const directory: NonNullable<TaskWorkspace['directory']> = {
     path: source.path,
-    list: source.list,
+    list,
     search: (path, query, kind, signal, offset, limit) =>
-      source.search(path, query, kind, signal, offset, limit, current),
+      source.search(path, query, kind, signal, offset, limit, { list, read: current }),
     editable,
     open(path, mode) {
-      if (mode === 'edit' && (!editable || !observed.has(path)))
+      if (mode !== 'read' && !editable) throw new ChatError(403, '目录为只读');
+      if (mode === 'edit' && !observed.has(path))
         throw new ChatError(403, '请先使用 read 读取要修改的文件');
-      const file = source.read(path);
-      const { version } = file;
-      const snapshot = current(file).text;
+      const create = mode === 'write' && !observed.has(path);
+      const file = current(path, create);
+      const { version, text: snapshot } = file;
       if (mode === 'read')
         return {
           read: async () => snapshot,
           confirmRead: () => observed.set(path, version),
         };
-      if (observed.get(path) !== version) throw new ChatError(409, '磁盘文件已变化，请重新读取');
+      if (!create && observed.get(path) !== version)
+        throw new ChatError(409, '磁盘文件已变化，请重新读取');
       if (file.eol === 'mixed') throw new ChatError(403, '混合换行文件为只读');
       return {
         read: async () => snapshot,
         async replace({ before, after }, signal) {
           signal.throwIfAborted();
-          const latest = current(source.read(path));
+          const latest = current(path, create);
           if (latest.version !== version || latest.text !== before) return 'conflict';
           const text = checkedText(after);
-          if (text === file.text) {
+          if (text === file.original) {
             changes.delete(path);
             return 'applied';
           }

@@ -456,7 +456,7 @@ export default function Files({ client, project, access, select, close }: Props)
             <small>
               {dirty
                 ? '请先保存或放弃当前编辑。'
-                : '模型可按需读取此目录和子目录，跳过隐藏项和忽略项。修改须审查后写入。'}
+                : '模型可读取此目录和子目录，跳过隐藏项和忽略项。可改副本时允许提议新建或修改文件，采用后才写入。'}
             </small>
           </div>
           <button

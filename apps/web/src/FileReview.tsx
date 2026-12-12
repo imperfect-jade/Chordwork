@@ -17,12 +17,22 @@ function firstDifference(a: string, b: string) {
 }
 
 export default function FileReview({ client, projectId, change, close }: Props) {
-  const [file, setFile] = useState<TextFile>();
+  const [file, setFile] = useState<TextFile | null>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [refresh, reload] = useState(0);
   const same = file?.text === change.text;
-  const stale = file?.version !== change.version;
+  const stale = (file === null ? null : file?.version) !== change.version;
+  const creating = change.version === null;
+  function reviewStatus() {
+    if (busy) return '处理中…';
+    if (file === undefined) return '无法读取磁盘文件';
+    if (file === null) return '采用后将在项目中创建新文件。';
+    if (same) return '磁盘内容与建议一致';
+    if (creating) return '同名文件已存在，无法采用新建建议。';
+    if (stale) return '原文件已变化，无法采用这份建议。请重新选择文件。';
+    return '采用后将替换当前磁盘文件。';
+  }
   const line = !file || same ? 1 : firstDifference(file.text, change.text);
   const current = useRef<HTMLTextAreaElement>(null);
   const proposed = useRef<HTMLTextAreaElement>(null);
@@ -33,7 +43,7 @@ export default function FileReview({ client, projectId, change, close }: Props) 
     setError('');
     setFile(undefined);
     void client
-      .readFile(projectId, change.path)
+      .reviewFile(projectId, change)
       .then((next) => {
         if (active) setFile(next);
       })
@@ -46,7 +56,7 @@ export default function FileReview({ client, projectId, change, close }: Props) 
     return () => {
       active = false;
     };
-  }, [client, projectId, change.path, refresh]);
+  }, [client, projectId, change, refresh]);
   async function apply() {
     setBusy(true);
     try {
@@ -65,9 +75,9 @@ export default function FileReview({ client, projectId, change, close }: Props) 
     }
   }, [line]);
   return (
-    <aside className="details fileReview" aria-label="审查修改建议">
+    <aside className="details fileReview" aria-label={creating ? '审查新建建议' : '审查修改建议'}>
       <div className="row fileTop">
-        <h2>审查修改建议</h2>
+        <h2>{creating ? '审查新建建议' : '审查修改建议'}</h2>
         <button
           type="button"
           className="icon"
@@ -90,16 +100,18 @@ export default function FileReview({ client, projectId, change, close }: Props) 
           {error}
         </div>
       )}
-      <div className="fileCompare">
+      <div className={file === null ? 'fileCompare newFile' : 'fileCompare'}>
         <div>
-          <h3>磁盘文件</h3>
-          <textarea
-            ref={current}
-            value={file?.text ?? ''}
-            readOnly
-            wrap="off"
-            aria-label="磁盘文件"
-          />
+          <h3>{file === null ? '磁盘上尚无此文件' : '磁盘文件'}</h3>
+          {file !== null && (
+            <textarea
+              ref={current}
+              value={file?.text ?? ''}
+              readOnly
+              wrap="off"
+              aria-label="磁盘文件"
+            />
+          )}
         </div>
         <div>
           <h3>Pi 建议</h3>
@@ -107,24 +119,14 @@ export default function FileReview({ client, projectId, change, close }: Props) 
         </div>
       </div>
       <div className="fileBottom">
-        <span role="status">
-          {busy
-            ? '处理中…'
-            : !file
-              ? '无法读取磁盘文件'
-              : same
-                ? '磁盘内容与建议一致'
-                : stale
-                  ? '原文件已变化，无法采用这份建议。请重新选择文件。'
-                  : '采用后将替换当前磁盘文件。'}
-        </span>
+        <span role="status">{reviewStatus()}</span>
         <button
           type="button"
           className="solid"
           disabled={busy || same || stale || !!error}
           onClick={apply}
         >
-          采用此修改
+          {creating ? '确认新建' : '采用此修改'}
         </button>
       </div>
     </aside>

@@ -700,3 +700,171 @@ test('Pi applies a batch to one snapshot and rejects overlapping and fuzzy edits
   assert.equal(turn.changes[0].text, 'two three');
   assert.equal(readFileSync(join(dir, 'options.ts'), 'utf8'), 'one two');
 });
+
+test('Pi write stages a new file visible to ls, find, text search, read and edit before CLI approval', async (t) => {
+  const path = 'src/阴影.ts';
+  const steps = [
+    { tool: 'write', args: { path, content: 'const shadowSize = 512;\n' } },
+    { tool: 'ls', args: {} },
+    { tool: 'find', args: { pattern: '*.ts' } },
+    { tool: 'cw_search', args: { kind: 'text', query: 'shadowSize' } },
+    { tool: 'read', args: { path } },
+    { tool: 'edit', args: { path, edits: [{ oldText: '512', newText: '1024' }] } },
+    { tool: 'read', args: { path } },
+    { parts: ['请确认新建'] },
+  ];
+  const { dir, run, requests, command } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    'src',
+    true,
+  );
+  const turn = await run();
+  assert.equal(turn.status, 'completed');
+  assert.deepEqual(
+    turn.tools.map((e) => e.action),
+    ['write', 'list', 'search', 'search', 'read', 'edit', 'read'],
+  );
+  assert.ok(turn.tools.every((e) => e.state === 'completed'));
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.equal(result(2), '阴影.ts');
+  assert.equal(result(3), '阴影.ts');
+  assert.equal(JSON.parse(result(4)).hits[0].path, path);
+  assert.equal(result(5), 'const shadowSize = 512;\n');
+  const text = 'const shadowSize = 1024;\n';
+  assert.equal(result(7), text);
+  const change = { path, version: null, text };
+  assert.deepEqual(turn.changes, [change]);
+  const ref = [turn.chatId, turn.id, path];
+  assert.deepEqual(await command(['files', 'review', ...ref]), { current: null, change });
+  await assert.rejects(command(['files', 'apply', ...ref]), /--yes/);
+  assert.deepEqual(readdirSync(dir), []);
+  await command(['files', 'apply', ...ref, '--yes']);
+  assert.equal(readFileSync(join(dir, '阴影.ts'), 'utf8'), text);
+  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /同名|存在/);
+});
+
+test('write is scoped to the authorized directory, respects ignore rules and never clobbers a late file', async (t) => {
+  const paths = [
+    'other.ts',
+    'src/../out',
+    'src/.env',
+    'src/ignore.ts',
+    'src/jump/wrong',
+    'src/missing/new',
+    'src/known.ts',
+    'src/new.ts',
+  ];
+  const steps = paths.map((path) => ({ tool: 'write', args: { path, content: 'proposal' } }));
+  steps.push({ parts: ['完成'] });
+  const { root, dir, run, web, id, command } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    'src',
+    true,
+  );
+  const outside = join(root, 'outside');
+  mkdirSync(outside);
+  symlinkSync(outside, join(dir, 'jump'), 'junction');
+  writeFileSync(join(root, '.gitignore'), 'src/ignore.ts\n');
+  writeFileSync(join(dir, 'known.ts'), 'keep');
+  const turn = await run();
+  assert.deepEqual(turn.changes, [{ path: 'src/new.ts', version: null, text: 'proposal' }]);
+  assert.equal(turn.tools.length, paths.length);
+  assert.ok(turn.tools.slice(0, -1).every((e) => e.state !== 'completed'));
+  assert.deepEqual(readdirSync(outside), []);
+  assert.equal(existsSync(join(dir, 'missing')), false);
+  assert.equal(readFileSync(join(dir, 'known.ts'), 'utf8'), 'keep');
+  await web.saveFile(id, 'src/new.ts', 'external', null);
+  const ref = [turn.chatId, turn.id, 'src/new.ts'];
+  assert.equal((await command(['files', 'review', ...ref])).current.text, 'external');
+  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /同名|存在/);
+  assert.equal(readFileSync(join(dir, 'new.ts'), 'utf8'), 'external');
+});
+
+test('write after a successful read can fill an empty file without changing the original', async (t) => {
+  const path = 'src/empty.ts';
+  const steps = [
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'hello' } },
+    { parts: ['done'] },
+  ];
+  const { dir, run, web, id } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
+  const { version } = await web.saveFile(id, path, '', null);
+  const turn = await run();
+  assert.deepEqual(turn.changes, [{ path, version, text: 'hello' }]);
+  assert.equal(readFileSync(join(dir, 'empty.ts'), 'utf8'), '');
+});
+
+test('read-only directories expose neither edit nor write', async (t) => {
+  const steps = [
+    { tool: 'write', args: { path: 'src/no.txt', content: 'x' } },
+    { parts: ['只读'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  const turn = await run();
+  assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
+    'cw_search',
+    'find',
+    'ls',
+    'read',
+  ]);
+  assert.deepEqual(turn.changes, []);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('Pi write cannot extend individual file grants and only rewrites the selected editable copy', async (t) => {
+  const paths = ['src/readonly.ts', 'src/selected.ts', 'src/new.ts'];
+  const steps = paths.map((path) => ({ tool: 'write', args: { path, content: 'new' } }));
+  steps.push({ parts: ['done'] });
+  const { web, input, run, id, dir } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  const entries = await Promise.all(
+    paths.slice(0, 2).map(async (path, i) => {
+      const { version } = await web.saveFile(id, path, 'old', null);
+      return { path, version, editable: i === 1 };
+    }),
+  );
+  input.files = { entries, maxRequests: steps.length };
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['denied', 'completed', 'denied'],
+  );
+  assert.deepEqual(turn.changes, [{ path: paths[1], version: entries[1].version, text: 'new' }]);
+  assert.equal(readFileSync(join(dir, 'selected.ts'), 'utf8'), 'old');
+  assert.equal(existsSync(join(dir, 'new.ts')), false);
+});
+
+test('a line beyond Pi read limits does not enable an existing file rewrite or suggest a shell', async (t) => {
+  const path = 'src/long.ts';
+  const steps = [
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'bad' } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'keep', newText: 'bad' }] } },
+    { parts: ['done'] },
+  ];
+  const { dir, requests, run } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
+  writeFileSync(join(dir, 'long.ts'), `keep${'x'.repeat(55000)}`);
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['failed', 'conflict', 'denied'],
+  );
+  assert.doesNotMatch(requests[1].body.messages.at(-1).content, /bash|xxxxx/);
+  assert.deepEqual(turn.changes, []);
+});
+
+test('the eight file limit applies to new proposals, including empty files at the project root', async (t) => {
+  const steps = Array.from({ length: 9 }, (_, i) => ({
+    tool: 'write',
+    args: { path: `${i}.txt`, content: '' },
+  }));
+  steps.push({ tool: 'ls', args: {} }, { parts: ['ok'] });
+  const { run, root, requests } = await directoryTurn(t, (_, n) => steps[n - 1], '', true);
+  const turn = await run();
+  assert.equal(turn.changes.length, 8);
+  assert.equal(turn.tools[8].state, 'denied');
+  assert.match(requests[10].body.messages.at(-1).content, /7\.txt/);
+  assert.doesNotMatch(requests[10].body.messages.at(-1).content, /8\.txt/);
+  assert.equal(existsSync(join(root, '0.txt')), false);
+});

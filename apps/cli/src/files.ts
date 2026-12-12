@@ -76,12 +76,20 @@ export async function fileCommand(client: ChatClient, args: string[], json: bool
     const { chat, turns } = await client.history(id);
     const turn = turns.find((t) => t.id === turnId && t.status === 'completed');
     const change = turn?.changes?.find((c) => c.path === value);
-    if (!chat.projectId || !change) throw new Error('此回合没有对应的修改建议');
+    if (!chat.projectId || !change) throw new Error('此回合没有对应的文件建议');
     if (action === 'review') {
-      const current = await client.readFile(chat.projectId, value);
+      const current = await client.reviewFile(chat.projectId, change);
+      const status =
+        current === null
+          ? '建议新建'
+          : change.version === null
+            ? '同名文件已存在'
+            : current.version === change.version
+              ? '原版本匹配'
+              : '原版本已变化';
       return output(
         { current, change },
-        `${value} · ${current.version === change.version ? '原版本匹配' : '原版本已变化'}\n---- 磁盘 ----\n${current.text}\n---- 建议 ----\n${change.text}`,
+        `${value} · ${status}\n---- 磁盘 ----\n${current?.text ?? '（尚未创建）'}\n---- 建议 ----\n${change.text}`,
       );
     }
     const saved = await client.saveFile(chat.projectId, value, change.text, change.version);
@@ -143,7 +151,8 @@ export function fileSummary(turn: Turn) {
     ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑副本' : '只读'}  ${e.path}`) ?? []),
     ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
     ...(turn.changes?.map(
-      (c) => `修改建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
+      (c) =>
+        `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
     ) ?? []),
   ].join('\n');
 }

@@ -35,7 +35,7 @@
 普通项目对话可以按轮授权整个项目或一个子目录。下面的脚本命令与其他示例一样省略 `npm run cli --`。
 
 - `send new "找出渲染入口" --project 项目ID --explore . --requests 8` 允许在根目录及子目录中搜索和读取文件。
-- `send 对话ID "将默认阴影尺寸改到 1024" --edit-dir src --requests 10` 允许在 src 内探索及修改副本。用下表中的 review 和 apply 核对并采用建议。
+- `send 对话ID "将默认阴影尺寸改到 1024" --edit-dir src --requests 10` 允许在 src 内探索、修改副本和提议新建文件。新建建议仅限已有目录。用下表中的 review 和 apply 核对并采用建议。
 - 交互模式可先输入 `/explore 8 .` 或 `/edit-dir 10 src`，再输入消息。`/nofiles` 清除待发送授权。切换项目、对话或模型也会清除授权。
 
 目录与逐文件授权互斥。选择目录意味着模型可以请求该范围内未排除的文件名和内容。模型请求可能多次计费，次数范围为 1 到 12。
@@ -49,8 +49,8 @@
 | `files mkdir 项目ID 路径`                            | 创建一级目录                                                 |
 | `files create 项目ID 路径 --stdin`                   | 从管道读入 UTF-8 文本创建文件，同名时失败                    |
 | `files save 项目ID 路径 版本 --stdin`                | 按读取时的版本保存管道传入的全文，空输入会清空文件           |
-| `files review 对话ID 回合ID 路径`                    | 对照磁盘文本与 Pi 修改建议                                   |
-| `files apply 对话ID 回合ID 路径 --yes`               | 仅在原版本仍匹配时采用这一份建议                             |
+| `files review 对话ID 回合ID 路径`                    | 对照磁盘文本与 Pi 建议，待新建文件的 current 为 null         |
+| `files apply 对话ID 回合ID 路径 --yes`               | 修改须匹配原版本，新建时不覆盖同名文件                       |
 
 例如 `send new "调低默认音量" --project 项目ID --read README.md --edit src/volume.ts --requests 6`。可重复传入 `--read` 或 `--edit`。分别授权 Pi 读文件或编辑副本，按发送时读取的版本生效，仅限本轮。必须指定最多允许几次模型请求，可能多次计费。用 `history 对话ID` 查看操作与建议。详见[项目文件限制](../../docs/modules/files.md)。
 

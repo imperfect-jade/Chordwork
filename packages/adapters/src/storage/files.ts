@@ -22,6 +22,7 @@ import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
   type DirectorySource,
+  type DirectoryView,
   type FileEntry,
   type FileRequest,
   type Listing,
@@ -264,6 +265,10 @@ export class ProjectFiles {
     check(path, true);
     const view: DirectorySource = {
       path,
+      checkNew: (name) => {
+        check(name, false);
+        this.locate(name, 'new');
+      },
       read: (name) => {
         check(name, false);
         return this.read(name);
@@ -277,8 +282,8 @@ export class ProjectFiles {
         );
         return { entries, skipped: listing.skipped + listing.entries.length - entries.length };
       },
-      search: (folder, query, kind, signal, offset, limit, snapshot) =>
-        this.search(query, kind, signal, view, folder, offset, limit, snapshot),
+      search: (folder, query, kind, signal, offset, limit, copies) =>
+        this.search(query, kind, signal, copies ?? view, folder, offset, limit),
     };
     return view;
   }
@@ -287,11 +292,10 @@ export class ProjectFiles {
     query: string,
     kind: 'path' | 'text' | 'glob',
     signal: AbortSignal,
-    source: Pick<DirectorySource, 'read' | 'list'> = this,
+    source: DirectoryView = this,
     start = '',
     offset = 0,
     limit = 200,
-    snapshot?: (file: TextFile) => TextFile,
   ): Promise<SearchResult> {
     const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
     const queue = [start];
@@ -327,10 +331,9 @@ export class ProjectFiles {
             await setImmediate();
             signal.throwIfAborted();
           }
-          let file: TextFile;
+          let file: Pick<TextFile, 'text' | 'bytes'>;
           try {
             file = source.read(path);
-            if (snapshot) file = snapshot(file);
           } catch (e) {
             if (e instanceof ChatError && [403, 404, 413, 415].includes(e.status)) {
               result.skipped++;

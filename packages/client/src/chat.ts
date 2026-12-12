@@ -6,6 +6,7 @@ import {
   type Discussion,
   discoveredSchema,
   eventSchema,
+  type FileChange,
   type FileRequest,
   fileEntrySchema,
   historySchema,
@@ -143,6 +144,15 @@ export class ChatClient {
   }
   async readFile(projectId: string, path: string) {
     return textFileSchema.parse(await this.files({ action: 'read', projectId, path }));
+  }
+  async reviewFile(projectId: string, change: FileChange) {
+    try {
+      return await this.readFile(projectId, change.path);
+    } catch (error) {
+      if (change.version === null && error instanceof ServiceError && error.status === 404)
+        return null;
+      throw error;
+    }
   }
   async searchFiles(projectId: string, query: string, kind: 'path' | 'text', signal?: AbortSignal) {
     return searchResultSchema.parse(

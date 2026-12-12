@@ -13,9 +13,14 @@ export const fileAccessSchema = z
     maxRequests: z.int().min(1).max(12),
   })
   .refine(({ entries, directory }) => (directory ? entries.length === 0 : entries.length > 0));
-export const fileChangeSchema = z.object({ path, version: fileVersion, text: z.string() });
+// null is create-only. An existing file always requires its original version.
+export const fileChangeSchema = z.object({
+  path,
+  version: fileVersion.nullable(),
+  text: z.string(),
+});
 export const toolRecordSchema = z.object({
-  action: z.enum(['list', 'search', 'read', 'edit', 'check']),
+  action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check']),
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
 });

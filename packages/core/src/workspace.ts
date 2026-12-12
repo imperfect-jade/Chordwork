@@ -1,8 +1,14 @@
 import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
 
+export interface DirectoryView {
+  list(path: string): Promise<Listing>;
+  read(path: string): Pick<TextFile, 'text' | 'bytes'>;
+}
+
 /** The host restricts every operation to a single project subtree. No disk writes. */
 export interface DirectorySource {
   path: string;
+  checkNew(path: string): void;
   read(path: string): TextFile;
   list(path: string): Promise<Listing>;
   search(
@@ -12,7 +18,7 @@ export interface DirectorySource {
     signal: AbortSignal,
     offset: number,
     limit: number,
-    view?: (file: TextFile) => TextFile,
+    view?: DirectoryView,
   ): Promise<SearchResult>;
 }
 
@@ -39,7 +45,7 @@ export interface WorkspaceFile {
 }
 export interface DirectoryWorkspace extends Pick<DirectorySource, 'path' | 'list' | 'search'> {
   editable: boolean;
-  open(path: string, mode: 'read' | 'edit'): WorkspaceFile;
+  open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
 }
 export interface TaskWorkspace {
   files: ReadonlyMap<string, WorkspaceFile>;
@@ -51,7 +57,7 @@ export interface TaskWorkspace {
 export type ToolEvent = {
   type: 'tool';
   id: string;
-  action: 'list' | 'search' | 'read' | 'edit' | 'check';
+  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'check';
   state: 'started' | 'completed' | 'denied' | 'conflict' | 'failed' | 'cancelled';
   file?: string;
 };

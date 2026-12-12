@@ -5,7 +5,14 @@ import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
 
-const actions = { list: '列出文件', search: '搜索', read: '读取', edit: '修改副本', check: '检查' };
+const actions = {
+  list: '列出文件',
+  search: '搜索',
+  read: '读取',
+  edit: '修改副本',
+  write: '写入副本',
+  check: '检查',
+};
 const results = {
   completed: '成功',
   denied: '已拒绝',
@@ -80,7 +87,7 @@ const Message = memo(function Message({
             <div key={change.path}>
               <button type="button" className="reviewFile" onClick={() => review(change)}>
                 <FileDiff />
-                查看修改建议 · {change.path}
+                {change.version === null ? '查看新建建议' : '查看修改建议'} · {change.path}
               </button>
             </div>
           ))}
