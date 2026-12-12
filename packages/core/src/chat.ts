@@ -1,15 +1,8 @@
-import type {
-  Chat,
-  ChatEvent,
-  History,
-  ModelInfo,
-  SendInput,
-  TextFile,
-  Turn,
-} from '@chordwork/contracts';
+import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
 import { type FileTask, prepareCopies } from './copies.js';
 import { ChatError } from './error.js';
 import type { AgentSession } from './runtime.js';
+import type { ProjectSource } from './workspace.js';
 
 export type { Chat, History, Turn };
 
@@ -65,7 +58,7 @@ export class Conversations {
     private store: ConversationStore,
     private open: Open,
     private emit: (event: ChatEvent) => void,
-    private readFile?: (projectId: string, path: string) => TextFile,
+    private source?: (projectId: string) => ProjectSource,
   ) {}
 
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
@@ -102,10 +95,16 @@ export class Conversations {
     let task: FileTask | undefined;
     if (input.files) {
       const project = input.projectId;
-      const read = this.readFile;
-      if (!project || saved?.chat.workflow || !read)
+      if (!project || saved?.chat.workflow || !this.source)
         throw new ChatError(400, '仅普通项目对话支持授权文件副本');
-      task = prepareCopies(input.files, (path) => read(project, path));
+      const source = this.source(project);
+      task = input.files.directory
+        ? {
+            workspace: { files: new Map(), directory: source.forAgent(input.files.directory.path) },
+            maxRequests: input.files.maxRequests,
+            changes: () => [],
+          }
+        : prepareCopies(input.files, (path) => source.read(path));
     }
     const { history, omitted } = selectContext(saved?.turns ?? []);
     const created = Date.now();

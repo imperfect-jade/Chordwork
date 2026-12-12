@@ -1,6 +1,7 @@
-import type { TaskWorkspace, ToolEvent } from '@chordwork/core';
+import { ChatError, type TaskWorkspace, type ToolEvent } from '@chordwork/core';
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { directoryTools, type Invoke } from './directory.js';
 
 export function workspaceTools(
   workspace: TaskWorkspace,
@@ -9,14 +10,8 @@ export function workspaceTools(
 ): ToolDefinition[] {
   const files = new Map(workspace.files);
 
-  async function invoke(
-    id: string,
-    action: ToolEvent['action'],
-    signal: AbortSignal | undefined,
-    run: (signal: AbortSignal) => Promise<{ text: string } | { error: 'denied' | 'conflict' }>,
-    name?: string,
-  ) {
-    const file = name !== undefined && files.has(name) ? { file: name } : {};
+  const invoke: Invoke = async (id, action, signal, run, name) => {
+    const file = name && (workspace.directory || files.has(name)) ? { file: name } : {};
     function report(state: ToolEvent['state']) {
       emit({ type: 'tool', id, action, state, ...file });
     }
@@ -26,7 +21,11 @@ export function workspaceTools(
       if (!active() || !signal) throw new Error('Inactive tool');
       signal.throwIfAborted();
       result = await run(signal);
-    } catch {
+    } catch (e) {
+      if (workspace.directory && e instanceof ChatError) {
+        report(e.status === 409 ? 'conflict' : [400, 403].includes(e.status) ? 'denied' : 'failed');
+        throw new Error(e.message);
+      }
       const cancelled = signal?.aborted || !active();
       report(cancelled ? 'cancelled' : 'failed');
       throw new Error(cancelled ? 'Tool cancelled' : 'Tool failed');
@@ -37,7 +36,8 @@ export function workspaceTools(
     }
     report('completed');
     return { content: [{ type: 'text' as const, text: result.text }], details: undefined };
-  }
+  };
+  if (workspace.directory) return directoryTools(workspace.directory, invoke);
 
   const name = Type.String({ description: 'Exact file ID returned by cw_list' });
   const tools: ToolDefinition[] = [

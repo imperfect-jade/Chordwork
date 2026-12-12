@@ -102,7 +102,7 @@ export class ChatApi {
         });
       },
       (e) => this.broadcast(e),
-      (projectId, path) => this.files(projectId).read(path),
+      (projectId) => this.files(projectId),
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);

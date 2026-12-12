@@ -5,7 +5,7 @@ import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
 
-const actions = { list: '列出副本', read: '读取', edit: '修改副本', check: '检查' };
+const actions = { list: '列出文件', search: '搜索', read: '读取', edit: '修改副本', check: '检查' };
 const results = {
   completed: '成功',
   denied: '已拒绝',
@@ -38,7 +38,10 @@ const Message = memo(function Message({
           {turn.files && (
             <details className="fileTrace">
               <summary>
-                {turn.files.entries.length} 个文件 · {turn.tools?.length ?? 0} 次工具操作
+                {turn.files.directory
+                  ? `只读目录 · ${turn.files.directory.path || '项目根目录'}`
+                  : `${turn.files.entries.length} 个文件`}{' '}
+                · {turn.tools?.length ?? 0} 次工具操作
               </summary>
               {turn.files.entries.map((f) => (
                 <div key={f.path}>

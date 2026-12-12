@@ -21,6 +21,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
+  type DirectorySource,
   type FileEntry,
   type FileRequest,
   type Listing,
@@ -28,12 +29,12 @@ import {
   type SearchResult,
   type TextFile,
 } from '@chordwork/core';
+import { DirectoryRules, skippedTrees } from './agent-directory.js';
 import { localFolders } from './folders.js';
 
 const maxBytes = 1024 * 1024;
 const hidden =
   /^(?:\.git|\.chordwork|\.ssh|\.gnupg|\.aws|\.env(?:\..*)?|\.npmrc|\.pypirc|\.cw-write-.*|.*\.(?:pem|key|pfx|token))$/i;
-const skipTree = new Set(['node_modules', 'dist', 'build', 'target', '.cache', '.venv']);
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function validate(part: string) {
@@ -243,32 +244,78 @@ export class ProjectFiles {
     }
   }
 
+  forAgent(path: string): DirectorySource {
+    const root = this.locate(path, 'directory');
+    const identity = lstatSync(root, { bigint: true });
+    const rules = new DirectoryRules((name) => this.read(name));
+    const check = (name: string, directory: boolean) => {
+      if (path && name !== path && !name.startsWith(`${path}/`))
+        throw new ChatError(403, '超出本轮授权目录');
+      if (name) for (const part of name.split('/')) validate(part);
+      const current = lstatSync(this.locate(path, 'directory'), { bigint: true });
+      if (
+        current.dev !== identity.dev ||
+        current.ino !== identity.ino ||
+        current.birthtimeNs !== identity.birthtimeNs
+      )
+        throw new ChatError(409, '授权目录已被替换');
+      if (!rules.allows(name, directory)) throw new ChatError(403, '路径不在可探索范围');
+    };
+    check(path, true);
+    const view: DirectorySource = {
+      path,
+      read: (name) => {
+        check(name, false);
+        return this.read(name);
+      },
+      list: async (name) => {
+        check(name, true);
+        const listing = await this.list(name);
+        check(name, true);
+        const entries = listing.entries.filter((entry) =>
+          rules.allows(entry.path, entry.directory),
+        );
+        return { entries, skipped: listing.skipped + listing.entries.length - entries.length };
+      },
+      search: (folder, query, kind, signal, offset, limit) =>
+        this.search(query, kind, signal, view, folder, offset, limit),
+    };
+    return view;
+  }
+
   private async search(
     query: string,
     kind: 'path' | 'text',
     signal: AbortSignal,
+    source: Pick<DirectorySource, 'read' | 'list'> = this,
+    start = '',
+    offset = 0,
+    limit = 200,
   ): Promise<SearchResult> {
     const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
-    const queue = [''];
+    const queue = [start];
     const term = query.toLowerCase();
     let visited = 0;
     let bytes = 0;
     while (queue.length) {
       signal.throwIfAborted();
       const folder = queue.pop() as string;
-      const listing = await this.list(folder);
+      const listing = await source.list(folder);
       result.skipped += listing.skipped;
       for (const entry of listing.entries) {
-        if (++visited > 5000 || bytes >= 16 * maxBytes || result.hits.length >= 200) {
+        if (++visited > 5000 || bytes >= 16 * maxBytes || result.hits.length >= limit) {
           result.incomplete = true;
           return result;
         }
         const { path, directory } = entry;
         if (directory) {
-          if (skipTree.has(path.split('/').at(-1) ?? '')) result.skipped++;
+          if (skippedTrees.has(path.split('/').at(-1) ?? '')) result.skipped++;
           else queue.push(path);
         } else if (kind === 'path') {
-          if (path.toLowerCase().includes(term)) result.hits.push({ path });
+          if (path.toLowerCase().includes(term)) {
+            if (offset > 0) offset--;
+            else result.hits.push({ path });
+          }
         } else {
           if (visited % 16 === 0) {
             await setImmediate();
@@ -276,7 +323,7 @@ export class ProjectFiles {
           }
           let file: TextFile;
           try {
-            file = this.read(path);
+            file = source.read(path);
           } catch (e) {
             if (e instanceof ChatError && [403, 404, 413, 415].includes(e.status)) {
               result.skipped++;
@@ -290,12 +337,16 @@ export class ProjectFiles {
             number++;
             const at = line.toLowerCase().indexOf(term);
             if (at < 0) continue;
+            if (offset > 0) {
+              offset--;
+              continue;
+            }
             result.hits.push({
               path,
               line: number,
               excerpt: line.slice(Math.max(0, at - 60), at + term.length + 100),
             });
-            if (result.hits.length >= 200) {
+            if (result.hits.length >= limit) {
               result.incomplete = true;
               return result;
             }

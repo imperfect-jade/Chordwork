@@ -413,3 +413,142 @@ test('an edit followed by exhausted request budget leaves no proposal in history
   assert.equal((await cli.history(turn.chatId)).turns[0].changes, undefined);
   assert.equal((await cli.readFile(id, path)).text, 'old');
 });
+
+async function directoryTurn(t, respond, folder = 'src', editable = false) {
+  const project = await setup(t);
+  const mock = await modelServer(respond);
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await project.web.configure({ baseUrl, model, apiKey });
+  const input = {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: project.id,
+    modelKey: key,
+    version: 0,
+    input: '找到渲染配置，检查阴影选项',
+    files: { entries: [], directory: { path: folder, editable }, maxRequests: 12 },
+  };
+  return { ...project, input, requests: mock.requests, run: () => runTurn(project.web, input) };
+}
+
+test('Pi discovers an unknown path and reads only the lines around a search hit', async (t) => {
+  const responses = [
+    { tool: 'cw_list', args: {} },
+    { tool: 'cw_list', args: { path: 'src/render' } },
+    { tool: 'cw_search', args: { query: 'settings.ts', kind: 'path' } },
+    { tool: 'cw_search', args: { query: 'shadowSize', kind: 'text', path: 'src/render' } },
+    { tool: 'cw_read', args: { name: 'src/render/settings.ts', start: 260, count: 2 } },
+    { parts: ['定位成功'] },
+  ];
+  const { dir, root, requests, run } = await directoryTurn(t, (_, n) => responses[n - 1]);
+  mkdirSync(join(dir, 'render'));
+  writeFileSync(
+    join(dir, 'render', 'settings.ts'),
+    `${'// not requested\n'.repeat(259)}// 阴影\nconst shadowSize = 512;\n// not requested\n`,
+  );
+  writeFileSync(join(dir, 'settings.ts'), 'const shadowSize = 123;');
+  writeFileSync(join(root, 'settings.ts'), 'outside scope');
+  const turn = await run();
+  assert.equal(turn.status, 'completed');
+  assert.deepEqual(
+    turn.tools.map((t) => t.action),
+    ['list', 'list', 'search', 'search', 'read'],
+  );
+  const result = (n) => JSON.parse(requests[n].body.messages.at(-1).content);
+  assert.deepEqual(
+    result(1).entries.map((e) => e.path),
+    ['src/render', 'src/settings.ts'],
+  );
+  assert.deepEqual(
+    result(2).entries.map((e) => e.path),
+    ['src/render/settings.ts'],
+  );
+  assert.deepEqual(
+    result(3)
+      .hits.map((h) => h.path)
+      .sort(),
+    ['src/render/settings.ts', 'src/settings.ts'],
+  );
+  assert.deepEqual(
+    result(4).hits.map((h) => [h.path, h.line]),
+    [['src/render/settings.ts', 261]],
+  );
+  assert.equal(result(5).text, '// 阴影\nconst shadowSize = 512;');
+  assert.equal(result(5).next, 262);
+  assert.doesNotMatch(JSON.stringify(requests), /not requested|outside scope|shadowSize = 123/);
+  assert.equal(
+    requests[0].body.tools.some((t) => t.function.name === 'cw_edit'),
+    false,
+  );
+});
+
+test('directory permissions restrict direct paths, nested ignore rules, private files and links', async (t) => {
+  const denied = [
+    'README.md',
+    'src/../README.md',
+    'src2/wrong',
+    'src/.env',
+    'src/hidden.txt',
+    'src/tmp/local',
+    'src/jump/file',
+    'src/private.pem',
+  ];
+  const steps = [
+    { tool: 'cw_search', args: { query: 'token', kind: 'text' } },
+    ...denied.map((name) => ({ tool: 'cw_read', args: { name } })),
+    { tool: 'cw_list', args: { path: 'src2' } },
+    { parts: ['done'] },
+  ];
+  const { root, dir, run, requests, web, input } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  mkdirSync(join(root, 'src2'));
+  mkdirSync(join(dir, 'tmp'));
+  symlinkSync(join(root, 'src2'), join(dir, 'jump'), 'junction');
+  writeFileSync(join(root, '.gitignore'), 'src/hidden.txt\n');
+  writeFileSync(join(dir, 'tmp', '.gitignore'), 'local\n');
+  for (const path of denied) writeFileSync(join(root, path), 'PRIVATE_TOKEN');
+  writeFileSync(join(dir, 'ok.txt'), 'token found');
+  const turn = await run();
+  assert.equal(turn.tools[0].state, 'completed');
+  assert.ok(turn.tools.slice(1).every((t) => t.state === 'denied'));
+  assert.equal(turn.tools.length, 10);
+  assert.match(requests[1].body.messages.at(-1).content, /token found/);
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE_TOKEN/);
+  for (const path of ['..', 'src/jump', 'private', 'src/../src']) {
+    const files = { ...input.files, directory: { path, editable: false } };
+    await assert.rejects(
+      web.send({ ...input, chatId: crypto.randomUUID(), id: crypto.randomUUID(), files }),
+      (e) => [400, 403].includes(e.status),
+    );
+  }
+  assert.equal(requests.length, 11);
+});
+
+test('directory results can be paged without sending whole files or listings', async (t) => {
+  const steps = [
+    { tool: 'cw_list', args: { limit: 2 } },
+    { tool: 'cw_list', args: { offset: 2, limit: 2 } },
+    { tool: 'cw_search', args: { kind: 'text', query: 'match', limit: 2 } },
+    { tool: 'cw_search', args: { kind: 'text', query: 'match', offset: 2, limit: 2 } },
+    { tool: 'cw_read', args: { name: 'src/c.ts' } },
+    { parts: ['ok'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  for (const name of ['a', 'b', 'c'])
+    writeFileSync(join(dir, `${name}.ts`), `match\n${'// content\n'.repeat(9000)}END_OF_FILE`);
+  const turn = await run();
+  assert.equal(turn.status, 'completed');
+  const result = (n) => JSON.parse(requests[n].body.messages.at(-1).content);
+  assert.equal(result(1).next, 2);
+  assert.deepEqual(
+    result(2).entries.map((e) => e.path),
+    ['src/c.ts'],
+  );
+  assert.equal(result(3).next, 2);
+  assert.deepEqual(
+    result(4).hits.map((e) => e.path),
+    ['src/c.ts'],
+  );
+  assert.ok(result(5).next > 1);
+  assert.doesNotMatch(JSON.stringify(requests), /END_OF_FILE/);
+});

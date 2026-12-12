@@ -3,16 +3,21 @@ import { z } from 'zod';
 const path = z.string().min(1).max(4096);
 const projectId = z.uuid();
 export const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
-export const fileAccessSchema = z.strictObject({
-  entries: z
-    .array(z.strictObject({ path, version: fileVersion, editable: z.boolean() }))
-    .min(1)
-    .max(8),
-  maxRequests: z.int().min(1).max(12),
-});
+export const fileAccessSchema = z
+  .strictObject({
+    entries: z
+      .array(z.strictObject({ path, version: fileVersion, editable: z.boolean() }))
+      .max(8)
+      .default([]),
+    directory: z
+      .strictObject({ path: z.string().max(4096), editable: z.literal(false) })
+      .optional(),
+    maxRequests: z.int().min(1).max(12),
+  })
+  .refine(({ entries, directory }) => (directory ? entries.length === 0 : entries.length > 0));
 export const fileChangeSchema = z.object({ path, version: fileVersion, text: z.string() });
 export const toolRecordSchema = z.object({
-  action: z.enum(['list', 'read', 'edit', 'check']),
+  action: z.enum(['list', 'search', 'read', 'edit', 'check']),
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
 });

@@ -127,6 +127,7 @@ export async function selectFiles(
 
 export function fileSummary(turn: Turn) {
   return [
+    ...(turn.files?.directory ? [`只读目录  ${turn.files.directory.path || '项目根目录'}`] : []),
     ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑副本' : '只读'}  ${e.path}`) ?? []),
     ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
     ...(turn.changes?.map(
