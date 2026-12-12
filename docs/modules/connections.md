@@ -14,10 +14,30 @@
 | --- | --- |
 | GET、POST /v1/services | 查看清单、新增或按版本更新配置。只回传凭据来源和是否可用 |
 | POST /v1/services/actions | 启用、停用或移除。移除时清理对应系统凭据 |
+| POST /v1/services/catalog | 用表单内的根地址和密钥读取候选模型，查询不创建服务，不保存密钥 |
 | POST /v1/services/discover | 主动请求指定根地址下的 GET /models，列出候选 ID。禁止跟随重定向，不自动导入或改变选择 |
 | POST /v1/services/check | 显式确认后只测试指定模型。一次固定短句请求，输出上限为配置与 64 的较小值。记录时间、延迟、文本和用量回报。配置改变后丢弃旧结果 |
 
 保存和刷新清单均不向供应商发送请求。检查使用真实 Pi 传输链，联调使用本机模拟端点。通过检查仅证明短文本请求成功，工具、图片和工作流能力须单独核验。
+
+### 浏览器接入与排查
+
+在「模型服务 → 新增服务」选择预设或自定义根地址。不同账户建议分别命名。当前 Pi 使用 Bearer 认证和流式 Chat Completions。预设仅填入地址、名称与输出字段，真实账户的授权、模型 ID 和兼容性均需实测。
+
+| 服务商文档 | 表单根地址 |
+| --- | --- |
+| [DeepSeek](https://api-docs.deepseek.com/) | `https://api.deepseek.com` |
+| [OpenAI](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` |
+| [Claude 兼容接口](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` |
+| [Gemini 兼容接口](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| [百炼 · Qwen](https://help.aliyun.com/zh/model-studio/base-url) | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`，新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
+| [火山方舟 · Seed](https://docs.volcengine.com/docs/82379/1494384?lang=en) | 北京 `https://ark.cn-beijing.volces.com/api/v3` |
+
+1. 核对地址再输入密钥。远程地址要求 HTTPS。本机 HTTP 使用 `127.0.0.1` 或 `[::1]`。不要附加 `/chat/completions`、查询参数或密钥。
+2. 手填模型或部署 ID，最多 100 个。点击「读取模型列表」会把密钥发送到所填地址的 `GET /models`。若服务不提供清单或要求不同的认证方式，可直接手填。列表中的模型可能不支持文本对话。
+3. 同一服务下的模型共用上下文窗口、输出上限和输出字段。限制差异大时可分开配置。高级参数里的计费来源用于标记，不查询余额或执行消费上限。
+4. 保存后按模型点「测试 → 确认测试」。请求可能计费，30 秒后发起取消。401 检查密钥，403 检查权限和地域，404 检查地址和模型 ID，429 检查限流或额度。遇到参数错误，按供应商要求选择 `max_tokens` 或 `max_completion_tokens`。模型未完整回复 `CHORDWORK_OK` 时测试不会通过，例如推理耗尽这次测试的输出额度。
+5. 用输入框下方的模型按钮搜索模型或服务。停用或缺失凭据的模型不会出现在可选列表中。已有对话更换连接会新开对话。此前通过旧版临时接口创建的对话仍按原端点和模型 ID 绑定，可使用原启动环境恢复。
 
 ## 用户如何检查现有资源
 
@@ -25,7 +45,7 @@
 
 可在服务启动环境指定可信程序的绝对路径，分别使用 `CHORDWORK_CODEX_PATH`、`CHORDWORK_CLAUDE_PATH`、`CHORDWORK_DSH_PATH`、`CHORDWORK_AGY_PATH`。只配置路径不代表工具已经接入调度。
 
-浏览器提供“模型服务”页，TUI 建议用 `/services` 打开同一份清单。页面以执行主机为准。浏览器从 Windows 连接 Linux 服务时，显示 Linux 上的 Harness。
+浏览器打开「模型服务」，终端输入 `/services` 查看同一份清单。页面以执行主机为准。下图是后续接入外部工具执行能力时的设计。
 
 ```text
 模型服务    执行主机 linux-dev     [刷新状态] [新增连接]

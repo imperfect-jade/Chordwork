@@ -19,19 +19,21 @@ npm start
 ### 开始对话
 
 1. 打开服务启动后打印的一次性链接。也可打开[本地工作台](http://127.0.0.1:41731)输入配对码。链接五分钟内有效，可用 `npm run cli -- pair` 获取新链接。请勿分享配对链接。
-2. 在「模型连接」添加 Chat Completions 接口地址、模型 ID 和 API 密钥。地址应包含服务前缀，例如 `https://example.invalid/v1`，程序追加 `/chat/completions`。也可以在启动前设置下方的三个环境变量。配置时不请求模型，发送时会向所选端点传输输入和近期对话，可能计费。
-3. 新对话可选择连接。Enter 发送，Shift + Enter 换行，生成时点击停止。右上角展开详情可查看会话 ID 与用量。切换模型会另开对话，旧对话仍绑定原模型和端点。
-4. 在另一个终端运行 `npm run cli -- chat`，输入 `/list` 后用 `/open 对话ID` 接续。脚本可用 `npm run --silent cli -- send new "你好" --json`。多个连接时请指定 `--model 连接ID`。详见[终端说明](apps/cli/README.md)。
+2. 从左下角「模型服务 → 新增服务」选择预设，或填写 Chat Completions 根地址，例如 `https://example.invalid/v1`。程序会追加 `/chat/completions`。核对地域、地址后输入密钥，手填模型 ID（每行一个）或点击「读取模型列表」向该地址发送带密钥的查询。详见[服务商预设与测试说明](docs/modules/connections.md)。
+3. 「保存服务」不会请求模型。要验证某个模型，点击「测试 → 确认测试」，会发送一次**可能计费**的固定短句，不附带对话或文件。也可在启动服务前设置下方的三个环境变量。
+4. 选择模型后，Enter 发送，Shift + Enter 换行，生成时点击停止。发送会向所选端点传输输入和近期对话，可能计费。右上角展开详情查看会话 ID 与用量。切换模型会另开对话，旧对话仍绑定原连接。
+5. 在另一个终端运行 `npm run cli -- chat`，输入 `/list` 后用 `/open 对话ID` 接续。脚本可用 `npm run --silent cli -- send new "你好" --json`。多个连接时请指定 `--model 连接ID`。详见[终端说明](apps/cli/README.md)。
 
 **无密钥体验**可将最后一步 `npm start` 换成 `npm run demo`，打开打印的配对链接，选择「本机演示 · 回显」。它通过真实 Pi 会话返回模拟回复，不会解答问题。
 
-**存储与恢复**使用当前用户目录下的 `.chordwork`，会话以明文保存到 `chat.sqlite`。浏览器添加的 API 密钥只保留在服务内存。重启后重新配对，并恢复相同的模型和接口地址即可续聊。关闭页面不会中断生成。Ctrl+C 停止服务。可用 `CHORDWORK_HOME` 和 `CHORDWORK_PORT` 指定私有数据目录与端口，两个终端须设置一致。同一数据目录只运行一个服务实例。
+**存储与恢复**使用当前用户目录下的 `.chordwork`。会话与服务配置以明文保存到 `chat.sqlite`。密钥默认仅本次启动有效，可勾选「记住密钥」使用系统凭据库。重启后重新配对，临时密钥需在原服务中点「补充密钥」。新建同名服务不会接管旧对话。关闭页面不会中断生成。Ctrl+C 停止服务。可用 `CHORDWORK_HOME` 和 `CHORDWORK_PORT` 指定私有数据目录与端口，两个终端须设置一致。同一数据目录只运行一个服务实例。
 
 | 命令 | 用途 |
 | --- | --- |
 | `npm run dev` | 构建并启动服务，修改源码后重新运行 |
 | `npm run demo` | 构建并启动带本机模拟模型的对话服务 |
 | `npm run cli -- status` | 检查本地服务，追加 `--json` 获取机器可读结果 |
+| `npm run cli -- services` | 查看已配置的服务与本机 Harness，追加 `--refresh` 执行版本与登录状态检查 |
 | `npm run build` | 按 TypeScript 项目依赖编译，再构建 React 页面 |
 | `npm run typecheck` | 执行 TypeScript 项目构建检查，生成后端和共享包的类型及代码 |
 | `npm run lint` | 检查格式、代码质量和跨包依赖 |

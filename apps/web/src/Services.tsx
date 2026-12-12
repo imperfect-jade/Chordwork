@@ -1,0 +1,522 @@
+import type { ChatClient, HostInfo, ModelInfo, ServiceView } from '@chordwork/client';
+import {
+  ArrowLeft,
+  Check,
+  CircleAlert,
+  Cloud,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  UserRound,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { billing, refOf, ServiceForm, sources } from './ServiceForm.js';
+import { explain } from './useChat.js';
+
+const tabs = [
+  ['api', 'API 服务', Cloud],
+  ['accounts', '订阅账户', UserRound],
+  ['tools', '本机 Harness', Monitor],
+] as const;
+type Page = (typeof tabs)[number][0] | 'pick' | 'form';
+type Props = {
+  client: ChatClient;
+  models: ModelInfo[];
+  selected: ModelInfo | undefined;
+  locked: boolean;
+  initial: 'pick' | 'api';
+  close: () => void;
+  accept: (key: string) => void;
+};
+
+function state(s: ServiceView) {
+  return !s.enabled ? '已停用' : !s.hasKey ? '缺少密钥' : s.source === 'demo' ? '演示' : '已配置';
+}
+
+function Resources({
+  host,
+  accounts,
+  refresh,
+  busy,
+}: {
+  host: HostInfo;
+  accounts: boolean;
+  refresh: () => void;
+  busy: boolean;
+}) {
+  const states = {
+    'signed-in': '已登录',
+    'signed-out': '未登录',
+    unknown: '暂无法查询',
+    'api-key': 'API 密钥',
+    builtin: '内置',
+    unchecked: '未检查',
+  };
+  return (
+    <section className="resources">
+      <div className="row">
+        <div>
+          <h2>{host.host}</h2>
+          <small>
+            {host.platform} ·{' '}
+            {host.checkedAt ? new Date(host.checkedAt).toLocaleString() : '尚未运行版本与登录检查'}
+          </small>
+        </div>
+        <button type="button" className="outline" onClick={refresh} disabled={busy}>
+          <RefreshCw />
+          {busy ? '检查中…' : '刷新状态'}
+        </button>
+      </div>
+      <p>
+        {accounts
+          ? '账户仅供对应工具使用。登录状态无法证明订阅有效，套餐和剩余额度未知。'
+          : '刷新仅执行已检测工具的版本和受支持的登录状态命令。外部工具暂未接入任务执行。'}
+      </p>
+      {host.harnesses
+        .filter((h) => !accounts || h.login !== 'builtin')
+        .map((h) => (
+          <div key={h.name} className="hostItem">
+            <div>
+              <strong>{h.name}</strong>
+              <small>
+                {accounts
+                  ? '套餐与额度 · 未知'
+                  : (h.path ??
+                    (h.login === 'builtin'
+                      ? '内置运行时 · 独立对话'
+                      : '未在执行主机的 PATH 中找到'))}
+              </small>
+            </div>
+            <span className="badge">
+              {accounts
+                ? h.path
+                  ? states[h.login]
+                  : '未检测到工具'
+                : (h.version ?? (h.path ? '已检测到' : '未检测到'))}
+            </span>
+          </div>
+        ))}
+    </section>
+  );
+}
+
+type DetailsProps = {
+  service: ServiceView;
+  client: ChatClient;
+  models: ModelInfo[];
+  accept: (key: string) => void;
+  edit: () => void;
+  update: (list: ServiceView[]) => void;
+  locked: boolean;
+  selected: ModelInfo | undefined;
+};
+
+function Details({
+  service: s,
+  client,
+  models,
+  accept,
+  edit,
+  update,
+  locked,
+  selected,
+}: DetailsProps) {
+  const [testing, setTesting] = useState('');
+  const [remove, setRemove] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const editable = s.source === 'session' || s.source === 'keyring';
+  const usable = s.enabled && s.hasKey;
+
+  async function apply(action: 'disable' | 'enable' | 'remove' | 'test') {
+    setBusy(true);
+    setError('');
+    try {
+      if (action === 'test') {
+        await client.testService({ ...refOf(s), model: testing, confirm: true });
+        update(await client.services());
+      } else update(await client.serviceAction({ ...refOf(s), action }));
+      setRemove(false);
+      setTesting('');
+    } catch (err) {
+      setError(explain(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="serviceDetail">
+      <div className="row">
+        <h2>{s.label}</h2>
+        <span className={usable ? 'badge good' : 'badge'}>{state(s)}</span>
+      </div>
+      <p className="endpoint">{s.baseUrl}</p>
+      <div className="facts">
+        <span>凭据 · {sources[s.source]}</span>
+        <span>{billing[s.billing]}</span>
+        <span>Pi · Chat Completions</span>
+      </div>
+      {editable && (
+        <div className="actions">
+          <button type="button" disabled={busy} className="outline" onClick={edit}>
+            {s.hasKey ? '编辑服务' : '补充密钥'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void apply(s.enabled ? 'disable' : 'enable')}
+          >
+            {s.enabled ? '停用' : '启用'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            className="danger"
+            onClick={() => {
+              setRemove(true);
+              setTesting('');
+            }}
+          >
+            移除
+          </button>
+        </div>
+      )}
+      {remove && (
+        <div className="confirmation">
+          <strong>移除「{s.label}」及其保存的凭据？</strong>
+          <p>关联的历史对话会保留，之后只能查看。此操作无法撤销。</p>
+          <footer>
+            <button disabled={busy} type="button" onClick={() => setRemove(false)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={() => void apply('remove')}
+            >
+              确认移除
+            </button>
+          </footer>
+        </div>
+      )}
+      <div className="row modelTitle">
+        <strong>已添加模型 · {s.models.length}</strong>
+        <small>
+          窗口 {s.contextWindow.toLocaleString()} · 输出 {s.maxTokens.toLocaleString()}
+        </small>
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {s.models.map((name) => {
+        const item = models.find((m) => m.service === s.id && m.name === name);
+        const report = s.checks.find((c) => c.model === name);
+        const active = item && selected?.key === item.key;
+        return (
+          <div className="serviceModel" key={name}>
+            <div className="row">
+              <strong>{name}</strong>
+              <div className="actions">
+                {s.source !== 'demo' && (
+                  <button
+                    disabled={!usable || busy}
+                    type="button"
+                    className="linkButton"
+                    onClick={() => {
+                      setTesting(name);
+                      setRemove(false);
+                      setError('');
+                    }}
+                  >
+                    测试
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={!usable || !item || busy}
+                  onClick={() => item && accept(item.key)}
+                >
+                  {active ? '当前模型' : locked ? '新对话' : '选择'}
+                </button>
+              </div>
+            </div>
+            {report ? (
+              <div className="report">
+                <span className={report.ok ? 'success' : 'danger'}>{report.detail}</span>
+                <small>
+                  {new Date(report.at).toLocaleString()} · {report.elapsed} ms ·{' '}
+                  {report.text ? '收到文本' : '无文本'} · {report.usage ? '已报告用量' : '用量未知'}
+                </small>
+              </div>
+            ) : (
+              <small>
+                {s.source === 'demo' ? '仅回显输入' : !usable ? '当前不可用' : '尚未测试'}
+              </small>
+            )}
+            {testing === name && (
+              <div className="confirmation">
+                <strong>
+                  <CircleAlert />
+                  确认发送一次测试请求？
+                </strong>
+                <p>
+                  向 {s.label} 的 {name} 发送固定短句，最多输出 {Math.min(s.maxTokens, 64)}{' '}
+                  token，可能计费。不发送对话或文件。
+                </p>
+                <footer>
+                  <button type="button" disabled={busy} onClick={() => setTesting('')}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="solid"
+                    onClick={() => void apply('test')}
+                  >
+                    {busy ? '正在测试…' : '确认测试'}
+                  </button>
+                </footer>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+export default function Services({
+  client,
+  models,
+  selected,
+  locked,
+  initial,
+  close,
+  accept,
+}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [list, setList] = useState<ServiceView[]>([]);
+  const [host, setHost] = useState<HostInfo>();
+  const [query, setQuery] = useState('');
+  const [id, setId] = useState(selected?.service ?? '');
+  const [page, setPage] = useState<Page>(initial);
+  const [original, setOriginal] = useState<ServiceView>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const selectedService = list.find((s) => s.id === id) ?? list[0];
+
+  const reload = useCallback(
+    async (inspect = false) => {
+      setBusy(true);
+      setError('');
+      try {
+        const [all, machine] = await Promise.all([client.services(), client.host(inspect)]);
+        setList(all);
+        setHost(machine);
+      } catch (err) {
+        setError(explain(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client],
+  );
+  useEffect(() => {
+    dialog.current?.showModal();
+    void reload();
+  }, [reload]);
+
+  function form(s?: ServiceView) {
+    setOriginal(s);
+    setPage('form');
+    setError('');
+  }
+  const filtered = models.filter((m) =>
+    [m.name, m.label, m.endpoint].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
+  );
+  return (
+    <dialog
+      ref={dialog}
+      className={page === 'pick' ? 'sheet chooseModel' : 'sheet manager'}
+      onCancel={close}
+      aria-label={page === 'pick' ? '选择模型' : '模型服务'}
+    >
+      <div className="row serviceHeader">
+        {page === 'form' && (
+          <button type="button" aria-label="返回" onClick={() => setPage('api')}>
+            <ArrowLeft />
+          </button>
+        )}
+        <h2>
+          {page === 'pick'
+            ? '选择模型'
+            : page === 'form'
+              ? original
+                ? '编辑服务'
+                : '添加 API 服务'
+              : '模型服务'}
+        </h2>
+        <button type="button" aria-label="关闭" onClick={close}>
+          <X />
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {page === 'pick' ? (
+        <>
+          <p>
+            {locked
+              ? '选择其他模型时会新建对话，原历史留在当前连接。'
+              : '仅显示已启用且具备凭据的模型，调用可能计费。'}
+          </p>
+          <div className="filter">
+            <Search />
+            <input
+              aria-label="搜索模型"
+              value={query}
+              placeholder="搜索模型或服务"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div className="pickList">
+            {filtered.map((m) => {
+              const report = list
+                .find((s) => s.id === m.service)
+                ?.checks.find((c) => c.model === m.name);
+              return (
+                <button
+                  type="button"
+                  key={m.key}
+                  className="modelRow"
+                  onClick={() => accept(m.key)}
+                >
+                  <span>
+                    {m.name}
+                    <small>
+                      {m.label} · {m.endpoint} ·{' '}
+                      {report ? (report.ok ? '文本已验证' : '测试未通过') : '未测试'}
+                    </small>
+                  </span>
+                  {selected?.key === m.key && <Check />}
+                </button>
+              );
+            })}
+            {!filtered.length && <p>没有匹配的模型</p>}
+          </div>
+          <button type="button" className="secondary" onClick={() => setPage('api')}>
+            <Settings2 />
+            管理模型服务
+          </button>
+        </>
+      ) : page === 'form' ? (
+        <ServiceForm
+          client={client}
+          original={original}
+          back={() => setPage('api')}
+          saved={(all, next) => {
+            setList(all);
+            setId(next);
+            setPage('api');
+          }}
+        />
+      ) : (
+        <>
+          <div className="row serviceNav">
+            <nav>
+              {tabs.map(([target, label, Icon]) => (
+                <button
+                  type="button"
+                  key={target}
+                  aria-pressed={page === target}
+                  onClick={() => setPage(target)}
+                >
+                  <Icon />
+                  {label}
+                </button>
+              ))}
+            </nav>
+            {page === 'api' && (
+              <button type="button" className="solid" onClick={() => form()}>
+                <Plus />
+                新增服务
+              </button>
+            )}
+          </div>
+          {page === 'api' ? (
+            <div className="apiBrowser">
+              <div className="serviceList">
+                <div className="row">
+                  <strong>服务 · {list.length}</strong>
+                  <button
+                    type="button"
+                    aria-label="刷新清单"
+                    title="刷新清单"
+                    disabled={busy}
+                    onClick={() => void reload()}
+                  >
+                    <RefreshCw />
+                  </button>
+                </div>
+                {list.map((s) => (
+                  <button
+                    type="button"
+                    key={s.id}
+                    aria-pressed={s.id === selectedService?.id}
+                    onClick={() => setId(s.id)}
+                  >
+                    <span>{s.label}</span>
+                    <small>
+                      {s.models.length} 个模型 · {state(s)}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              {selectedService ? (
+                <Details
+                  key={selectedService.id + selectedService.revision}
+                  service={selectedService}
+                  client={client}
+                  models={models}
+                  accept={accept}
+                  edit={() => form(selectedService)}
+                  update={setList}
+                  locked={locked}
+                  selected={selected}
+                />
+              ) : (
+                <div className="emptyServices">
+                  <Cloud />
+                  <h2>{busy ? '正在读取…' : '添加第一个 API 服务'}</h2>
+                  <p>使用同一份密钥管理多个模型，支持 Chat Completions 接口。</p>
+                  <button type="button" className="solid" onClick={() => form()}>
+                    添加服务
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            host && (
+              <Resources
+                host={host}
+                accounts={page === 'accounts'}
+                refresh={() => void reload(true)}
+                busy={busy}
+              />
+            )
+          )}
+        </>
+      )}
+    </dialog>
+  );
+}

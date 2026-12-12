@@ -37,6 +37,10 @@ export const saveServiceSchema = z.strictObject({
 export const serviceActionSchema = profileRef.extend({
   action: z.enum(['enable', 'disable', 'remove']),
 });
+export const catalogSchema = z.strictObject({
+  baseUrl: address,
+  apiKey: saveServiceSchema.shape.apiKey.unwrap(),
+});
 export const checkServiceSchema = profileRef.extend({ model: name, confirm: z.literal(true) });
 export const reportSchema = z.object({
   model: name,

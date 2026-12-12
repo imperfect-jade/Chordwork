@@ -1,6 +1,7 @@
 import type { PiConnection } from '@chordwork/adapters';
 import { type CheckReport, discoveredSchema } from '@chordwork/contracts';
 import { ChatError } from '@chordwork/core';
+import { openDirectSession } from './direct.js';
 
 export async function listRemoteModels(baseUrl: string, secret: string) {
   try {
@@ -35,8 +36,6 @@ export async function listRemoteModels(baseUrl: string, secret: string) {
     throw new ChatError(502, '无法读取模型列表，可手动填写模型 ID');
   }
 }
-
-import { openDirectSession } from './direct.js';
 
 function diagnostic(status: number) {
   if (status === 401) return '认证失败，请检查 API 密钥';

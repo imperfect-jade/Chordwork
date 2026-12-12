@@ -80,6 +80,9 @@ export class ChatClient {
   async configure(data: ConnectionInput) {
     return modelSchema.parse(await (await this.request('models', data)).json());
   }
+  async catalog(data: { baseUrl: string; apiKey: string }) {
+    return discoveredSchema.parse(await (await this.request('services/catalog', data)).json());
+  }
   async discover(data: Pick<ServiceAction, 'id' | 'revision'>) {
     return discoveredSchema.parse(await (await this.request('services/discover', data)).json());
   }

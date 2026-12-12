@@ -16,12 +16,13 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
-import { Mark, Models, Pair } from './Access.js';
+import { Mark, Pair } from './Access.js';
 import { useChat } from './useChat.js';
 
+const Services = lazy(() => import('./Services.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
 if (initial) window.history.replaceState(null, '', location.pathname);
 
@@ -137,7 +138,7 @@ const ideas = [
 
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
-  const [models, setModels] = useState(false);
+  const [models, setModels] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState(false);
@@ -161,7 +162,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const inputReady = c.online && c.connected && !c.loading && !c.sending;
   const submit = () => {
     if (!c.connected) {
-      setModels(true);
+      setModels(c.index.models.length && !c.id ? 'pick' : 'api');
       return;
     }
     follow.current = true;
@@ -230,9 +231,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               ))}
               {!listed.length && <p>{query ? '没有匹配的对话' : '发送消息后，对话会保存在这里'}</p>}
             </div>
-            <button type="button" className="settings" onClick={() => setModels(true)}>
+            <button type="button" className="settings" onClick={() => setModels('api')}>
               <Settings2 />
-              模型连接<span>{c.index.models.length}</span>
+              模型服务<span>{c.index.models.length}</span>
             </button>
             <div className="service">
               <i className={c.online ? '' : 'offline'} />
@@ -293,7 +294,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             </p>
           )}
           {c.id && !c.connected && c.online && !c.loading && (
-            <p className="error">原模型连接不可用，请重新添加相同的模型和接口地址。</p>
+            <p className="error">
+              原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
+            </p>
           )}
           <div className="composer">
             <textarea
@@ -316,11 +319,17 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <button
                 type="button"
                 className="picker"
-                onClick={() => setModels(true)}
+                onClick={() => setModels(c.index.models.length ? 'pick' : 'api')}
                 title={c.model?.endpoint}
               >
                 <span className="pi">π</span>
-                <span>{c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}</span>
+                <span>
+                  {c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}
+                  {c.model?.label &&
+                  c.index.models.filter((m) => m.name === c.model?.name).length > 1
+                    ? ` · ${c.model.label}`
+                    : ''}
+                </span>
                 <ChevronDown />
               </button>
               {c.running ? (
@@ -407,18 +416,21 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
         </aside>
       )}
       {models && (
-        <Models
-          client={client}
-          models={c.index.models}
-          selected={c.model}
-          locked={!!c.id}
-          close={() => setModels(false)}
-          accept={(key) => {
-            c.setModel(key);
-            if (c.id && key !== c.model?.key) choose('');
-            setModels(false);
-          }}
-        />
+        <Suspense fallback={<span role="status">正在加载模型服务…</span>}>
+          <Services
+            initial={models}
+            client={client}
+            models={c.index.models}
+            selected={c.model}
+            locked={!!c.id}
+            close={() => setModels(undefined)}
+            accept={(key) => {
+              c.setModel(key);
+              if (c.id && key !== c.model?.key) choose('');
+              setModels(undefined);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

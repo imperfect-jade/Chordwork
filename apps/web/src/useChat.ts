@@ -26,9 +26,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const data = history?.chat.id === id ? history : undefined;
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const model = id
-    ? chat?.model
-    : (index.models.find((m) => m.key === modelKey) ??
-      (index.models.length === 1 ? index.models[0] : undefined));
+    ? (index.models.find((m) => m.key === chat?.model.key) ?? chat?.model)
+    : index.models.find((m) => m.key === modelKey);
   const connected = !!model && index.models.some((m) => m.key === model.key);
   const latest = data?.turns.at(-1);
   const running = latest?.status === 'running' ? latest : undefined;
@@ -50,6 +49,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
               event.type === 'ready' && exists ? await client.history(id) : undefined;
             if (signal.aborted) return;
             setIndex(list);
+            if (list.models.length === 1)
+              setModel((previous) => previous || list.models[0]?.key || '');
             if (event.type === 'ready') {
               setHistory(snapshot);
               if (id && !exists) select('');

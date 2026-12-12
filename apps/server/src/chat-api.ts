@@ -5,6 +5,7 @@ import {
   type ChatEvent,
   type ConnectionInput,
   cancelSchema,
+  catalogSchema,
   checkServiceSchema,
   connectionSchema,
   pairingSchema,
@@ -128,6 +129,8 @@ export class ChatApi {
         return reply(res, await this.host);
       }
       if (path === '/v1/pairing-code' && cli) return reply(res, { code: this.issueCode() });
+      if (path === '/v1/services/catalog')
+        return reply(res, await this.services.catalog(parse(catalogSchema, data)));
       if (path === '/v1/services/discover')
         return reply(res, await this.services.discover(parse(profileRef, data)));
       if (path === '/v1/models') {

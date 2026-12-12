@@ -187,6 +187,22 @@ test('reconfiguration invalidates in-flight probe results and prevents duplicate
   assert.equal(mock.requests.length, 1);
 });
 
+test('catalog previews an unsaved service without storing credentials or generating text', async (t) => {
+  const remote = await modelServer(() => ({}), ['beta', 'alpha', 'test-key', 'alpha']);
+  const { client, close } = await serve();
+  t.after(async () => {
+    remote.close();
+    await close();
+  });
+  const { baseUrl, apiKey } = remote.config;
+  assert.deepEqual(await client.catalog({ baseUrl, apiKey }), ['alpha', 'beta']);
+  await assert.rejects(client.catalog({ baseUrl: `${baseUrl}/chat/completions`, apiKey }), {
+    status: 400,
+  });
+  assert.deepEqual(await client.services(), []);
+  assert.equal(remote.requests.length, 0);
+});
+
 test('listing a service does not contact a provider, explicit discovery uses GET only and never changes selection', async (t) => {
   const calls = [];
   const remote = createServer((req, res) => {

@@ -2,9 +2,14 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 
 // A real HTTP peer. Only its answers are scripted. Pi still serializes requests and parses SSE.
-export async function modelServer(reply) {
+export async function modelServer(reply, ids = []) {
   const requests = [];
   const server = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
+      return;
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());

@@ -222,6 +222,9 @@ export class Services {
     );
   }
 
+  async catalog(input: { baseUrl: string; apiKey: string }) {
+    return listRemoteModels(normalize(input.baseUrl), input.apiKey);
+  }
   async discover(input: Pick<ServiceRecord, 'id' | 'revision'>) {
     const s = this.current(input);
     const secret = this.keys.get(s.id);
