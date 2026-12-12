@@ -7,5 +7,5 @@
     "tsBuildInfoFile": "dist/build.tsbuildinfo"
   },
   "include": ["src"],
-  "references": []
+  "references": [{ "path": "../contracts" }]
 }

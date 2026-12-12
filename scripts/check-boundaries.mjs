@@ -4,7 +4,7 @@ import { dirname, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const allowed = {
-  '@chordwork/core': [],
+  '@chordwork/core': ['@chordwork/contracts'],
   '@chordwork/adapters': ['@chordwork/core'],
   '@chordwork/contracts': [],
   '@chordwork/client': ['@chordwork/contracts'],

@@ -5,6 +5,7 @@ export interface SessionOptions {
   instructions: string;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
+  history?: readonly { input: string; answer: string }[];
   budget: RequestBudget;
   workspace?: TaskWorkspace;
 }

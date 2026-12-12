@@ -2,6 +2,9 @@
   "name": "@chordwork/core",
   "version": "0.1.0-dev",
   "private": true,
+  "dependencies": {
+    "@chordwork/contracts": "0.1.0-dev"
+  },
   "type": "module",
   "exports": {
     ".": {

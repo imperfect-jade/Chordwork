@@ -6,6 +6,7 @@ interface DirectOptions {
   maxRequests: number;
   workspace?: TaskWorkspace;
   context?: string;
+  history?: readonly { input: string; answer: string }[];
 }
 
 // Internal service entry point only. A health check never loads Pi or selects a model.
@@ -22,5 +23,6 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
     ].join('\n'),
     ...(options.workspace ? { workspace: options.workspace } : {}),
     ...(options.context ? { context: options.context } : {}),
+    ...(options.history ? { history: options.history } : {}),
   });
 }

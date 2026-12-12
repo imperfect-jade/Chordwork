@@ -1,0 +1,55 @@
+import { z } from 'zod';
+
+const id = z.uuid();
+const count = z.int().nonnegative();
+const key = z.string().regex(/^[a-f0-9]{32}$/);
+export const modelSchema = z.object({ key, name: z.string(), endpoint: z.string() });
+export const connectionSchema = z.strictObject({
+  baseUrl: z.string().trim().min(1).max(2048),
+  model: z.string().trim().min(1).max(160),
+  apiKey: z.string().trim().min(1).max(4096),
+});
+export const sendSchema = z.strictObject({
+  id,
+  chatId: id,
+  version: count,
+  modelKey: key,
+  input: z.string().trim().min(1).max(8000),
+});
+export const cancelSchema = z.strictObject({ chatId: id, id });
+export const pairingSchema = z.strictObject({ code: z.string().trim().length(12) });
+export const tokenSchema = z.object({ token: z.string().min(32) });
+export const chatSchema = z.object({
+  id,
+  title: z.string(),
+  model: modelSchema,
+  updated: count,
+  version: count,
+  running: z.boolean(),
+});
+export const turnSchema = z.object({
+  id,
+  chatId: id,
+  input: z.string(),
+  answer: z.string(),
+  created: count,
+  omitted: count,
+  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
+  error: z.string().nullable(),
+  usage: z.object({ input: count, output: count, cacheRead: count, cacheWrite: count }).nullable(),
+});
+export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
+export const indexSchema = z.object({ chats: z.array(chatSchema), models: z.array(modelSchema) });
+export const eventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready') }),
+  z.object({ type: z.literal('models') }),
+  z.object({ type: z.literal('turn'), chat: chatSchema, turn: turnSchema }),
+]);
+export type ModelInfo = z.infer<typeof modelSchema>;
+export type ConnectionInput = z.infer<typeof connectionSchema>;
+export type SendInput = z.infer<typeof sendSchema>;
+export type Chat = z.infer<typeof chatSchema>;
+export type Turn = z.infer<typeof turnSchema>;
+export type History = z.infer<typeof historySchema>;
+export type ChatIndex = z.infer<typeof indexSchema>;
+export type ChatEvent = z.infer<typeof eventSchema>;

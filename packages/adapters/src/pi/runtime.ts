@@ -40,6 +40,23 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   // Pi includes its cwd in the system message. No real user path or native file access.
   const cwd = '/chordwork';
   const sessionManager = SessionManager.inMemory(cwd);
+  // Rebuild text roles only. Do not re-execute tools, restore failed turns or charge old usage.
+  for (const { input, answer } of options.history ?? []) {
+    const timestamp = Date.now();
+    sessionManager.appendMessage({ role: 'user', content: input, timestamp });
+    const { api, provider, id: model } = connection.model;
+    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    sessionManager.appendMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: answer }],
+      api,
+      provider,
+      model,
+      stopReason: 'stop',
+      timestamp,
+      usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
+    });
+  }
   if (context) sessionManager.appendCustomMessageEntry('authorized-context', context, false);
   const { session } = await createAgentSession({
     ...connection,
