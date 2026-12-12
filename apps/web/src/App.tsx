@@ -1,28 +1,31 @@
-import { ChatClient, type Turn } from '@chordwork/client';
+import { ChatClient } from '@chordwork/client';
 import {
   ArrowUp,
-  Check,
   ChevronDown,
   CodeXml,
-  Copy,
   FileText,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
   Lightbulb,
-  MessageSquare,
   PanelLeft,
   PanelRight,
   Plus,
   Search,
   Settings2,
   Square,
+  Workflow,
   X,
 } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import gfm from 'remark-gfm';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
+import type { ProjectAction } from './ProjectDialog.js';
+import { folderState, ProjectTree } from './ProjectTree.js';
 import { useChat } from './useChat.js';
 
 const Services = lazy(() => import('./Services.js'));
+const Message = lazy(() => import('./Message.js'));
+const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
 if (initial) window.history.replaceState(null, '', location.pathname);
 
@@ -61,71 +64,6 @@ export function App() {
   );
 }
 
-const Message = memo(function Message({ turn }: { turn: Turn }) {
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const status = {
-    running: '正在生成',
-    failed: turn.error ?? '生成失败',
-    completed: '',
-    cancelled: '已停止生成',
-    interrupted: '服务中断，未自动重发',
-  }[turn.status];
-  return (
-    <article>
-      <div className="user">{turn.input}</div>
-      <div className="assistant">
-        <Mark />
-        <div className="markdown">
-          {turn.omitted > 0 && <small>本轮省略了较早的 {turn.omitted} 轮历史</small>}
-          <Markdown
-            remarkPlugins={[gfm]}
-            skipHtml
-            components={{
-              img: ({ alt }) => <span>[图片 · {alt}]</span>,
-              a: ({ href, children }) =>
-                href && /^https?:\/\//i.test(href) ? (
-                  <a href={href} rel="noopener noreferrer" target="_blank">
-                    {children}
-                  </a>
-                ) : (
-                  <span>{children}</span>
-                ),
-            }}
-          >
-            {turn.answer}
-          </Markdown>
-          {status && (
-            <small className={turn.status === 'failed' ? 'error' : 'status'}>
-              {status}
-              {turn.status === 'running' ? '…' : ''}
-            </small>
-          )}
-          {turn.status !== 'running' && turn.answer && (
-            <button
-              type="button"
-              title="复制回复"
-              aria-label="复制回复"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(turn.answer);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1600);
-                } catch {
-                  setCopyError(true);
-                }
-              }}
-            >
-              {copied ? <Check size={15} /> : <Copy size={15} />}
-              {copyError && '请手动复制'}
-            </button>
-          )}
-        </div>
-      </div>
-    </article>
-  );
-});
-
 const ideas = [
   {
     icon: CodeXml,
@@ -138,6 +76,9 @@ const ideas = [
 
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
+  const [action, setAction] = useState<ProjectAction>();
+  const { project } = c;
+  const discussion = c.chat?.workflow;
   const [models, setModels] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
@@ -145,22 +86,25 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const current = c.turns.at(-1);
   useEffect(() => {
     follow.current = true;
     if (!c.id && innerWidth > 760) editor.current?.focus();
-  }, [c.id]);
-  useEffect(() => {
     const el = scroller.current;
-    if (el && follow.current && current) el.scrollTop = el.scrollHeight;
-  }, [current]);
-  const choose = (id: string) => {
-    c.choose(id);
+    if (!el?.firstElementChild) return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [c.id]);
+  const choose = (id: string, projectId?: string) => {
+    c.choose(id, projectId);
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
   };
-  const inputReady = c.online && c.connected && !c.loading && !c.sending;
+  const inputReady = c.online && !c.loading && !c.sending;
   const submit = () => {
+    if (!inputReady) return;
     if (!c.connected) {
       setModels(c.index.models.length && !c.id ? 'pick' : 'api');
       return;
@@ -172,9 +116,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     (n, t) =>
       t.usage ? n + t.usage.input + t.usage.output + t.usage.cacheRead + t.usage.cacheWrite : n,
     0,
-  );
-  const listed = c.index.chats.filter((chat) =>
-    chat.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <div className="app">
@@ -201,36 +142,39 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 <PanelLeft />
               </button>
             </div>
-            <button type="button" className="new" onClick={() => choose('')}>
-              <Plus />
-              新对话
-            </button>
+            <div className="newActions">
+              <button type="button" className="new" onClick={() => choose('')}>
+                <Plus />
+                新对话
+              </button>
+              <button
+                type="button"
+                className="newProject"
+                onClick={() => setAction({ kind: 'new' })}
+                disabled={c.sending}
+              >
+                <FolderPlus />
+                新项目
+              </button>
+            </div>
             <label className="search">
               <Search />
               <input
                 aria-label="搜索对话"
-                placeholder="搜索对话"
+                placeholder="搜索项目或对话"
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
             </label>
-            <h3>最近对话</h3>
-            <div className="recent">
-              {listed.map((chat) => (
-                <button
-                  title={chat.title}
-                  type="button"
-                  key={chat.id}
-                  className={c.id === chat.id ? 'selected' : ''}
-                  onClick={() => choose(chat.id)}
-                >
-                  <MessageSquare />
-                  <span>{chat.title}</span>
-                  {chat.running && <i className="busy" />}
-                </button>
-              ))}
-              {!listed.length && <p>{query ? '没有匹配的对话' : '发送消息后，对话会保存在这里'}</p>}
-            </div>
+            <ProjectTree
+              projects={c.projects}
+              chats={c.index.chats}
+              current={c.id}
+              projectId={c.projectId}
+              query={query}
+              choose={choose}
+              discuss={(p) => setAction({ kind: 'discuss', project: p })}
+            />
             <button type="button" className="settings" onClick={() => setModels('api')}>
               <Settings2 />
               模型服务<span>{c.index.models.length}</span>
@@ -254,7 +198,35 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <PanelLeft />
             </button>
           )}
+          {project && (
+            <button
+              type="button"
+              className="crumb"
+              title={project.root}
+              onClick={() => choose('', project.id)}
+            >
+              <FolderOpen />
+              <span>{project.name}</span>
+            </button>
+          )}
+          {project && <span className="slash">/</span>}
           <strong>{c.chat?.title ?? '新对话'}</strong>
+          {discussion && <span className="phase">需求讨论</span>}
+          {c.chat && !c.projectId && (
+            <button
+              type="button"
+              title="转入项目"
+              aria-label="转入项目"
+              className="transfer"
+              disabled={c.sending}
+              onClick={() => {
+                if (c.chat) setAction({ kind: 'move', chat: c.chat });
+              }}
+            >
+              <FolderInput />
+              <span>转入项目</span>
+            </button>
+          )}
           <button
             type="button"
             title="对话详情"
@@ -265,6 +237,14 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             <PanelRight />
           </button>
         </header>
+        {project && project.status !== 'ready' && (
+          <div className="folderAlert">
+            {folderState[project.status]}，仍可继续文本对话。
+            <button type="button" onClick={c.reload}>
+              重新检查
+            </button>
+          </div>
+        )}
         {c.id ? (
           <div
             className="timeline"
@@ -276,15 +256,36 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           >
             <div className="column">
               {c.loading && <p>正在读取对话…</p>}
-              {c.turns.map((t) => (
-                <Message key={t.id} turn={t} />
-              ))}
+              {!c.loading && discussion && !c.turns.length && (
+                <div className="discussionIntro">
+                  <Workflow />
+                  <h2>先聊聊「{c.chat?.title}」</h2>
+                  <p>
+                    可以从目标、已有要求或验收标准开始。主 Agent 会帮你理清需求，当前不会派发任务。
+                  </p>
+                </div>
+              )}
+              <Suspense fallback={<p>正在显示消息…</p>}>
+                {c.turns.map((t) => (
+                  <Message key={t.id} turn={t} />
+                ))}
+              </Suspense>
             </div>
           </div>
         ) : (
           <div className="hero">
-            <Mark />
-            <h1>今天想一起做什么？</h1>
+            {project ? (
+              <>
+                <FolderOpen className="projectHero" />
+                <h1>{project.name}</h1>
+                <small title={project.root}>{project.root}</small>
+              </>
+            ) : (
+              <>
+                <Mark />
+                <h1>今天想一起做什么？</h1>
+              </>
+            )}
           </div>
         )}
         <div className="column controls">
@@ -304,8 +305,17 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               rows={3}
               maxLength={8000}
               ref={editor}
-              readOnly={c.sending}
-              placeholder="向 Chordwork 提问…"
+              readOnly={c.sending || c.loading}
+              aria-busy={c.loading}
+              placeholder={
+                c.loading
+                  ? '正在读取对话…'
+                  : discussion
+                    ? '与主 Agent 讨论需求…'
+                    : project
+                      ? '开始项目对话…'
+                      : '向 Chordwork 提问…'
+              }
               value={c.draft}
               onChange={(e) => c.setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -350,7 +360,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   type="button"
                   title="发送消息"
                   aria-label="发送消息"
-                  disabled={!c.draft.trim() || (!inputReady && c.connected)}
+                  disabled={!c.draft.trim() || !inputReady}
                   onClick={submit}
                 >
                   <ArrowUp size={20} />
@@ -360,6 +370,12 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
           {!c.id ? (
             <div className="ideas">
+              {project && (
+                <button type="button" onClick={() => setAction({ kind: 'discuss', project })}>
+                  <Workflow />
+                  新建工作流
+                </button>
+              )}
               {ideas.map(({ icon: Icon, title, text }) => (
                 <button
                   type="button"
@@ -376,7 +392,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             </div>
           ) : (
             <div className="footnote">
-              {c.connected ? 'Enter 发送 · Shift + Enter 换行' : '点击模型名称配置连接'}
+              {c.loading
+                ? '正在读取对话…'
+                : c.connected
+                  ? 'Enter 发送 · Shift + Enter 换行'
+                  : '点击模型名称配置连接'}
             </div>
           )}
         </div>
@@ -396,7 +416,26 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
           <dl>
             <dt>运行环境</dt>
-            <dd>Pi · 独立对话</dd>
+            <dd>Pi · {discussion ? '工作流主会话' : project ? '项目对话' : '独立对话'}</dd>
+            {project && (
+              <>
+                <dt>项目</dt>
+                <dd>{project.name}</dd>
+                <dt>工作文件夹 · {folderState[project.status]}</dt>
+                <dd>{project.root}</dd>
+                <dt>执行主机</dt>
+                <dd>{project.host}</dd>
+                <button type="button" className="linkButton recheck" onClick={c.reload}>
+                  重新检查目录
+                </button>
+                {discussion && (
+                  <>
+                    <dt>工作流阶段</dt>
+                    <dd>需求讨论 · 尚未派发</dd>
+                  </>
+                )}
+              </>
+            )}
             <dt>模型</dt>
             <dd>{c.model?.name ?? '待选择'}</dd>
             <dt>服务地址</dt>
@@ -412,8 +451,28 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               </>
             )}
           </dl>
-          <p>对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。</p>
+          <p>
+            对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。
+            {project && '当前不会自动读取项目文件。'}
+          </p>
         </aside>
+      )}
+      {action && (
+        <Suspense fallback={null}>
+          <ProjectDialog
+            client={client}
+            projects={c.projects}
+            models={c.index.models}
+            current={c.model}
+            action={action}
+            close={() => setAction(undefined)}
+            complete={(id, projectId) => {
+              search('');
+              if (action.kind !== 'move') choose(id, projectId);
+              setAction(undefined);
+            }}
+          />
+        </Suspense>
       )}
       {models && (
         <Suspense fallback={<span role="status">正在加载模型服务…</span>}>
@@ -426,7 +485,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             close={() => setModels(undefined)}
             accept={(key) => {
               c.setModel(key);
-              if (c.id && key !== c.model?.key) choose('');
+              if (c.id && key !== c.model?.key) choose('', c.projectId);
               setModels(undefined);
             }}
           />

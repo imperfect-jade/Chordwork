@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
@@ -10,6 +11,63 @@ import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
 
 const uuid = () => crypto.randomUUID();
+
+test('T115 upgrading a pre-project database preserves prior chats and rolls back a failed transfer', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cw-upgrade-'));
+  const file = join(home, 'chat.sqlite');
+  const old = new DatabaseSync(file);
+  const chat = {
+    id: uuid(),
+    title: '原会话',
+    version: 1,
+    updated: 1,
+    running: false,
+    model: { key: 'a'.repeat(32), name: 'test', endpoint: 'https://example.invalid' },
+  };
+  const turn = {
+    id: uuid(),
+    chatId: chat.id,
+    input: '原问题',
+    answer: '原回复',
+    status: 'completed',
+    created: 1,
+    omitted: 0,
+    error: null,
+    usage: null,
+  };
+  old.exec(`CREATE TABLE chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
+    CREATE TABLE turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
+    CREATE TABLE model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+    CREATE TRIGGER fail_transfer BEFORE UPDATE ON chats WHEN (SELECT COUNT(*) FROM projects)>0
+    BEGIN SELECT RAISE(ABORT,'injected write failure'); END;`);
+  old.prepare('INSERT INTO chats VALUES(?,?,?)').run(chat.id, 1, JSON.stringify(chat));
+  old.prepare('INSERT INTO turns VALUES(?,?,?,?)').run(turn.id, chat.id, 1, JSON.stringify(turn));
+  old.close();
+  const api = new ChatApi(file);
+  const server = createLocalServer(api);
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+  assert.deepEqual(await client.history(chat.id), { chat, turns: [turn] });
+  await assert.rejects(
+    client.createProject({
+      id: uuid(),
+      name: '转入',
+      root: home,
+      createFolder: false,
+      chatId: chat.id,
+    }),
+    { status: 500 },
+  );
+  assert.deepEqual(await client.projects(), []);
+  assert.deepEqual(await client.history(chat.id), { chat, turns: [turn] });
+});
 
 async function setup(t, reply = () => ({ parts: ['回答'] })) {
   const root = mkdtempSync(join(tmpdir(), 'cw-projects-'));

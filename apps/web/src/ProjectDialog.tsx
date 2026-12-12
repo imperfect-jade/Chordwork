@@ -1,0 +1,238 @@
+import type { Chat, ChatClient, ModelInfo, Project } from '@chordwork/client';
+import { ArrowLeft, ChevronRight, Folder, FolderPlus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { folderState } from './ProjectTree.js';
+import { explain } from './useChat.js';
+
+export type ProjectAction =
+  { kind: 'new' } | { kind: 'move'; chat: Chat } | { kind: 'discuss'; project: Project };
+type Props = {
+  client: ChatClient;
+  projects: Project[];
+  action: ProjectAction;
+  current: ModelInfo | undefined;
+  models: ModelInfo[];
+  close: () => void;
+  complete: (id: string, projectId: string) => void;
+};
+
+export default function ProjectDialog({
+  client,
+  projects,
+  action,
+  current,
+  models,
+  close,
+  complete,
+}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [id] = useState(() => crypto.randomUUID());
+  const [form, setForm] = useState(action.kind !== 'move');
+  const [host, setHost] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const [root, setRoot] = useState('');
+  const [createFolder, setCreateFolder] = useState(false);
+  const [model, setModel] = useState(
+    models.some((m) => m.key === current?.key) ? (current?.key ?? '') : '',
+  );
+  const move = action.kind === 'move' ? action.chat : undefined;
+  const discussion = action.kind === 'discuss' ? action.project : undefined;
+  const title = discussion
+    ? '新建工作流'
+    : !form
+      ? '转入项目'
+      : move
+        ? '新建项目并转入'
+        : '新建项目';
+  useEffect(() => {
+    dialog.current?.showModal();
+    void client
+      .host()
+      .then((info) => setHost(info.host))
+      .catch((e) => setError(explain(e)));
+  }, [client]);
+
+  async function submit(target?: Project) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (target && move) {
+        await client.transfer(move.id, target.id);
+        complete(move.id, target.id);
+      } else if (discussion) {
+        const chat = await client.discuss({ id, name, projectId: discussion.id, modelKey: model });
+        complete(chat.id, discussion.id);
+      } else {
+        const project = await client.createProject({
+          id,
+          name,
+          root,
+          createFolder,
+          chatId: move?.id,
+        });
+        complete(move?.id ?? '', project.id);
+      }
+    } catch (e) {
+      setError(explain(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="sheet projectDialog"
+      onCancel={(e) => {
+        if (busy) e.preventDefault();
+        else close();
+      }}
+      aria-label={title}
+    >
+      <div className="row">
+        {form && move && (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="返回"
+            onClick={() => {
+              setError('');
+              setForm(false);
+            }}
+          >
+            <ArrowLeft />
+          </button>
+        )}
+        <h2>{title}</h2>
+        <button type="button" aria-label="关闭" disabled={busy} onClick={close}>
+          <X />
+        </button>
+      </div>
+      {!form && move ? (
+        <>
+          <p>选择目标项目后，整段「{move.title}」会移入该项目。对话历史和当前草稿都会保留。</p>
+          <div className="destinations">
+            {projects.map((p) => (
+              <button key={p.id} type="button" disabled={busy} onClick={() => void submit(p)}>
+                <Folder />
+                <span>
+                  {p.name}
+                  <small>
+                    {p.host} · {p.root}
+                  </small>
+                  {p.status !== 'ready' && <small>{folderState[p.status]}</small>}
+                </span>
+                <ChevronRight />
+              </button>
+            ))}
+          </div>
+          <button
+            className="secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setForm(true);
+            }}
+          >
+            <FolderPlus />
+            新建项目
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <p>
+            {discussion
+              ? `在「${discussion.name}」中创建主会话。先讨论需求，不会启动任务。`
+              : `执行主机 · ${host || '正在获取…'}`}
+          </p>
+          <label>
+            {discussion ? '工作流名称' : '项目名称'}
+            <input
+              name="name"
+              placeholder={discussion ? '如 游戏开发' : '如 图形学大作业'}
+              maxLength={100}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </label>
+          {discussion ? (
+            <label>
+              主模型
+              <select
+                name="model"
+                required
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              >
+                <option disabled value="">
+                  {models.length ? '选择主模型' : '请先在「模型服务」添加模型'}
+                </option>
+                {models.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.name} · {m.label ?? m.endpoint}
+                  </option>
+                ))}
+              </select>
+              <small>创建后使用所选模型和内置 Pi。发送消息时可能产生费用。</small>
+            </label>
+          ) : (
+            <>
+              <label>
+                工作文件夹
+                <input
+                  name="root"
+                  placeholder="输入或粘贴本机绝对路径"
+                  maxLength={4096}
+                  value={root}
+                  onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
+                  required
+                />
+              </label>
+              <label className="createDirectory">
+                <input
+                  type="checkbox"
+                  name="createFolder"
+                  checked={createFolder}
+                  onChange={(e) => setCreateFolder(e.target.checked)}
+                />
+                创建新文件夹
+              </label>
+              <small>
+                {createFolder
+                  ? '请确保上级目录已存在，只创建最后一级。'
+                  : '请填写已有文件夹的路径。'}
+                当前只绑定目录，不读取或上传项目文件。
+              </small>
+            </>
+          )}
+          <footer>
+            <button type="button" disabled={busy} onClick={close}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className="solid"
+              disabled={busy || !name.trim() || (discussion ? !model : !root.trim() || !host)}
+            >
+              {busy ? '正在保存…' : discussion ? '开始讨论' : move ? '创建并转入' : '创建项目'}
+            </button>
+          </footer>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </dialog>
+  );
+}

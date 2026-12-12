@@ -2,6 +2,7 @@ import {
   type ChatClient,
   type ChatIndex,
   type History,
+  type Project,
   ServiceError,
   type Turn,
 } from '@chordwork/client';
@@ -13,6 +14,8 @@ export function explain(error: unknown) {
 
 export function useChat(client: ChatClient, onExpired: () => void) {
   const [id, select] = useState(sessionStorage.getItem('conversation') ?? '');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [draftProject, setDraftProject] = useState(sessionStorage.getItem('draftProject') ?? '');
   const [index, setIndex] = useState<ChatIndex>({ chats: [], models: [] });
   const [history, setHistory] = useState<History>();
   const [online, setOnline] = useState(false);
@@ -21,10 +24,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [refresh, setRefresh] = useState(0);
   const [modelKey, setModel] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draft = drafts[id] ?? '';
-  const setDraft = (text: string) => setDrafts((old) => ({ ...old, [id]: text }));
+  const draftKey = id || `new:${draftProject}`;
+  const draft = drafts[draftKey] ?? '';
+  const setDraft = (text: string) => setDrafts((old) => ({ ...old, [draftKey]: text }));
   const data = history?.chat.id === id ? history : undefined;
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
+  const projectId = id ? chat?.projectId : draftProject || undefined;
+  const project = projects.find((p) => p.id === projectId);
   const model = id
     ? (index.models.find((m) => m.key === chat?.model.key) ?? chat?.model)
     : index.models.find((m) => m.key === modelKey);
@@ -38,23 +44,38 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     const { signal } = abort;
     let retry: ReturnType<typeof setTimeout>;
     sessionStorage.setItem('conversation', id);
+    sessionStorage.setItem('draftProject', id ? '' : draftProject);
     async function listen() {
       try {
         for await (const event of client.events(signal)) {
           if (signal.aborted) return;
           if (event.type !== 'turn') {
-            const list = await client.index();
-            const exists = list.chats.some((c) => c.id === id);
+            const [list, folders] = await Promise.all([
+              client.index(),
+              event.type === 'models' ? undefined : client.projects(),
+            ]);
+            const selected = list.chats.find((c) => c.id === id);
             const snapshot =
-              event.type !== 'models' && exists ? await client.history(id) : undefined;
+              event.type === 'ready' && selected ? await client.history(id) : undefined;
             if (signal.aborted) return;
+            if (folders) {
+              setProjects(folders);
+              if (draftProject && !folders.some((p) => p.id === draftProject)) setDraftProject('');
+            }
             setIndex(list);
             if (list.models.length === 1)
               setModel((previous) => previous || list.models[0]?.key || '');
-            if (event.type !== 'models') {
+            if (event.type === 'ready') {
               setHistory(snapshot);
-              if (id && !exists) select('');
+              if (id && !selected) select('');
               setOnline(true);
+            } else if (event.type === 'projects' && selected?.projectId) {
+              // Transfer updates ownership only. Keep the current timeline and reading position.
+              setHistory((old) =>
+                old?.chat.id === selected.id && old.chat.projectId !== selected.projectId
+                  ? { ...old, chat: { ...old.chat, projectId: selected.projectId } }
+                  : old,
+              );
             }
             continue;
           }
@@ -103,16 +124,27 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       abort.abort();
       clearTimeout(retry);
     };
-  }, [client, id, onExpired, refresh]);
+  }, [client, id, draftProject, onExpired, refresh]);
 
-  function choose(next: string) {
+  function choose(next: string, scope = '') {
     if (sending) return;
     setNotice('');
+    if (next !== id) setHistory(undefined);
+    setDraftProject(next ? '' : scope);
     select(next);
   }
 
   async function send() {
-    if (!online || !model || !connected || !draft.trim() || sending || running || (id && !data))
+    if (
+      !online ||
+      !model ||
+      !connected ||
+      !draft.trim() ||
+      sending ||
+      running ||
+      (id && !data) ||
+      (projectId && !project)
+    )
       return;
     setSending(true);
     setNotice('');
@@ -121,12 +153,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       await client.send({
         id: crypto.randomUUID(),
         chatId: target,
-        projectId: chat?.projectId,
+        projectId,
         input: draft,
         modelKey: model.key,
         version: chat?.version ?? 0,
       });
       setDraft('');
+      setDraftProject('');
       select(target);
     } catch (error) {
       setNotice(explain(error));
@@ -146,6 +179,10 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   return {
     id,
     choose,
+    projects,
+    project,
+    projectId,
+    reload: () => setRefresh((n) => n + 1),
     index,
     chat,
     model,
@@ -160,6 +197,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
-    loading: !!id && !data,
+    loading: (!!id && !data) || (!!projectId && !project),
   };
 }
