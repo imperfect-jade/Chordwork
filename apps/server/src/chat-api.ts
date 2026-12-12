@@ -1,17 +1,21 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ChatStore, createPiRuntime, type PiConnection } from '@chordwork/adapters';
+import { ChatStore, type systemCredentials } from '@chordwork/adapters';
 import {
   type ChatEvent,
   type ConnectionInput,
   cancelSchema,
+  checkServiceSchema,
   connectionSchema,
-  type ModelInfo,
   pairingSchema,
+  profileRef,
+  saveServiceSchema,
   sendSchema,
+  serviceActionSchema,
 } from '@chordwork/contracts';
 import { ChatError, Conversations } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
+import { Services } from './services.js';
 
 function reply(res: ServerResponse, data: unknown, status = 200) {
   res
@@ -51,17 +55,29 @@ export class ChatApi {
   private code = '';
   private expires = 0;
   private streams = new Set<ServerResponse>();
-  private connections = new Map<string, { info: ModelInfo; config: PiConnection }>();
+  private services: Services;
   private store: ChatStore;
   private engine: Conversations;
 
-  constructor(path: string, initial?: ConnectionInput, demo = false) {
-    if (initial) this.configure(parse(connectionSchema, initial), demo);
+  constructor(
+    path: string,
+    initial?: ConnectionInput,
+    demo = false,
+    vault?: typeof systemCredentials,
+  ) {
     this.store = new ChatStore(path);
+    try {
+      this.services = new Services(this.store, vault);
+      if (initial)
+        this.services.attach(parse(connectionSchema, initial), demo ? 'demo' : 'environment');
+    } catch (error) {
+      this.store.close();
+      throw error;
+    }
     this.engine = new Conversations(
       this.store,
       async (key, history) => {
-        const selected = this.connections.get(key);
+        const selected = this.services.resolve(key);
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({ connection: selected.config, maxRequests: 1, history });
       },
@@ -73,24 +89,6 @@ export class ChatApi {
     this.code = randomBytes(6).toString('hex');
     this.expires = Date.now() + 300000;
     return this.code;
-  }
-
-  private configure(input: ConnectionInput, demo = false) {
-    try {
-      const url = new URL(input.baseUrl);
-      const baseUrl = url.href.replace(/\/+$/, '');
-      const config = { ...input, baseUrl, contextWindow: 32768, maxTokens: 4096 };
-      createPiRuntime(config);
-      const key = createHash('sha256')
-        .update(demo ? 'chordwork:local-demo' : JSON.stringify([baseUrl, input.model]))
-        .digest('hex')
-        .slice(0, 32);
-      const info = { key, name: input.model, endpoint: demo ? '本机模拟' : url.origin };
-      this.connections.set(key, { info, config });
-      return info;
-    } catch {
-      throw new ChatError(400, '请使用 HTTPS 或本机回环地址，不要在地址中包含密钥或查询参数');
-    }
   }
 
   private broadcast(event: ChatEvent) {
@@ -119,24 +117,41 @@ export class ChatApi {
     if (post) {
       const data = await body(req);
       if (path === '/v1/pairing-code' && cli) return reply(res, { code: this.issueCode() });
+      if (path === '/v1/services/discover')
+        return reply(res, await this.services.discover(parse(profileRef, data)));
       if (path === '/v1/models') {
-        const model = this.configure(parse(connectionSchema, data));
+        const model = this.services.attach(parse(connectionSchema, data), 'legacy');
         this.broadcast({ type: 'models' });
         return reply(res, model);
       }
+      if (
+        path === '/v1/services' ||
+        path === '/v1/services/actions' ||
+        path === '/v1/services/check'
+      ) {
+        const result =
+          path === '/v1/services'
+            ? this.services.save(parse(saveServiceSchema, data))
+            : path === '/v1/services/actions'
+              ? this.services.action(parse(serviceActionSchema, data))
+              : await this.services.check(parse(checkServiceSchema, data));
+        this.broadcast({ type: 'models' });
+        return reply(res, result);
+      }
       if (path === '/v1/messages') {
         const input = parse(sendSchema, data);
-        return reply(res, this.engine.send(input, this.connections.get(input.modelKey)?.info));
+        return reply(res, this.engine.send(input, this.services.resolve(input.modelKey)?.info));
       }
       if (path === '/v1/cancel') {
         const { chatId, id } = parse(cancelSchema, data);
         return reply(res, await this.engine.cancel(chatId, id));
       }
     } else if (req.method === 'GET') {
+      if (path === '/v1/services') return reply(res, this.services.list());
       if (path === '/v1/conversations')
         return reply(res, {
           chats: this.store.list(),
-          models: Array.from(this.connections.values(), (c) => c.info),
+          models: this.services.available(),
         });
       if (path.startsWith('/v1/conversations/')) {
         const history = this.store.history(path.slice('/v1/conversations/'.length));

@@ -18,7 +18,10 @@ import { workspaceTools } from './tools.js';
 export type { PiConnection } from './connection.js';
 
 export function createPiRuntime(connection: PiConnection): AgentRuntime {
-  const config = structuredClone(connection);
+  const config = {
+    ...connection,
+    ...(connection.compaction ? { compaction: { ...connection.compaction } } : {}),
+  };
   config.baseUrl = validate(config);
   return { open: (options) => open(config, options) };
 }

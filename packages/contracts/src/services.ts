@@ -1,0 +1,64 @@
+import { z } from 'zod';
+
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[^\p{Cc}]+$/u);
+const address = z.string().trim().min(1).max(2048);
+const models = z
+  .array(name)
+  .min(1)
+  .max(100)
+  .refine((items) => new Set(items).size === items.length);
+const fields = {
+  label: name,
+  baseUrl: address,
+  models,
+  billing: z.enum(['metered', 'plan', 'local']),
+  contextWindow: z.int().min(8192).max(10000000),
+  maxTokens: z.int().min(1).max(1000000),
+  tokenField: z.enum(['auto', 'max_tokens', 'max_completion_tokens']),
+};
+export const profileRef = z.strictObject({ id: z.uuid(), revision: z.int().positive() });
+export const saveServiceSchema = z.strictObject({
+  ...fields,
+  previous: profileRef.optional(),
+  remember: z.boolean(),
+  apiKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4096)
+    .regex(/^[\x21-\x7e]+$/)
+    .optional(),
+});
+export const serviceActionSchema = profileRef.extend({
+  action: z.enum(['enable', 'disable', 'remove']),
+});
+export const checkServiceSchema = profileRef.extend({ model: name, confirm: z.literal(true) });
+export const reportSchema = z.object({
+  model: name,
+  at: z.int(),
+  elapsed: z.int(),
+  ok: z.boolean(),
+  text: z.boolean(),
+  usage: z.boolean(),
+  detail: z.string(),
+});
+export const serviceSchema = profileRef.extend({
+  ...fields,
+  enabled: z.boolean(),
+  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy']),
+  checks: z.array(reportSchema),
+});
+export const serviceViewSchema = serviceSchema.extend({ hasKey: z.boolean() });
+export const servicesSchema = z.array(serviceViewSchema);
+export const discoveredSchema = z.array(name).max(1000);
+export type ServiceRecord = z.infer<typeof serviceSchema>;
+export type ServiceView = z.infer<typeof serviceViewSchema>;
+export type SaveService = z.infer<typeof saveServiceSchema>;
+export type ServiceAction = z.infer<typeof serviceActionSchema>;
+export type ServiceCheck = z.infer<typeof checkServiceSchema>;
+export type CheckReport = z.infer<typeof reportSchema>;

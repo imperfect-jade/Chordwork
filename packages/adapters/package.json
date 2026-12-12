@@ -13,6 +13,7 @@
     "@chordwork/core": "0.1.0-dev",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
+    "@napi-rs/keyring": "^2.1.2",
     "typebox": "1.3.27"
   }
 }

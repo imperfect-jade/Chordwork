@@ -1,12 +1,18 @@
 import {
   type ChatEvent,
   type ConnectionInput,
+  discoveredSchema,
   eventSchema,
   historySchema,
   indexSchema,
   modelSchema,
   pairingSchema,
+  reportSchema,
+  type SaveService,
   type SendInput,
+  type ServiceAction,
+  type ServiceCheck,
+  servicesSchema,
   tokenSchema,
   turnSchema,
 } from '@chordwork/contracts';
@@ -15,10 +21,15 @@ export type {
   Chat,
   ChatEvent,
   ChatIndex,
+  CheckReport,
   ConnectionInput,
   History,
   ModelInfo,
+  SaveService,
   SendInput,
+  ServiceAction,
+  ServiceCheck,
+  ServiceView,
   Turn,
 } from '@chordwork/contracts';
 
@@ -67,6 +78,25 @@ export class ChatClient {
   async configure(data: ConnectionInput) {
     return modelSchema.parse(await (await this.request('models', data)).json());
   }
+  async discover(data: Pick<ServiceAction, 'id' | 'revision'>) {
+    return discoveredSchema.parse(await (await this.request('services/discover', data)).json());
+  }
+
+  async services() {
+    return servicesSchema.parse(await (await this.request('services')).json());
+  }
+  async saveService(data: SaveService) {
+    return servicesSchema.parse(await (await this.request('services', data)).json());
+  }
+  async serviceAction(data: ServiceAction) {
+    return servicesSchema.parse(await (await this.request('services/actions', data)).json());
+  }
+  async testService(data: ServiceCheck) {
+    return reportSchema.parse(
+      await (await this.request('services/check', data, AbortSignal.timeout(40000))).json(),
+    );
+  }
+
   async index() {
     return indexSchema.parse(await (await this.request('conversations')).json());
   }

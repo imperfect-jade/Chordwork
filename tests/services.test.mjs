@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ChatClient } from '@chordwork/client';
+import { ChatApi } from '../apps/server/dist/chat-api.js';
+import { createLocalServer } from '../apps/server/dist/server.js';
+import { modelServer } from './support/model.mjs';
+
+async function serve(path = ':memory:', vault) {
+  const api = new ChatApi(path, undefined, false, vault);
+  const server = createLocalServer(api);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = `http://127.0.0.1:${server.address().port}`;
+  const client = new ChatClient(address, api.cliToken);
+  return {
+    client,
+    address,
+    async close() {
+      server.close();
+      server.closeAllConnections();
+      await api.close();
+    },
+  };
+}
+function profile(baseUrl) {
+  return {
+    label: '北京',
+    models: ['alpha', 'beta'],
+    baseUrl,
+    apiKey: 'fake-credential',
+    billing: 'metered',
+    remember: false,
+    contextWindow: 32768,
+    maxTokens: 2048,
+    tokenField: 'max_tokens',
+  };
+}
+function ref({ id, revision }) {
+  return { id, revision };
+}
+
+test('service edits preserve independent account bindings and stale writes fail', async (t) => {
+  const { client, close, address } = await serve();
+  t.after(close);
+  await assert.rejects(new ChatClient(address).services(), { status: 401 });
+  const input = profile('https://example.invalid/v1');
+  for (const baseUrl of [
+    'http://example.invalid',
+    'https://foo.invalid/?key=secret',
+    'https://foo.invalid/v1/chat/completions',
+  ]) {
+    await assert.rejects(client.saveService({ ...input, baseUrl }), { status: 400 });
+  }
+  const [a] = await client.saveService(input);
+  await client.saveService({ ...input, label: '第二账号', apiKey: 'second-secret' });
+  const { models } = await client.index();
+  assert.equal(new Set(models.map((m) => m.key)).size, 4);
+  const [disabled] = await client.serviceAction({ ...ref(a), action: 'disable' });
+  assert.equal((await client.index()).models.length, 2);
+  await assert.rejects(client.serviceAction({ ...ref(a), action: 'remove' }), { status: 409 });
+  await assert.rejects(
+    client.send({
+      id: crypto.randomUUID(),
+      chatId: crypto.randomUUID(),
+      modelKey: models[0].key,
+      input: 'test',
+      version: 0,
+    }),
+    { status: 409 },
+  );
+  await assert.rejects(
+    client.saveService({
+      ...input,
+      previous: ref(disabled),
+      apiKey: undefined,
+      baseUrl: 'https://new.invalid',
+    }),
+    { status: 400 },
+  );
+  const [enabled] = await client.serviceAction({ ...ref(disabled), action: 'enable' });
+  await client.saveService({
+    ...input,
+    previous: ref(enabled),
+    label: '北京节点',
+    apiKey: undefined,
+  });
+  assert.deepEqual(
+    (await client.index()).models.map((m) => m.key),
+    models.map((m) => m.key),
+  );
+  assert.doesNotMatch(JSON.stringify(await client.services()), /fake-credential|second-secret/);
+});
+
+test('configuration survives restart, only remembered credentials resolve and deletion clears the vault', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-services-'));
+  const path = join(root, 'test.sqlite');
+  const secrets = new Map();
+  const vault = {
+    get: (key) => secrets.get(key),
+    set: (k, v) => secrets.set(k, v),
+    remove: (k) => secrets.delete(k),
+  };
+  let app = await serve(path, vault);
+  t.after(async () => {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const input = profile('https://example.invalid/v1');
+  const [saved] = await app.client.saveService({ ...input, remember: true });
+  await app.client.saveService({ ...input, label: '临时' });
+  assert.equal(secrets.size, 1);
+  await app.close();
+  assert.ok(!readFileSync(path).includes(input.apiKey));
+  app = await serve(path, vault);
+  assert.deepEqual(
+    (await app.client.services()).map((s) => s.hasKey),
+    [true, false],
+  );
+  assert.equal((await app.client.index()).models.length, 2);
+  await app.client.serviceAction({ ...ref(saved), action: 'remove' });
+  assert.equal(secrets.size, 0);
+  assert.equal((await app.client.index()).models.length, 0);
+});
+
+test('explicit probe uses one fixed request and reports status without raw provider content', async (t) => {
+  const mock = await modelServer((_, i) =>
+    i === 1 ? { parts: ['CHORDWORK_OK'] } : { status: 401 },
+  );
+  const { client, close } = await serve();
+  t.after(async () => {
+    mock.close();
+    await close();
+  });
+  const input = profile(mock.config.baseUrl);
+  const [service] = await client.saveService(input);
+  const request = { ...ref(service), model: 'beta', confirm: true };
+  await client.services();
+  await assert.rejects(client.testService({ ...request, confirm: false }), { status: 400 });
+  await assert.rejects(client.testService({ ...request, model: 'absent' }), { status: 409 });
+  assert.equal(mock.requests.length, 0);
+  const report = await client.testService(request);
+  assert.ok(report.ok && report.text && report.usage);
+  const { body, authorization } = mock.requests[0];
+  assert.equal(authorization, 'Bearer fake-credential');
+  assert.equal(body.model, 'beta');
+  assert.equal(body.max_tokens, 64);
+  assert.equal(body.tools?.length ?? 0, 0);
+  assert.match(JSON.stringify(body.messages.at(-1)), /CHORDWORK_OK/);
+  const error = await client.testService(request);
+  assert.equal(error.ok, false);
+  assert.match(error.detail, /401/);
+  assert.doesNotMatch(error.detail, /Sensitive|credential/);
+  assert.equal(mock.requests.length, 2);
+  assert.deepEqual((await client.services())[0].checks, [error]);
+});
+
+test('reconfiguration invalidates in-flight probe results and prevents duplicate billing', async (t) => {
+  const started = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  const mock = await modelServer(async () => {
+    started.resolve();
+    await done.promise;
+    return { parts: ['CHORDWORK_OK'] };
+  });
+  const { client, close } = await serve();
+  t.after(async () => {
+    done.resolve();
+    mock.close();
+    await close();
+  });
+  const input = profile(mock.config.baseUrl);
+  const [service] = await client.saveService(input);
+  const request = { ...ref(service), model: 'alpha', confirm: true };
+  const first = client.testService(request);
+  await started.promise;
+  await assert.rejects(client.testService(request), { status: 409 });
+  await client.saveService({ ...input, previous: ref(service), apiKey: 'other-secret' });
+  done.resolve();
+  await assert.rejects(first, { status: 409 });
+  assert.deepEqual((await client.services())[0].checks, []);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('listing a service does not contact a provider, explicit discovery uses GET only and never changes selection', async (t) => {
+  const calls = [];
+  const remote = createServer((req, res) => {
+    calls.push([req.method, req.url, req.headers.authorization]);
+    res.end(JSON.stringify({ data: [{ id: 'new' }, { id: 'alpha' }, { id: 'new' }] }));
+  });
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  const { client, close } = await serve();
+  t.after(async () => {
+    remote.close();
+    await close();
+  });
+  const [service] = await client.saveService(
+    profile(`http://127.0.0.1:${remote.address().port}/v1`),
+  );
+  await client.services();
+  const index = await client.index();
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await client.discover(ref(service)), ['alpha', 'new']);
+  assert.deepEqual(calls, [['GET', '/v1/models', 'Bearer fake-credential']]);
+  assert.deepEqual(await client.index(), index);
+});

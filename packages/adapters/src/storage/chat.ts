@@ -13,6 +13,7 @@ export class ChatStore implements ConversationStore {
       this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
         BEGIN EXCLUSIVE;
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;
@@ -63,6 +64,25 @@ export class ChatStore implements ConversationStore {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  loadServices(): unknown[] {
+    return this.db
+      .prepare('SELECT data FROM model_services ORDER BY rowid')
+      .all()
+      .map((r) => JSON.parse(String(r.data)));
+  }
+
+  storeService(id: string, record: object) {
+    this.db
+      .prepare(
+        'INSERT INTO model_services(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
+      )
+      .run(id, JSON.stringify(record));
+  }
+
+  removeService(id: string) {
+    this.db.prepare('DELETE FROM model_services WHERE id=?').run(id);
   }
 
   close() {

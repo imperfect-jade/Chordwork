@@ -1,4 +1,5 @@
 export * from './chat.js';
+export * from './services.js';
 
 export const DEFAULT_PORT = 41731;
 export const HEALTH_PATH = '/v1/health';

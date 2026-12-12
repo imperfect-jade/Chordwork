@@ -8,6 +8,8 @@ export interface PiConnection {
   model: string;
   contextWindow: number;
   maxTokens: number;
+  tokenField?: 'auto' | 'max_tokens' | 'max_completion_tokens';
+  onResponseStatus?: (status: number) => void;
   compaction?: { reserveTokens: number; keepRecentTokens: number };
 }
 
@@ -55,7 +57,7 @@ export async function connect(config: PiConnection, reserve: () => boolean) {
     }
     request.signal.throwIfAborted();
     if (!reserve()) throw new Error('No request grant');
-    return fetch(request, {
+    const response = await fetch(request, {
       redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
@@ -63,6 +65,8 @@ export async function connect(config: PiConnection, reserve: () => boolean) {
         Authorization: `Bearer ${apiKey}`,
       },
     });
+    config.onResponseStatus?.(response.status);
+    return response;
   };
   modelRuntime.registerProvider(provider, {
     baseUrl,
@@ -80,7 +84,16 @@ export async function connect(config: PiConnection, reserve: () => boolean) {
     ],
     streamSimple(model, context, options) {
       return streamSimple(
-        { ...model, api: 'openai-completions', compat: { supportsStore: false } },
+        {
+          ...model,
+          api: 'openai-completions',
+          compat: {
+            supportsStore: false,
+            ...(config.tokenField && config.tokenField !== 'auto'
+              ? { maxTokensField: config.tokenField }
+              : {}),
+          },
+        },
         context,
         {
           ...options,

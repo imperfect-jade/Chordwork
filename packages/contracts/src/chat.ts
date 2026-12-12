@@ -6,7 +6,13 @@ z.config({ jitless: true });
 const id = z.uuid();
 const count = z.int().nonnegative();
 const key = z.string().regex(/^[a-f0-9]{32}$/);
-export const modelSchema = z.object({ key, name: z.string(), endpoint: z.string() });
+export const modelSchema = z.object({
+  key,
+  name: z.string(),
+  endpoint: z.string(),
+  service: z.string().optional(),
+  label: z.string().optional(),
+});
 export const connectionSchema = z.strictObject({
   baseUrl: z.string().trim().min(1).max(2048),
   model: z.string().trim().min(1).max(160),

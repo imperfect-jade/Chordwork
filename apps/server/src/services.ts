@@ -1,0 +1,256 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  type ChatStore,
+  createPiRuntime,
+  type PiConnection,
+  systemCredentials,
+} from '@chordwork/adapters';
+import {
+  type ConnectionInput,
+  type ModelInfo,
+  type SaveService,
+  type ServiceAction,
+  type ServiceCheck,
+  type ServiceRecord,
+  type ServiceView,
+  serviceSchema,
+} from '@chordwork/contracts';
+import { ChatError } from '@chordwork/core';
+import { listRemoteModels, testConnection } from './test-connection.js';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 32);
+const reference = (s: ServiceRecord) => hash(JSON.stringify([s.id, s.baseUrl]));
+const editable = (s: ServiceRecord) => s.source === 'session' || s.source === 'keyring';
+
+function normalize(value: string) {
+  try {
+    const url = new URL(value);
+    const base = url.href.replace(/\/+$/, '');
+    if (
+      /\/(chat\/completions|responses|messages|models)$/i.test(base) ||
+      url.href.includes('?') ||
+      url.href.includes('#')
+    )
+      throw new Error();
+    createPiRuntime({
+      baseUrl: base,
+      model: 'validation',
+      apiKey: 'validation',
+      contextWindow: 8192,
+      maxTokens: 64,
+    });
+    return base;
+  } catch {
+    throw new ChatError(
+      400,
+      '请填写 HTTPS 或回环 IP 的 API 根地址，不含账号、查询参数和 /chat/completions 等操作路径',
+    );
+  }
+}
+
+function modelInfo(s: ServiceRecord, name: string): ModelInfo {
+  const identity =
+    s.source === 'demo'
+      ? 'chordwork:local-demo'
+      : editable(s)
+        ? JSON.stringify([s.id, s.baseUrl, name])
+        : JSON.stringify([s.baseUrl, name]);
+  return {
+    key: hash(identity),
+    name,
+    endpoint: s.source === 'demo' ? '本机模拟' : new URL(s.baseUrl).origin,
+    label: s.label,
+    service: s.id,
+  };
+}
+
+function connection(s: ServiceRecord, model: string, key: string): PiConnection {
+  return {
+    baseUrl: s.baseUrl,
+    apiKey: key,
+    model,
+    contextWindow: s.contextWindow,
+    maxTokens: s.maxTokens,
+    tokenField: s.tokenField,
+  };
+}
+
+export class Services {
+  private records = new Map<string, ServiceRecord>();
+  private keys = new Map<string, string>();
+  private testing = new Set<string>();
+
+  constructor(
+    private store: ChatStore,
+    private vault = systemCredentials,
+  ) {
+    for (const raw of store.loadServices()) {
+      const s = serviceSchema.parse(raw);
+      if (!editable(s) || normalize(s.baseUrl) !== s.baseUrl) throw new Error('模型服务配置无效');
+      this.records.set(s.id, s);
+      if (s.source === 'keyring') {
+        try {
+          const secret = vault.get(reference(s));
+          if (secret) this.keys.set(s.id, secret);
+        } catch {
+          /* Keep history readable when the operating system's vault is locked. */
+        }
+      }
+    }
+  }
+
+  // Preserve the original one-model API and startup environment bindings.
+  attach(input: ConnectionInput, source: 'legacy' | 'environment' | 'demo') {
+    const baseUrl = normalize(input.baseUrl);
+    const existing = [...this.records.values()].find(
+      (s) => !editable(s) && s.baseUrl === baseUrl && s.models.includes(input.model),
+    );
+    if (existing && source !== existing.source) throw new ChatError(409, '启动连接不能被覆盖');
+    const s: ServiceRecord = {
+      id: existing?.id ?? randomUUID(),
+      revision: (existing?.revision ?? 0) + 1,
+      label: source === 'demo' ? '本机演示' : source === 'environment' ? '启动环境' : '临时连接',
+      models: [input.model],
+      baseUrl,
+      billing: source === 'demo' ? 'local' : 'metered',
+      contextWindow: 32768,
+      maxTokens: 4096,
+      tokenField: 'auto',
+      source,
+      enabled: true,
+      checks: [],
+    };
+    this.records.set(s.id, s);
+    this.keys.set(s.id, input.apiKey);
+    return modelInfo(s, input.model);
+  }
+
+  list(): ServiceView[] {
+    return [...this.records.values()].map((s) => ({ ...s, hasKey: this.keys.has(s.id) }));
+  }
+
+  available() {
+    return this.list()
+      .filter((s) => s.enabled && s.hasKey)
+      .flatMap((s) => s.models.map((m) => modelInfo(s, m)));
+  }
+
+  resolve(key: string) {
+    const info = this.available().find((m) => m.key === key);
+    if (!info?.service) return;
+    const service = this.records.get(info.service);
+    const secret = this.keys.get(info.service);
+    if (service && secret) return { info, config: connection(service, info.name, secret) };
+  }
+
+  private current(ref: { id: string; revision: number }) {
+    const s = this.records.get(ref.id);
+    if (!s) throw new ChatError(404, '连接不存在');
+    if (s.revision !== ref.revision) throw new ChatError(409, '配置已经更新，请刷新后再操作');
+    return s;
+  }
+
+  private commit(old: ServiceRecord | undefined, next: ServiceRecord | undefined, secret?: string) {
+    const previous = old?.source === 'keyring' ? reference(old) : null;
+    const target = next?.source === 'keyring' ? reference(next) : null;
+    const priorKey = old ? this.keys.get(old.id) : undefined;
+    const write = target && secret && (target !== previous || priorKey !== secret);
+    let wrote = false;
+    try {
+      if (write && target && secret) {
+        this.vault.set(target, secret);
+        wrote = true;
+      }
+      if (previous && previous !== target) this.vault.remove(previous);
+      if (next && editable(next)) this.store.storeService(next.id, serviceSchema.parse(next));
+      else if (!next && old) this.store.removeService(old.id);
+    } catch {
+      try {
+        if (wrote && target && target !== previous) this.vault.remove(target);
+        if (previous && priorKey) this.vault.set(previous, priorKey);
+      } catch {
+        /* Never include a native credential error in a response. */
+      }
+      throw new ChatError(503, '无法更新系统凭据库或本机存储，请检查权限和解锁状态');
+    }
+    if (next) {
+      this.records.set(next.id, next);
+      if (secret) this.keys.set(next.id, secret);
+    } else if (old) {
+      this.records.delete(old.id);
+      this.keys.delete(old.id);
+    }
+    return this.list();
+  }
+
+  save(input: SaveService) {
+    const old = input.previous ? this.current(input.previous) : undefined;
+    if (old && !editable(old)) throw new ChatError(403, '请从启动环境修改此连接');
+    const { label, billing, models, maxTokens, contextWindow, tokenField, remember } = input;
+    const baseUrl = normalize(input.baseUrl);
+    if (maxTokens >= contextWindow) throw new ChatError(400, '输出上限必须小于上下文窗口');
+    const secret =
+      input.apiKey ?? (old && old.baseUrl === baseUrl ? this.keys.get(old.id) : undefined);
+    if (!secret) throw new ChatError(400, '需要输入 API 密钥。变更接口地址时不能沿用原密钥');
+    if (secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))
+      throw new ChatError(400, '请勿在服务名称、接口地址或模型 ID 中填写密钥');
+    const next: ServiceRecord = {
+      id: old?.id ?? randomUUID(),
+      revision: (old?.revision ?? 0) + 1,
+      label,
+      baseUrl,
+      billing,
+      models,
+      maxTokens,
+      contextWindow,
+      tokenField,
+      source: remember ? 'keyring' : 'session',
+      enabled: old?.enabled ?? true,
+      checks: [],
+    };
+    return this.commit(old, next, secret);
+  }
+
+  action(input: ServiceAction) {
+    const old = this.current(input);
+    if (!editable(old)) throw new ChatError(403, '此连接由启动环境管理');
+    return this.commit(
+      old,
+      input.action === 'remove'
+        ? undefined
+        : { ...old, enabled: input.action === 'enable', revision: old.revision + 1 },
+    );
+  }
+
+  async discover(input: Pick<ServiceRecord, 'id' | 'revision'>) {
+    const s = this.current(input);
+    const secret = this.keys.get(s.id);
+    if (!s.enabled || !secret || !editable(s)) throw new ChatError(409, '服务未启用或凭据不可用');
+    const ids = await listRemoteModels(s.baseUrl, secret);
+    this.current(input);
+    return ids;
+  }
+
+  async check(input: ServiceCheck) {
+    const s = this.current(input);
+    const secret = this.keys.get(s.id);
+    if (!s.enabled || !secret || !s.models.includes(input.model) || input.confirm !== true)
+      throw new ChatError(409, '请先启用服务并配置对应模型和密钥');
+    const key = modelInfo(s, input.model).key;
+    if (this.testing.has(key)) throw new ChatError(409, '该模型正在测试');
+    this.testing.add(key);
+    try {
+      const report = await testConnection(connection(s, input.model, secret));
+      const latest = this.current(input);
+      const updated = {
+        ...latest,
+        checks: [...latest.checks.filter((c) => c.model !== input.model), report],
+      };
+      if (editable(updated)) this.store.storeService(s.id, serviceSchema.parse(updated));
+      this.records.set(s.id, updated);
+      return report;
+    } finally {
+      this.testing.delete(key);
+    }
+  }
+}
