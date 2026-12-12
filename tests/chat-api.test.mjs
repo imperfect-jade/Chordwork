@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -132,4 +135,32 @@ test('cancel from a second client preserves partial text and does not retry', as
     }
   }
   assert.equal(mock.requests.length, 1);
+});
+
+test('terminal sends and resumes an authenticated browser conversation with JSON or plain output', async (t) => {
+  const service = await serve();
+  const mock = await modelServer(() => ({ parts: ['你好', '\x1b[31m终端\x1b[0m'] }));
+  const root = mkdtempSync(join(tmpdir(), 'cw-cli-'));
+  t.after(async () => {
+    await service.close();
+    mock.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const port = new URL(service.origin).port;
+  writeFileSync(join(root, `cli-${port}.token`), service.api.cliToken, { mode: 0o600 });
+  const cli = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
+  const run = (...args) =>
+    promisify(execFile)(process.execPath, [cli, ...args], {
+      timeout: 15000,
+      env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root },
+    });
+  await setupModel(service.web, mock);
+  const first = await run('send', 'new', '第一回合', '--json');
+  assert.equal(first.stderr, '');
+  const { chatId } = JSON.parse(first.stdout);
+  assert.equal((await service.web.history(chatId)).turns[0].input, '第一回合');
+  const second = await run('send', chatId, '第二回合');
+  assert.equal(second.stdout.trim(), 'Pi  你好终端');
+  assert.equal(JSON.parse((await run('history', chatId, '--json')).stdout).turns.length, 2);
+  assert.equal(mock.requests.length, 2);
 });

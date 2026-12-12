@@ -1,27 +1,85 @@
-import { getHealth, localAddress } from '@chordwork/client';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { ChatClient, getHealth, localAddress } from '@chordwork/client';
+import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
-const args = process.argv.slice(2);
-const usage = '用法  chordwork status [--json]';
-if (args.length === 0 || (args.length === 1 && ['--help', '-h'].includes(args[0] ?? ''))) {
-  console.log(usage);
-} else if (args[0] !== 'status' || args.length > 2 || (args.length === 2 && args[1] !== '--json')) {
-  console.error(usage);
-  process.exitCode = 2;
-} else {
-  try {
-    const origin = localAddress(process.env.CHORDWORK_PORT);
+const usage = `Chordwork
+  status | pair | models | list
+  history <对话 ID> | cancel <对话 ID>
+  send <new 或对话 ID> "消息" [--model 连接 ID]
+  chat [对话 ID]   交互对话
+
+脚本命令可在最后追加 --json。交互终端不带参数时进入对话。`;
+
+async function main() {
+  const args = process.argv.slice(2);
+  const tty = process.stdin.isTTY && process.stdout.isTTY;
+  if (!args.length && tty) args.push('chat');
+  const json = args.at(-1) === '--json';
+  if (json) args.pop();
+  const [command, id, input, flag, key] = args;
+  if (!command || command === '-h' || command === '--help') {
+    console.log(usage);
+    return;
+  }
+  const valid =
+    (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
+    (['history', 'cancel'].includes(command) && args.length === 2) ||
+    (command === 'chat' && !json && args.length <= 2) ||
+    (command === 'send' && (args.length === 3 || (args.length === 5 && flag === '--model')));
+  if (!valid) {
+    console.error(usage);
+    process.exitCode = 2;
+    return;
+  }
+  const origin = localAddress(process.env.CHORDWORK_PORT);
+  if (command === 'status') {
     const health = await getHealth(origin);
     console.log(
-      args[1] === '--json'
-        ? JSON.stringify(health)
-        : `Chordwork 在线  ·  API v${health.apiVersion}  ·  ${origin}`,
+      json ? JSON.stringify(health) : `Chordwork 在线  ·  API v${health.apiVersion}  ·  ${origin}`,
     );
-  } catch (error) {
-    console.error(
-      error instanceof TypeError
-        ? '无法连接本地服务，请检查服务状态和 CHORDWORK_PORT'
-        : String(error),
-    );
-    process.exitCode = 1;
+    return;
   }
+  const root = process.env.CHORDWORK_HOME || join(homedir(), '.chordwork');
+  const token = await readFile(join(root, `cli-${new URL(origin).port || 80}.token`), 'utf8').catch(
+    () => {
+      throw new Error('找不到凭据，请启动服务并核对 CHORDWORK_HOME 和 CHORDWORK_PORT');
+    },
+  );
+  const client = new ChatClient(origin, token);
+  if (command === 'pair') {
+    const code = await client.pairingCode();
+    console.log(json ? JSON.stringify({ code }) : `${origin}/#pair=${code}`);
+  } else if (command === 'list' || command === 'models') {
+    const index = await client.index();
+    if (json) console.log(JSON.stringify(command === 'list' ? index.chats : index.models));
+    else printIndex(index, command);
+  } else if (command === 'history' && id) {
+    const data = await client.history(id);
+    if (json) console.log(JSON.stringify(data));
+    else printHistory(data);
+  } else if (command === 'cancel' && id) {
+    const turn = (await client.history(id)).turns.at(-1);
+    if (turn?.status !== 'running') throw new Error('没有正在生成的回复');
+    const result = await client.cancel(id, turn.id);
+    console.log(json ? JSON.stringify(result) : result.status);
+  } else if (command === 'send' && id && input) {
+    const turn = await exchange(client, id, input, key, json);
+    if (json) console.log(JSON.stringify(turn));
+    if (turn.status !== 'completed') process.exitCode = 1;
+  } else if (command === 'chat' && tty) {
+    await interactive(client, id ?? 'new');
+  } else throw new Error('请在交互终端使用 chat，脚本请使用 send 并提供消息');
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(
+    error instanceof TypeError
+      ? '无法连接本地服务，请检查服务状态和 CHORDWORK_PORT'
+      : clean(String(error)),
+  );
+  process.exitCode = 1;
 }
