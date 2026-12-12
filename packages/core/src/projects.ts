@@ -1,4 +1,11 @@
-import type { Chat, CreateProject, Discussion, ModelInfo, Project } from '@chordwork/contracts';
+import type {
+  Chat,
+  CreateProject,
+  Discussion,
+  ModelInfo,
+  PermissionChange,
+  Project,
+} from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 export type { Project };
@@ -20,6 +27,9 @@ export interface ProjectStore {
   findChat(id: string): Chat | undefined;
   register(project: ProjectRecord | undefined, chat: Chat | undefined): void;
   addDiscussion(chat: Chat): void;
+  updateProject(project: ProjectRecord): void;
+  updateChat(chat: Chat): void;
+  list(): Chat[];
 }
 
 export class Projects {
@@ -31,7 +41,15 @@ export class Projects {
 
   private view(record: ProjectRecord): Project {
     const { id, name, root, host, created } = record;
-    return { id, name, root, host, created, status: this.folders.status(record) };
+    return {
+      id,
+      name,
+      root,
+      host,
+      created,
+      defaultPermission: record.defaultPermission ?? 'none',
+      status: this.folders.status(record),
+    };
   }
 
   list() {
@@ -48,12 +66,37 @@ export class Projects {
     if (!this.store.findProject(id)) throw new ChatError(404, '找不到项目');
   }
 
+  setPermission(change: PermissionChange) {
+    if ('projectId' in change) {
+      const project = this.store.findProject(change.projectId);
+      if (!project) throw new ChatError(404, '找不到项目');
+      if (
+        this.store
+          .list()
+          .some((c) => c.projectId === project.id && !c.workflow && !c.permission && c.running)
+      )
+        throw new ChatError(409, '有跟随项目权限的对话正在运行，请先停止或等待完成');
+      this.store.updateProject({ ...project, defaultPermission: change.mode });
+    } else {
+      const chat = this.source(change.chatId);
+      if (!chat.projectId || chat.workflow)
+        throw new ChatError(400, '仅普通项目对话可设置文件权限');
+      if (chat.running) throw new ChatError(409, '请先停止当前对话或等待完成');
+      this.store.updateChat({
+        ...chat,
+        permission: change.mode === 'inherit' ? undefined : change.mode,
+      });
+    }
+    this.changed();
+  }
+
   create(input: CreateProject) {
     const existing = this.store.findProject(input.id);
     if (existing) {
       const r = existing.request;
       if (
         r.name !== input.name ||
+        r.defaultPermission !== input.defaultPermission ||
         r.root !== input.root ||
         r.createFolder !== input.createFolder ||
         r.chatId !== input.chatId
@@ -74,6 +117,7 @@ export class Projects {
       id: input.id,
       name: input.name,
       ...folder,
+      defaultPermission: input.defaultPermission ?? 'workspace-write',
       created: Date.now(),
       request: input,
     };

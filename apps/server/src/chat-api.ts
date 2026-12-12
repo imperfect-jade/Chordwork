@@ -18,6 +18,7 @@ import {
   discussionSchema,
   fileRequestSchema,
   pairingSchema,
+  permissionChangeSchema,
   profileRef,
   saveServiceSchema,
   sendSchema,
@@ -153,6 +154,10 @@ export class ChatApi {
         return reply(res, result);
       }
       const data = await body(req);
+      if (path === '/v1/permissions') {
+        this.projects.setPermission(parse(permissionChangeSchema, data));
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/projects')
         return reply(res, this.projects.create(parse(createProjectSchema, data)));
       if (path === '/v1/projects/transfer') {

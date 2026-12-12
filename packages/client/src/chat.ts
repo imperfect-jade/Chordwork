@@ -14,6 +14,7 @@ import {
   indexSchema,
   listingSchema,
   modelSchema,
+  type PermissionChange,
   pairingSchema,
   projectSchema,
   projectsSchema,
@@ -44,6 +45,8 @@ export type {
   HostInfo,
   Listing,
   ModelInfo,
+  Permission,
+  PermissionChange,
   Project,
   SaveService,
   SearchResult,
@@ -132,6 +135,9 @@ export class ChatClient {
 
   async index() {
     return indexSchema.parse(await (await this.request('conversations')).json());
+  }
+  async setPermission(change: PermissionChange) {
+    await this.request('permissions', change);
   }
   async projects() {
     return projectsSchema.parse(await (await this.request('projects')).json());

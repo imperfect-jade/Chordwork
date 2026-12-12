@@ -13,10 +13,19 @@ const root = z
   .max(4096)
   .regex(/^[^\p{Cc}]+$/u);
 
+export const permissionSchema = z.enum(['none', 'read-only', 'workspace-write']);
+export const permissionChangeSchema = z.union([
+  z.strictObject({ projectId: z.uuid(), mode: permissionSchema }),
+  z.strictObject({ chatId: z.uuid(), mode: permissionSchema.or(z.literal('inherit')) }),
+]);
+export type Permission = z.infer<typeof permissionSchema>;
+export type PermissionChange = z.infer<typeof permissionChangeSchema>;
+
 export const createProjectSchema = z.strictObject({
   id: z.uuid(),
   name,
   root,
+  defaultPermission: permissionSchema.optional(),
   createFolder: z.boolean(),
   chatId: z.uuid().optional(),
 });
@@ -24,6 +33,7 @@ export const projectSchema = z.object({
   id: z.uuid(),
   name,
   root,
+  defaultPermission: permissionSchema,
   host: z.string(),
   created: z.int().nonnegative(),
   status: z.enum(['ready', 'missing', 'changed']),

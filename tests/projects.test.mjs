@@ -234,3 +234,26 @@ test('T102 moving a running conversation survives delayed stream writes and comp
   assert.equal((await web.history(input.chatId)).chat.projectId, p.id);
   assert.equal(mock.requests.length, 1);
 });
+
+test('project defaults and chat overrides survive restart without changing sibling chats', async (t) => {
+  const { web, cli, project, message, modelKey, restart } = await setup(t);
+  const p = await web.createProject({ ...project(), defaultPermission: 'read-only' });
+  assert.equal(p.defaultPermission, 'read-only');
+  const a = await complete(web, { ...message(), projectId: p.id });
+  const b = await complete(web, { ...message(), projectId: p.id });
+  const session = { chatId: a.chatId, mode: 'read-only' };
+  await web.setPermission(session);
+  await cli.setPermission({ projectId: p.id, mode: 'workspace-write' });
+  const { cli: again } = await restart();
+  assert.equal((await again.projects())[0].defaultPermission, 'workspace-write');
+  assert.equal((await again.history(a.chatId)).chat.permission, 'read-only');
+  assert.equal((await again.history(b.chatId)).chat.permission, undefined);
+  await again.setPermission({ ...session, mode: 'inherit' });
+  assert.equal((await again.history(a.chatId)).chat.permission, undefined);
+  const discussion = await again.discuss({ id: uuid(), projectId: p.id, name: '需求', modelKey });
+  const solo = await complete(again, message());
+  for (const chatId of [discussion.id, solo.chatId])
+    await assert.rejects(again.setPermission({ chatId, mode: 'workspace-write' }), { status: 400 });
+  await assert.rejects(again.setPermission({ projectId: p.id, mode: 'inherit' }), { status: 400 });
+  await assert.rejects(again.setPermission({ projectId: p.id, mode: 'anything' }), { status: 400 });
+});

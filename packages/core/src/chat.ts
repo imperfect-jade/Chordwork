@@ -112,6 +112,7 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
+      permission: saved?.chat.permission,
       title:
         saved?.chat.title ?? Array.from(input.input.replace(/\s+/gu, ' ')).slice(0, 36).join(''),
       model,

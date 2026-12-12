@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { fileAccessSchema, fileChangeSchema, toolRecordSchema } from './files.js';
 
+import { permissionSchema } from './projects.js';
+
 // Avoid dynamic evaluation when these schemas run under the local UI's CSP.
 z.config({ jitless: true });
 
@@ -34,6 +36,7 @@ export const tokenSchema = z.object({ token: z.string().min(32) });
 export const chatSchema = z.object({
   id,
   projectId: id.optional(),
+  permission: permissionSchema.optional(),
   workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
   model: modelSchema,

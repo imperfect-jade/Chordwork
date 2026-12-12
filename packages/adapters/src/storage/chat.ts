@@ -24,6 +24,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
+        UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;
         COMMIT;`);
@@ -50,6 +51,14 @@ export class ChatStore implements ConversationStore, ProjectStore {
     const row = this.db.prepare('SELECT data FROM projects WHERE id=?').get(id);
     return row ? JSON.parse(String(row.data)) : undefined;
   }
+  updateProject(project: ProjectRecord) {
+    this.db
+      .prepare('UPDATE projects SET data=? WHERE id=?')
+      .run(JSON.stringify(project), project.id);
+  }
+  updateChat(chat: Chat) {
+    this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), chat.id);
+  }
   hasProject(id: string) {
     return !!this.db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
   }
@@ -63,7 +72,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         this.db
           .prepare('INSERT INTO transfers VALUES(?,?,?)')
           .run(chat.id, chat.projectId, Date.now());
-        this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), chat.id);
+        this.updateChat(chat);
       }
     });
   }
