@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
-import { flags, projectCommand } from './projects.js';
+import { fileCommand, fileUsage, sendOptions } from './files.js';
+import { projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
@@ -17,6 +18,7 @@ const usage = `Chordwork
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
   send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID]
+${fileUsage}
   chat [对话 ID]   交互对话
 
 脚本命令可在最后追加 --json。交互终端不带参数时进入对话。`;
@@ -44,6 +46,7 @@ async function main() {
     return;
   }
   const valid =
+    command === 'files' ||
     command === 'services' ||
     command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
@@ -72,6 +75,11 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'files') {
+    const result = await fileCommand(client, args.slice(1), json);
+    console.log(json ? result : clean(result));
+    return;
+  }
   if (command === 'projects') {
     const result = await projectCommand(client, args.slice(1), json);
     console.log(json ? result : clean(result));
@@ -95,7 +103,7 @@ async function main() {
     const result = await client.cancel(id, turn.id);
     console.log(json ? JSON.stringify(result) : result.status);
   } else if (command === 'send' && id && input) {
-    const options = flags(rest, ['--model', '--project']);
+    const { options, access } = sendOptions(rest);
     const turn = await exchange(
       client,
       id,
@@ -104,6 +112,7 @@ async function main() {
       json,
       undefined,
       options.get('--project'),
+      access,
     );
     if (json) console.log(JSON.stringify(turn));
     if (turn.status !== 'completed') process.exitCode = 1;

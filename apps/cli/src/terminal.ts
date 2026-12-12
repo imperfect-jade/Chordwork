@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
 import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
+import { fileCommand, fileSummary, selectFiles, type sendOptions } from './files.js';
 import { describe, discuss, getProject, projectCommand } from './projects.js';
 
 export function clean(text: string) {
@@ -12,6 +13,7 @@ export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
     console.log(clean(`\n你  ${turn.input}\nPi  ${turn.answer}`));
+    if (turn.files) console.log(clean(fileSummary(turn)));
     if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
     if (turn.omitted) console.log(`本轮未传入较早的 ${turn.omitted} 轮对话`);
   }
@@ -40,6 +42,7 @@ export async function exchange(
   json: boolean,
   signal?: AbortSignal,
   projectId?: string | null,
+  access?: ReturnType<typeof sendOptions>['access'],
 ): Promise<Turn> {
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
@@ -51,12 +54,15 @@ export async function exchange(
   if (!modelKey || !index.models.some((m) => m.key === modelKey))
     throw new Error('请先使用 models 查看可用连接，选择模型或恢复原连接');
   const chatId = chat?.id ?? crypto.randomUUID();
+  const project = chat?.projectId ?? projectId ?? undefined;
+  if (access && chat?.workflow) throw new Error('工作流讨论不支持文件授权');
   const message = {
     id: crypto.randomUUID(),
     chatId,
     input,
     modelKey,
-    projectId: chat?.projectId ?? projectId ?? undefined,
+    projectId: project,
+    files: access ? await selectFiles(client, project, access) : undefined,
     version: chat?.version ?? 0,
   };
   let printed = '';
@@ -87,6 +93,7 @@ export async function exchange(
       if (turn.status !== 'running') {
         if (!json) {
           console.log();
+          if (turn.files) console.log(clean(fileSummary(turn)));
           if (turn.omitted) console.error(`本轮未传入较早的 ${turn.omitted} 轮对话`);
           if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
         }
@@ -123,6 +130,7 @@ export async function interactive(client: ChatClient, initial: string) {
       'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
+    console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
     if (id !== 'new') await openChat(id);
     else printIndex(await client.index(), 'models');
     for (;;) {
@@ -134,6 +142,16 @@ export async function interactive(client: ChatClient, initial: string) {
         if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
+        } else if (/^\/(files|read|find)(\s|$)/u.test(line)) {
+          if (!project) throw new Error('请使用 /project 选择项目');
+          const command = line.split(/\s/u)[0];
+          const value = line.slice(command?.length).trim();
+          if (!value && command !== '/files') throw new Error('请提供文件路径或搜索关键词');
+          const args =
+            command === '/find'
+              ? ['search', project.id, 'text', value]
+              : [command === '/files' ? 'list' : 'read', project.id, value];
+          console.log(clean(await fileCommand(client, args, false)));
         } else if (line === '/projects') {
           console.log(clean(await projectCommand(client, [], false)));
         } else if (line.startsWith('/project ')) {

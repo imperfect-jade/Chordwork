@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmodSync,
@@ -50,7 +51,23 @@ async function setup(t) {
     root,
     createFolder: false,
   });
-  return { web, cli, guest, id, root, dir, home };
+  const port = String(server.address().port);
+  writeFileSync(join(data, `cli-${port}.token`), api.cliToken);
+  function command(args, input = '') {
+    return new Promise((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        ['apps/cli/dist/main.js', ...args, '--json'],
+        {
+          env: { ...process.env, CHORDWORK_HOME: data, CHORDWORK_PORT: port },
+          windowsHide: true,
+        },
+        (error, out, err) => (error ? reject(new Error(err)) : resolve(JSON.parse(out))),
+      );
+      child.stdin.end(input);
+    });
+  }
+  return { web, cli, guest, id, root, dir, home, command };
 }
 test('project files require pairing, a bound directory and portable relative paths', async (t) => {
   const { web, guest, id, root, home } = await setup(t);
@@ -225,6 +242,38 @@ test('Pi sees only the chosen file versions and produces reviewable changes with
   assert.equal(mock.requests[6].body.tools?.length ?? 0, 0);
   assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
 });
+test('CLI creates, reads, searches and reviews Pi changes before explicitly applying them', async (t) => {
+  const { web, command, id } = await setup(t);
+  const path = '文稿/说明.md';
+  await command(['files', 'mkdir', id, '文稿']);
+  const created = await command(['files', 'create', id, path, '--stdin'], '初稿');
+  const file = await command(['files', 'save', id, path, created.version, '--stdin'], '\uFEFF草稿');
+  assert.equal(file.bom, false);
+  assert.deepEqual(await command(['files', 'read', id, path]), file);
+  assert.equal((await command(['files', 'list', id, '文稿'])).entries[0].path, path);
+  assert.equal((await command(['files', 'search', id, 'text', '草稿'])).hits[0].path, path);
+  const mock = await modelServer((_, n) =>
+    n === 1
+      ? { tool: 'cw_edit', args: { name: path, before: '草稿', after: '定稿' } }
+      : { parts: ['请审查'] },
+  );
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const send = ['send', 'new', '润色', '--model', key, '--project', id, '--edit', path];
+  await assert.rejects(command(send), /--requests/);
+  const turn = await command([...send, '--requests', '2']);
+  const ref = [turn.chatId, turn.id, path];
+  const { current, change } = await command(['files', 'review', ...ref]);
+  assert.equal(current.text, '草稿');
+  assert.equal(change.text, '定稿');
+  await assert.rejects(command(['files', 'apply', ...ref]), /--yes/);
+  assert.equal((await web.readFile(id, path)).text, '草稿');
+  await command(['files', 'apply', ...ref, '--yes']);
+  assert.equal((await web.readFile(id, path)).text, '定稿');
+  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /变化|版本|修改/);
+});
+
 test('read-only selection and a one-request limit cannot yield a write', async (t) => {
   const { web, id } = await setup(t);
   const mock = await modelServer(() => ({ tool: 'cw_read', args: { name: 'note.txt' } }));

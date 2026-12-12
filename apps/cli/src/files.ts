@@ -1,0 +1,136 @@
+import type { ChatClient, FileAccess, Turn } from '@chordwork/client';
+import { flags } from './projects.js';
+
+export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
+  files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
+  files create <项目ID> <路径> --stdin | files save <项目ID> <路径> <版本> --stdin
+  files review <对话ID> <回合ID> <路径> | files apply <对话ID> <回合ID> <路径> --yes
+  send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费`;
+
+async function stdin(keepBom: boolean) {
+  if (process.stdin.isTTY) throw new Error('请通过管道传入 UTF-8 文本');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new Error('文件超过 1 MiB');
+    chunks.push(chunk);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: keepBom }).decode(
+      Buffer.concat(chunks),
+    );
+  } catch {
+    throw new Error('请输入有效的 UTF-8 文本');
+  }
+}
+
+export async function fileCommand(client: ChatClient, args: string[], json: boolean) {
+  const [action, id, path, value, flag] = args;
+  const output = (data: unknown, text: string) => (json ? JSON.stringify(data) : text);
+  if (!id) throw new Error(fileUsage);
+  if (action === 'list' && args.length <= 3) {
+    const data = await client.listFiles(id, path);
+    const rows = data.entries.map((e) => e.path + (e.directory ? '/' : ''));
+    return output(data, [...rows, `共 ${rows.length} 项 · 跳过 ${data.skipped} 项`].join('\n'));
+  }
+  if (!path) throw new Error(fileUsage);
+  if (action === 'search' && (path === 'text' || path === 'path') && value && args.length === 4) {
+    const data = await client.searchFiles(id, value, path);
+    const rows = data.hits.map((h) => (h.line ? `${h.path}:${h.line}  ${h.excerpt}` : h.path));
+    return output(
+      data,
+      [
+        ...rows,
+        `${rows.length} 条结果 · 跳过 ${data.skipped} 项${data.incomplete ? ' · 已截断' : ''}`,
+      ].join('\n'),
+    );
+  }
+  if (action === 'read' && args.length === 3) {
+    const file = await client.readFile(id, path);
+    return output(file, `${file.path} · ${file.version} · ${file.eol}\n${file.text}`);
+  }
+  if (action === 'mkdir' && args.length === 3) {
+    const created = await client.createDirectory(id, path);
+    return output(created, `${created.path}/`);
+  }
+  if (
+    (action === 'create' && args.length === 4 && value === '--stdin') ||
+    (action === 'save' && args.length === 5 && value && flag === '--stdin')
+  ) {
+    const saved = await client.saveFile(
+      id,
+      path,
+      await stdin(action === 'create'),
+      action === 'create' ? null : value,
+    );
+    return output(saved, `已保存 ${saved.path} · ${saved.version}`);
+  }
+  if (
+    value &&
+    ((action === 'review' && args.length === 4) ||
+      (action === 'apply' && args.length === 5 && flag === '--yes'))
+  ) {
+    const turnId = path;
+    const { chat, turns } = await client.history(id);
+    const turn = turns.find((t) => t.id === turnId && t.status === 'completed');
+    const change = turn?.changes?.find((c) => c.path === value);
+    if (!chat.projectId || !change) throw new Error('此回合没有对应的修改建议');
+    if (action === 'review') {
+      const current = await client.readFile(chat.projectId, value);
+      return output(
+        { current, change },
+        `${value} · ${current.version === change.version ? '原版本匹配' : '原版本已变化'}\n---- 磁盘 ----\n${current.text}\n---- 建议 ----\n${change.text}`,
+      );
+    }
+    const saved = await client.saveFile(chat.projectId, value, change.text, change.version);
+    return output(saved, `已采用 ${saved.path} · ${saved.version}`);
+  }
+  throw new Error(fileUsage);
+}
+
+export function sendOptions(args: string[]) {
+  const selection: { path: string; editable: boolean }[] = [];
+  const other: string[] = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const name = args[i];
+    const value = args[i + 1];
+    if (!name || !value || value.startsWith('--')) throw new Error('请检查发送参数');
+    if (name === '--read' || name === '--edit')
+      selection.push({ path: value, editable: name === '--edit' });
+    else other.push(name, value);
+  }
+  const options = flags(other, ['--model', '--project', '--requests']);
+  const maxRequests = Number(options.get('--requests'));
+  if (!selection.length && options.has('--requests')) throw new Error('请同时指定文件');
+  if (
+    selection.length &&
+    (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 12 || selection.length > 8)
+  )
+    throw new Error('最多选 8 个文件，并用 --requests 指定 1 到 12 次请求上限');
+  return { options, access: selection.length ? { selection, maxRequests } : undefined };
+}
+
+export async function selectFiles(
+  client: ChatClient,
+  projectId: string | undefined,
+  access: NonNullable<ReturnType<typeof sendOptions>['access']>,
+): Promise<FileAccess> {
+  if (!projectId) throw new Error('文件仅用于普通项目对话，请指定 --project');
+  const entries: FileAccess['entries'] = [];
+  for (const { path, editable } of access.selection) {
+    const { version } = await client.readFile(projectId, path);
+    entries.push({ path, editable, version });
+  }
+  return { entries, maxRequests: access.maxRequests };
+}
+
+export function fileSummary(turn: Turn) {
+  return [
+    ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑副本' : '只读'}  ${e.path}`) ?? []),
+    ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
+    ...(turn.changes?.map(
+      (c) => `修改建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
+    ) ?? []),
+  ].join('\n');
+}
