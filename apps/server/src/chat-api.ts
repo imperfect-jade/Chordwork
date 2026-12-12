@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ChatStore, inspectHost, localFolders, type systemCredentials } from '@chordwork/adapters';
+import {
+  ChatStore,
+  inspectHost,
+  localFolders,
+  ProjectFiles,
+  type systemCredentials,
+} from '@chordwork/adapters';
 import {
   type ChatEvent,
   type ConnectionInput,
@@ -10,6 +16,7 @@ import {
   connectionSchema,
   createProjectSchema,
   discussionSchema,
+  fileRequestSchema,
   pairingSchema,
   profileRef,
   saveServiceSchema,
@@ -27,14 +34,14 @@ function reply(res: ServerResponse, data: unknown, status = 200) {
     .end(JSON.stringify(data));
 }
 
-async function body(req: IncomingMessage): Promise<unknown> {
+async function body(req: IncomingMessage, limit = 65536): Promise<unknown> {
   if (req.headers['content-type'] !== 'application/json')
     throw new ChatError(415, '需要 JSON 请求');
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 65536) throw new ChatError(413, '请求过大');
+    if (size > limit) throw new ChatError(413, '请求过大');
     chunks.push(chunk);
   }
   try {
@@ -67,7 +74,7 @@ export class ChatApi {
   private projects: Projects;
 
   constructor(
-    path: string,
+    private readonly path: string,
     initial?: ConnectionInput,
     demo = false,
     vault?: typeof systemCredentials,
@@ -131,6 +138,15 @@ export class ChatApi {
     if (!cli && (!auth.startsWith('Bearer ') || !this.tokens.has(auth.slice(7))))
       throw new ChatError(401, '请重新配对本地服务');
     if (post) {
+      if (path === '/v1/files') {
+        const input = parse(fileRequestSchema, await body(req, 7 * 1024 * 1024));
+        const project = this.store.findProject(input.projectId);
+        if (!project) throw new ChatError(404, '找不到项目');
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const result = await new ProjectFiles(project, this.path).execute(input, controller.signal);
+        return reply(res, result);
+      }
       const data = await body(req);
       if (path === '/v1/projects')
         return reply(res, this.projects.create(parse(createProjectSchema, data)));

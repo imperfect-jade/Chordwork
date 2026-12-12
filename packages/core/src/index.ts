@@ -1,4 +1,11 @@
-export type { HostInfo } from '@chordwork/contracts';
+export type {
+  FileEntry,
+  FileRequest,
+  HostInfo,
+  Listing,
+  SearchResult,
+  TextFile,
+} from '@chordwork/contracts';
 export * from './chat.js';
 export * from './projects.js';
 export * from './runtime.js';

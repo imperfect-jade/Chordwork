@@ -102,6 +102,7 @@ M0 先用模拟服务验证“讨论 → 保存草稿 → 等待用户 → 跨�
 | --- | --- |
 | GET /v1/conversations、GET /v1/conversations/:id | 读取对话和模型列表、单对话时间线 |
 | GET /v1/projects | 按执行主机、规范化目录和文件系统标识复核项目状态。失联或目录已变更时仍可查询历史和讨论文本 |
+| POST /v1/files | [项目文件](files.md)的目录、搜索、读取、新建与版本化保存操作 |
 | POST /v1/projects | 提交稳定的 id、name、绝对路径 root、createFolder。仅显式选择创建才新建末级目录。可传 chatId，在同一 SQLite 事务内登记项目、变更独立对话归属并记录转入。磁盘目录不受数据库回滚影响 |
 | POST /v1/projects/transfer | 将 chatId 整段转入 projectId。重复转入相同项目无副作用，已属于其他项目返回 409。转入不增加消息版本 |
 | POST /v1/workflows | 用主会话 id、projectId、name、modelKey 登记讨论中的工作流和空主会话，不派发。项目或归属变化后推送 projects 通知 |

@@ -6,9 +6,12 @@ import {
   type Discussion,
   discoveredSchema,
   eventSchema,
+  type FileRequest,
+  fileEntrySchema,
   historySchema,
   hostSchema,
   indexSchema,
+  listingSchema,
   modelSchema,
   pairingSchema,
   projectSchema,
@@ -18,7 +21,9 @@ import {
   type SendInput,
   type ServiceAction,
   type ServiceCheck,
+  searchResultSchema,
   servicesSchema,
+  textFileSchema,
   tokenSchema,
   turnSchema,
 } from '@chordwork/contracts';
@@ -31,15 +36,19 @@ export type {
   ConnectionInput,
   CreateProject,
   Discussion,
+  FileEntry,
   History,
   HostInfo,
+  Listing,
   ModelInfo,
   Project,
   SaveService,
+  SearchResult,
   SendInput,
   ServiceAction,
   ServiceCheck,
   ServiceView,
+  TextFile,
   Turn,
 } from '@chordwork/contracts';
 
@@ -123,6 +132,28 @@ export class ChatClient {
   }
   async projects() {
     return projectsSchema.parse(await (await this.request('projects')).json());
+  }
+  private async files(request: FileRequest, signal?: AbortSignal) {
+    return (await this.request('files', request, signal)).json();
+  }
+  async listFiles(projectId: string, path = '') {
+    return listingSchema.parse(await this.files({ action: 'list', projectId, path }));
+  }
+  async readFile(projectId: string, path: string) {
+    return textFileSchema.parse(await this.files({ action: 'read', projectId, path }));
+  }
+  async searchFiles(projectId: string, query: string, kind: 'path' | 'text', signal?: AbortSignal) {
+    return searchResultSchema.parse(
+      await this.files({ action: 'search', projectId, query, kind }, signal),
+    );
+  }
+  async saveFile(projectId: string, path: string, text: string, version: string | null) {
+    return textFileSchema.parse(
+      await this.files({ action: 'save', projectId, path, text, version }),
+    );
+  }
+  async createDirectory(projectId: string, path: string) {
+    return fileEntrySchema.parse(await this.files({ action: 'mkdir', projectId, path }));
   }
   async createProject(input: CreateProject) {
     return projectSchema.parse(await (await this.request('projects', input)).json());

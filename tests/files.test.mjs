@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ChatClient } from '@chordwork/client';
+import { ChatApi } from '../apps/server/dist/chat-api.js';
+import { createLocalServer } from '../apps/server/dist/server.js';
+
+async function setup(t) {
+  const home = mkdtempSync(join(tmpdir(), 'cw-disk-'));
+  const root = join(home, '游戏');
+  mkdirSync(root);
+  const dir = join(root, 'src');
+  mkdirSync(dir);
+  const data = join(root, 'private');
+  mkdirSync(data);
+  const api = new ChatApi(join(data, 'chat.sqlite'));
+  const server = createLocalServer(api);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const cli = new ChatClient(origin, api.cliToken);
+  const guest = new ChatClient(origin);
+  const web = new ChatClient(origin, await guest.pair(await cli.pairingCode()));
+  const { id } = await cli.createProject({
+    id: crypto.randomUUID(),
+    name: '游戏',
+    root,
+    createFolder: false,
+  });
+  return { web, cli, guest, id, root, dir, home };
+}
+test('project files require pairing, a bound directory and portable relative paths', async (t) => {
+  const { web, guest, id, root, home } = await setup(t);
+  writeFileSync(join(home, 'outside'), 'secret');
+  mkdirSync(join(root, '.git'));
+  writeFileSync(join(root, '.env.local'), 'secret');
+  symlinkSync(home, join(root, 'external'), 'junction');
+  linkSync(join(home, 'outside'), join(root, 'alias'));
+  await assert.rejects(guest.listFiles(id), { status: 401 });
+  await assert.rejects(web.listFiles(crypto.randomUUID()), { status: 404 });
+  for (const path of [
+    '../outside',
+    '/outside',
+    'C:/outside',
+    'src/../outside',
+    'a//file',
+    'src\\file',
+    'file:ads',
+    'con.txt',
+    'file.',
+    './a',
+    'bad\u0000name',
+  ]) {
+    await assert.rejects(web.readFile(id, path), { status: 400 }, path);
+    await assert.rejects(web.saveFile(id, path, 'bad', null), { status: 400 }, path);
+  }
+  for (const path of [
+    'external/outside',
+    '.env.local',
+    '.git/config',
+    'private/chat.sqlite',
+    'alias',
+  ]) {
+    await assert.rejects(web.readFile(id, path), { status: 403 }, path);
+    await assert.rejects(web.saveFile(id, path, 'bad', null), { status: 403 }, path);
+  }
+  assert.equal(readFileSync(join(home, 'outside'), 'utf8'), 'secret');
+  const list = await web.listFiles(id);
+  assert.ok(list.entries.some((e) => e.path === 'src' && e.directory));
+  assert.ok(
+    !list.entries.some((e) => ['private', 'external', '.env.local', '.git'].includes(e.path)),
+  );
+  renameSync(join(root, 'src'), join(root, 'old'));
+  symlinkSync(home, join(root, 'src'), 'junction');
+  await assert.rejects(web.createDirectory(id, 'src/bad'), { status: 403 });
+  assert.ok(!existsSync(join(home, 'bad')));
+});
+test('UTF-8 edits compare raw versions, preserve BOM, CRLF and mode, and never clobber new files', async (t) => {
+  const { web, cli, id, dir } = await setup(t);
+  const path = 'src/音量.ts';
+  const file = join(dir, '音量.ts');
+  writeFileSync(file, '\uFEFF// 音乐\r\nvolume=80\r\n');
+  chmodSync(file, 0o755);
+  const mode = statSync(file).mode;
+  const snapshot = await cli.readFile(id, path);
+  assert.equal(snapshot.text, '// 音乐\nvolume=80\n');
+  assert.equal(snapshot.eol, 'CRLF');
+  assert.equal(snapshot.bom, true);
+  const saved = await web.saveFile(id, path, snapshot.text.replace('80', '60'), snapshot.version);
+  assert.notEqual(saved.version, snapshot.version);
+  assert.equal(readFileSync(file, 'utf8'), '\uFEFF// 音乐\r\nvolume=60\r\n');
+  assert.equal(statSync(file).mode, mode);
+  await assert.rejects(cli.saveFile(id, path, 'stale', snapshot.version), { status: 409 });
+  await assert.rejects(web.saveFile(id, path, 'oops', null), { status: 409 });
+  assert.deepEqual(readdirSync(dir), ['音量.ts']);
+  await web.createDirectory(id, 'src/docs');
+  await assert.rejects(web.createDirectory(id, 'src/docs'), { status: 409 });
+  await web.saveFile(id, 'src/docs/empty.md', '', null);
+  assert.equal((await cli.readFile(id, 'src/docs/empty.md')).text, '');
+  const writes = await Promise.allSettled(
+    ['a', 'b'].map((value) => web.saveFile(id, path, value, saved.version)),
+  );
+  assert.equal(writes.filter((w) => w.status === 'fulfilled').length, 1);
+  assert.equal(writes.find((w) => w.status === 'rejected').reason.status, 409);
+});
+test('literal project search distinguishes paths, reports skipped content and avoids links', async (t) => {
+  const { web, id, dir, root, home } = await setup(t);
+  writeFileSync(join(root, 'index.ts'), 'header\nfoo[1] bar\n');
+  writeFileSync(join(dir, 'index.ts'), 'FoO[1] baz\n');
+  writeFileSync(join(dir, 'invalid'), Buffer.from([0xff]));
+  writeFileSync(join(dir, 'binary'), Buffer.from([0, 1]));
+  writeFileSync(join(dir, 'large'), 'x'.repeat(1024 * 1024 + 1));
+  symlinkSync(home, join(dir, 'loop'), 'junction');
+  writeFileSync(join(root, '.env'), 'foo[1]');
+  assert.deepEqual((await web.searchFiles(id, 'INDEX', 'path')).hits.map((h) => h.path).sort(), [
+    'index.ts',
+    'src/index.ts',
+  ]);
+  const result = await web.searchFiles(id, 'foo[1]', 'text');
+  assert.deepEqual(result.hits.map((h) => [h.path, h.line]).sort(), [
+    ['index.ts', 2],
+    ['src/index.ts', 1],
+  ]);
+  assert.equal(result.incomplete, false);
+  assert.ok(result.skipped >= 3);
+  for (const path of ['src/binary', 'src/invalid', 'src/large'])
+    await assert.rejects(web.readFile(id, path), (e) => e.status === 413 || e.status === 415);
+  assert.deepEqual((await web.index()).chats, []);
+});
+test('a replaced project root suspends file access even when an identical name reappears', async (t) => {
+  const { web, id, root } = await setup(t);
+  const nested = join(root, 'src');
+  const p = await web.createProject({
+    id: crypto.randomUUID(),
+    root: nested,
+    name: '子工程',
+    createFolder: false,
+  });
+  renameSync(nested, join(root, 'archived'));
+  await assert.rejects(web.listFiles(p.id), { status: 409 });
+  mkdirSync(nested);
+  await assert.rejects(web.saveFile(p.id, 'demo.txt', 'oops', null), { status: 409 });
+  assert.deepEqual(readdirSync(nested), []);
+  assert.equal((await web.listFiles(id)).entries.length, 2);
+});
