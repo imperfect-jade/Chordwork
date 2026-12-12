@@ -299,3 +299,117 @@ test('read-only selection and a one-request limit cannot yield a write', async (
   ]);
   assert.ok(!turn.changes?.length);
 });
+
+test('invalid scopes and workflow discussions fail before model use or recording a turn', async (t) => {
+  const { web, id } = await setup(t);
+  const mock = await modelServer(() => ({ parts: ['unexpected'] }));
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const chat = await web.discuss({
+    id: crypto.randomUUID(),
+    projectId: id,
+    name: '美术',
+    modelKey: key,
+  });
+  const { version, path } = await web.saveFile(id, 'small.txt', 'a', null);
+  const large = await web.saveFile(id, 'large.txt', `${'界'.repeat(21845)}x`, null);
+  assert.equal(large.bytes, 64 * 1024);
+  const mixed = await web.saveFile(id, 'mixed.txt', 'x\r\ny\n', null);
+  const item = { path, version, editable: true };
+  const request = (entries, chatId = crypto.randomUUID()) =>
+    web.send({
+      id: crypto.randomUUID(),
+      chatId,
+      projectId: id,
+      modelKey: key,
+      version: 0,
+      input: '检查',
+      files: { entries, maxRequests: 4 },
+    });
+  await assert.rejects(request([item], chat.id), { status: 400 });
+  await assert.rejects(request([item, item]), { status: 400 });
+  await assert.rejects(
+    request([item, { path: large.path, version: large.version, editable: false }]),
+    { status: 413 },
+  );
+  await assert.rejects(request([{ path: mixed.path, version: mixed.version, editable: true }]), {
+    status: 415,
+  });
+  await assert.rejects(request(Array(9).fill(item)), { status: 400 });
+  assert.equal(mock.requests.length, 0);
+  assert.deepEqual(
+    (await web.index()).chats.map((c) => c.id),
+    [chat.id],
+  );
+  assert.deepEqual((await web.history(chat.id)).turns, []);
+});
+
+test('same-name files retain separate permissions and only net edits survive a successful turn', async (t) => {
+  const { web, id } = await setup(t);
+  const paths = ['settings.ts', 'src/settings.ts', 'restored.ts'];
+  const entries = await Promise.all(
+    paths.map(async (path, index) => {
+      const { version } = await web.saveFile(id, path, '1', null);
+      return { path, version, editable: index !== 0 };
+    }),
+  );
+  const edit = (index, before, after) => ({
+    tool: 'cw_edit',
+    args: { name: paths[index], before, after },
+  });
+  const actions = [
+    edit(0, '1', '2'),
+    edit(1, '1', '2'),
+    edit(1, '1', '3'),
+    edit(2, '1', '2'),
+    edit(2, '2', '1'),
+    { parts: ['已核对'] },
+  ];
+  const mock = await modelServer((_, n) => actions[n - 1]);
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const turn = await runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: id,
+    modelKey: key,
+    version: 0,
+    input: '检查设置',
+    files: { entries, maxRequests: actions.length },
+  });
+  assert.equal(turn.status, 'completed');
+  assert.deepEqual(
+    turn.tools.map((result) => result.state),
+    ['denied', 'completed', 'conflict', 'completed', 'completed'],
+  );
+  assert.deepEqual(turn.changes, [{ path: paths[1], version: entries[1].version, text: '2' }]);
+  for (const path of paths) assert.equal((await web.readFile(id, path)).text, '1');
+});
+
+test('an edit followed by exhausted request budget leaves no proposal in history', async (t) => {
+  const { web, cli, id } = await setup(t);
+  const { path, version } = await web.saveFile(id, 'note.md', 'old', null);
+  const mock = await modelServer(() => ({
+    tool: 'cw_edit',
+    args: { name: path, before: 'old', after: 'new' },
+  }));
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const turn = await runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: id,
+    modelKey: key,
+    version: 0,
+    input: '编辑',
+    files: { entries: [{ path, version, editable: true }], maxRequests: 1 },
+  });
+  assert.equal(turn.tools[0].state, 'completed');
+  assert.equal(turn.status, 'failed');
+  assert.equal(mock.requests.length, 1);
+  assert.equal((await cli.history(turn.chatId)).turns[0].changes, undefined);
+  assert.equal((await cli.readFile(id, path)).text, 'old');
+});
