@@ -21,6 +21,7 @@ export const connectionSchema = z.strictObject({
 export const sendSchema = z.strictObject({
   id,
   chatId: id,
+  projectId: id.optional(),
   version: count,
   modelKey: key,
   input: z.string().trim().min(1).max(8000),
@@ -30,6 +31,8 @@ export const pairingSchema = z.strictObject({ code: z.string().trim().length(12)
 export const tokenSchema = z.object({ token: z.string().min(32) });
 export const chatSchema = z.object({
   id,
+  projectId: id.optional(),
+  workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
   model: modelSchema,
   updated: count,
@@ -52,6 +55,7 @@ export const indexSchema = z.object({ chats: z.array(chatSchema), models: z.arra
 export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('models') }),
+  z.object({ type: z.literal('projects') }),
   z.object({ type: z.literal('turn'), chat: chatSchema, turn: turnSchema }),
 ]);
 export type ModelInfo = z.infer<typeof modelSchema>;

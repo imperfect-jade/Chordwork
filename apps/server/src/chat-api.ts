@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ChatStore, inspectHost, type systemCredentials } from '@chordwork/adapters';
+import { ChatStore, inspectHost, localFolders, type systemCredentials } from '@chordwork/adapters';
 import {
   type ChatEvent,
   type ConnectionInput,
@@ -8,13 +8,16 @@ import {
   catalogSchema,
   checkServiceSchema,
   connectionSchema,
+  createProjectSchema,
+  discussionSchema,
   pairingSchema,
   profileRef,
   saveServiceSchema,
   sendSchema,
   serviceActionSchema,
+  transferSchema,
 } from '@chordwork/contracts';
-import { ChatError, Conversations } from '@chordwork/core';
+import { ChatError, Conversations, Projects } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 import { Services } from './services.js';
 
@@ -61,6 +64,7 @@ export class ChatApi {
   private services: Services;
   private store: ChatStore;
   private engine: Conversations;
+  private projects: Projects;
 
   constructor(
     path: string,
@@ -79,13 +83,22 @@ export class ChatApi {
     }
     this.engine = new Conversations(
       this.store,
-      async (key, history) => {
+      async (key, history, discussion) => {
         const selected = this.services.resolve(key);
         if (!selected) throw new ChatError(409, '模型不可用');
-        return openDirectSession({ connection: selected.config, maxRequests: 1, history });
+        return openDirectSession({
+          connection: selected.config,
+          maxRequests: 1,
+          history,
+          discussion,
+        });
       },
       (e) => this.broadcast(e),
     );
+    this.projects = new Projects(this.store, localFolders, (chat) => {
+      if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);
+      this.broadcast({ type: 'projects' });
+    });
   }
 
   issueCode() {
@@ -119,6 +132,19 @@ export class ChatApi {
       throw new ChatError(401, '请重新配对本地服务');
     if (post) {
       const data = await body(req);
+      if (path === '/v1/projects')
+        return reply(res, this.projects.create(parse(createProjectSchema, data)));
+      if (path === '/v1/projects/transfer') {
+        const { chatId, projectId } = parse(transferSchema, data);
+        return reply(res, this.projects.transfer(chatId, projectId));
+      }
+      if (path === '/v1/workflows') {
+        const input = parse(discussionSchema, data);
+        return reply(
+          res,
+          this.projects.discuss(input, this.services.resolve(input.modelKey)?.info),
+        );
+      }
       if (path === '/v1/host/inspect') {
         if (!this.checking) {
           this.checking = true;
@@ -161,6 +187,7 @@ export class ChatApi {
         return reply(res, await this.engine.cancel(chatId, id));
       }
     } else if (req.method === 'GET') {
+      if (path === '/v1/projects') return reply(res, this.projects.list());
       if (path === '/v1/host') return reply(res, await this.host);
       if (path === '/v1/services') return reply(res, this.services.list());
       if (path === '/v1/conversations')

@@ -43,7 +43,14 @@ export async function exchange(
   if (!modelKey || !index.models.some((m) => m.key === modelKey))
     throw new Error('请先使用 models 查看可用连接，选择模型或恢复原连接');
   const chatId = chat?.id ?? crypto.randomUUID();
-  const message = { id: crypto.randomUUID(), chatId, input, modelKey, version: chat?.version ?? 0 };
+  const message = {
+    id: crypto.randomUUID(),
+    chatId,
+    input,
+    modelKey,
+    projectId: chat?.projectId,
+    version: chat?.version ?? 0,
+  };
   let printed = '';
   const stop = () => {
     void client.cancel(chatId, message.id).catch(() => {});

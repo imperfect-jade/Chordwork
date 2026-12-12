@@ -4,6 +4,7 @@ import type { AgentSession } from './runtime.js';
 export type { Chat, History, Turn };
 
 export interface ConversationStore {
+  hasProject(id: string): boolean;
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
@@ -19,7 +20,7 @@ export class ChatError extends Error {
   }
 }
 
-type Open = (key: string, history: Turn[]) => Promise<AgentSession>;
+type Open = (key: string, history: Turn[], discussion: boolean) => Promise<AgentSession>;
 interface Job {
   chat: Chat;
   turn: Turn;
@@ -60,6 +61,12 @@ export class Conversations {
     private emit: (event: ChatEvent) => void,
   ) {}
 
+  // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
+  assigned(chatId: string, projectId: string) {
+    const job = this.jobs.get(chatId);
+    if (job) job.chat.projectId = projectId;
+  }
+
   send(input: SendInput, model: ModelInfo | undefined): Turn {
     if (this.closing) throw new ChatError(503, '服务正在关闭');
     const { chatId, id, version, modelKey } = input;
@@ -75,6 +82,10 @@ export class Conversations {
         throw new ChatError(409, '消息编号已被使用');
       return previous;
     }
+    if (saved && saved.chat.projectId !== input.projectId)
+      throw new ChatError(409, '对话归属已更新，请刷新后再发送');
+    if (input.projectId && !this.store.hasProject(input.projectId))
+      throw new ChatError(404, '找不到项目');
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
@@ -84,6 +95,8 @@ export class Conversations {
     const created = Date.now();
     const chat: Chat = {
       id: chatId,
+      projectId: input.projectId,
+      workflow: saved?.chat.workflow,
       title:
         saved?.chat.title ?? Array.from(input.input.replace(/\s+/gu, ' ')).slice(0, 36).join(''),
       model,
@@ -119,7 +132,7 @@ export class Conversations {
     const { chat, turn } = job;
     const timer = setTimeout(() => this.stop(job, 'timeout'), 120000);
     try {
-      job.session = await this.open(chat.model.key, history);
+      job.session = await this.open(chat.model.key, history, !!chat.workflow);
       if (job.stopped) return;
       const result = await job.session.run(turn.input, (event) => {
         if (job.stopped) return;

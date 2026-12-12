@@ -1,6 +1,9 @@
 import {
   type ChatEvent,
   type ConnectionInput,
+  type CreateProject,
+  chatSchema,
+  type Discussion,
   discoveredSchema,
   eventSchema,
   historySchema,
@@ -8,6 +11,8 @@ import {
   indexSchema,
   modelSchema,
   pairingSchema,
+  projectSchema,
+  projectsSchema,
   reportSchema,
   type SaveService,
   type SendInput,
@@ -24,9 +29,12 @@ export type {
   ChatIndex,
   CheckReport,
   ConnectionInput,
+  CreateProject,
+  Discussion,
   History,
   HostInfo,
   ModelInfo,
+  Project,
   SaveService,
   SendInput,
   ServiceAction,
@@ -112,6 +120,20 @@ export class ChatClient {
 
   async index() {
     return indexSchema.parse(await (await this.request('conversations')).json());
+  }
+  async projects() {
+    return projectsSchema.parse(await (await this.request('projects')).json());
+  }
+  async createProject(input: CreateProject) {
+    return projectSchema.parse(await (await this.request('projects', input)).json());
+  }
+  async transfer(chatId: string, projectId: string) {
+    return chatSchema.parse(
+      await (await this.request('projects/transfer', { chatId, projectId })).json(),
+    );
+  }
+  async discuss(input: Discussion) {
+    return chatSchema.parse(await (await this.request('workflows', input)).json());
   }
   async history(id: string) {
     return historySchema.parse(

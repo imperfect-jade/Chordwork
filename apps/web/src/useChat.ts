@@ -42,16 +42,16 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       try {
         for await (const event of client.events(signal)) {
           if (signal.aborted) return;
-          if (event.type === 'ready' || event.type === 'models') {
+          if (event.type !== 'turn') {
             const list = await client.index();
             const exists = list.chats.some((c) => c.id === id);
             const snapshot =
-              event.type === 'ready' && exists ? await client.history(id) : undefined;
+              event.type !== 'models' && exists ? await client.history(id) : undefined;
             if (signal.aborted) return;
             setIndex(list);
             if (list.models.length === 1)
               setModel((previous) => previous || list.models[0]?.key || '');
-            if (event.type === 'ready') {
+            if (event.type !== 'models') {
               setHistory(snapshot);
               if (id && !exists) select('');
               setOnline(true);
@@ -121,6 +121,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       await client.send({
         id: crypto.randomUUID(),
         chatId: target,
+        projectId: chat?.projectId,
         input: draft,
         modelKey: model.key,
         version: chat?.version ?? 0,

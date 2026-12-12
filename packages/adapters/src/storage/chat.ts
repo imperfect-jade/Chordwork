@@ -1,9 +1,16 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Chat, ConversationStore, History, Turn } from '@chordwork/core';
+import type {
+  Chat,
+  ConversationStore,
+  History,
+  ProjectRecord,
+  ProjectStore,
+  Turn,
+} from '@chordwork/core';
 
 // Each row holds one versioned application record. No Pi state, credentials or raw provider errors.
-export class ChatStore implements ConversationStore {
+export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
 
   constructor(path: string) {
@@ -13,6 +20,8 @@ export class ChatStore implements ConversationStore {
       this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
         BEGIN EXCLUSIVE;
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
@@ -31,14 +40,50 @@ export class ChatStore implements ConversationStore {
       .map((r) => JSON.parse(String(r.data)));
   }
 
-  history(id: string): History | undefined {
+  projects(): ProjectRecord[] {
+    return this.db
+      .prepare('SELECT data FROM projects ORDER BY rowid DESC')
+      .all()
+      .map((r) => JSON.parse(String(r.data)));
+  }
+  findProject(id: string): ProjectRecord | undefined {
+    const row = this.db.prepare('SELECT data FROM projects WHERE id=?').get(id);
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+  hasProject(id: string) {
+    return !!this.db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
+  }
+  register(project: ProjectRecord | undefined, chat: Chat | undefined) {
+    this.transaction(() => {
+      if (project)
+        this.db
+          .prepare('INSERT INTO projects VALUES(?,?)')
+          .run(project.id, JSON.stringify(project));
+      if (chat?.projectId) {
+        this.db
+          .prepare('INSERT INTO transfers VALUES(?,?,?)')
+          .run(chat.id, chat.projectId, Date.now());
+        this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), chat.id);
+      }
+    });
+  }
+  addDiscussion(chat: Chat) {
+    this.db
+      .prepare('INSERT INTO chats VALUES(?,?,?)')
+      .run(chat.id, chat.updated, JSON.stringify(chat));
+  }
+  findChat(id: string): Chat | undefined {
     const row = this.db.prepare('SELECT data FROM chats WHERE id=?').get(id);
-    if (!row) return;
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+  history(id: string): History | undefined {
+    const chat = this.findChat(id);
+    if (!chat) return;
     const turns = this.db
       .prepare('SELECT data FROM turns WHERE chat=? ORDER BY seq')
       .all(id)
       .map((r) => JSON.parse(String(r.data)));
-    return { chat: JSON.parse(String(row.data)), turns };
+    return { chat, turns };
   }
 
   findTurn(id: string): Turn | undefined {
@@ -46,9 +91,18 @@ export class ChatStore implements ConversationStore {
     return row ? JSON.parse(String(row.data)) : undefined;
   }
 
-  save(chat: Chat, turn: Turn) {
+  private transaction(write: () => void) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      write();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  save(chat: Chat, turn: Turn) {
+    this.transaction(() => {
       this.db
         .prepare(
           'INSERT INTO chats VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,data=excluded.data',
@@ -59,11 +113,7 @@ export class ChatStore implements ConversationStore {
           'INSERT INTO turns VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
         )
         .run(turn.id, chat.id, chat.version, JSON.stringify(turn));
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   loadServices(): unknown[] {
