@@ -103,7 +103,7 @@ export function directoryTools(
         folder(args.path),
       ),
   };
-  // Pi grep always passes --hidden to ripgrep. Its operations cannot filter protected files.
+  // Pi grep spawns rg directly. Its operations cannot exclude app data or hard links.
   const search = defineTool({
     name: 'cw_search',
     label: '搜索项目',

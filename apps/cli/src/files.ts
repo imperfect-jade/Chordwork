@@ -7,7 +7,8 @@ export const fileUsage = `  files list <项目ID> [目录] | files read <项目I
   files review <对话ID> <回合ID> <路径> | files undo <对话ID> <回合ID> <路径> --yes
   旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
   send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
-  或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录`;
+  或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录
+  授权读取后，模型也可按路径读取 .env 等隐藏文件和忽略项。`;
 
 async function stdin(keepBom: boolean) {
   if (process.stdin.isTTY) throw new Error('请通过管道传入 UTF-8 文本');
@@ -34,7 +35,13 @@ export async function fileCommand(client: ChatClient, args: string[], json: bool
   if (action === 'list' && args.length <= 3) {
     const data = await client.listFiles(id, path);
     const rows = data.entries.map((e) => e.path + (e.directory ? '/' : ''));
-    return output(data, [...rows, `共 ${rows.length} 项 · 跳过 ${data.skipped} 项`].join('\n'));
+    return output(
+      data,
+      [
+        ...rows,
+        `共 ${rows.length} 项 · 跳过 ${data.skipped} 项${data.readOnly ? ' · 目录只读' : ''}`,
+      ].join('\n'),
+    );
   }
   if (!path) throw new Error(fileUsage);
   if (action === 'search' && (path === 'text' || path === 'path') && value && args.length === 4) {
@@ -50,7 +57,10 @@ export async function fileCommand(client: ChatClient, args: string[], json: bool
   }
   if (action === 'read' && args.length === 3) {
     const file = await client.readFile(id, path);
-    return output(file, `${file.path} · ${file.version} · ${file.eol}\n${file.text}`);
+    return output(
+      file,
+      `${file.path} · ${file.version} · ${file.eol}${file.readOnly ? ' · 只读' : ''}\n${file.text}`,
+    );
   }
   if (action === 'mkdir' && args.length === 3) {
     const created = await client.createDirectory(id, path);

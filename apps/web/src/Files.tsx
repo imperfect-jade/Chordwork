@@ -49,7 +49,11 @@ export default function Files({ client, project, access, select, close, writable
   const [busy, setBusy] = useState(true);
   const [saved, setSaved] = useState(false);
   const dirty = file && file.text !== draft;
-  const mixed = file?.eol === 'mixed';
+  const readOnly = file?.readOnly
+    ? '工作区元数据 · 只读'
+    : file?.eol === 'mixed'
+      ? '混合换行 · 只读'
+      : undefined;
   const selected = access?.entries.find((e) => e.path === file?.path);
   const confirmLeave = () => !dirty || window.confirm('放弃尚未保存的编辑？');
   function dismiss() {
@@ -124,7 +128,7 @@ export default function Files({ client, project, access, select, close, writable
     });
   }
   function save() {
-    if (!file || !dirty || mixed) return;
+    if (!file || !dirty || readOnly) return;
     void run(async () => {
       const next = await client.saveFile(id, file.path, draft, file.version);
       setFile(next);
@@ -256,7 +260,7 @@ export default function Files({ client, project, access, select, close, writable
                   type="button"
                   title={`新建${type}`}
                   aria-label={`新建${type}`}
-                  disabled={busy}
+                  disabled={busy || listing?.readOnly}
                   onClick={() => {
                     create(type);
                     setName('');
@@ -351,9 +355,7 @@ export default function Files({ client, project, access, select, close, writable
           <div className="fileEditor">
             <div className="fileBar">
               <strong title={file.path}>{file.path}</strong>
-              <small>
-                {dirty ? '未保存' : saved ? '已保存' : mixed ? '混合换行 · 只读' : file.eol}
-              </small>
+              <small>{dirty ? '未保存' : saved ? '已保存' : (readOnly ?? file.eol)}</small>
               <button
                 type="button"
                 aria-label="重新读取文件"
@@ -366,7 +368,7 @@ export default function Files({ client, project, access, select, close, writable
               <button
                 type="button"
                 className="solid"
-                disabled={busy || !dirty || mixed}
+                disabled={busy || !dirty || !!readOnly}
                 onClick={save}
               >
                 <Save />
@@ -379,7 +381,7 @@ export default function Files({ client, project, access, select, close, writable
               value={draft}
               wrap="off"
               spellCheck={false}
-              readOnly={busy || mixed}
+              readOnly={busy || !!readOnly}
               onChange={(e) => {
                 setDraft(e.target.value);
                 setSaved(false);
@@ -414,7 +416,7 @@ export default function Files({ client, project, access, select, close, writable
                   <button
                     className="outline"
                     type="button"
-                    disabled={!writable || busy || dirty || mixed}
+                    disabled={!writable || busy || dirty || !!readOnly}
                     onClick={() => attach(true)}
                   >
                     本轮可写
@@ -449,7 +451,9 @@ export default function Files({ client, project, access, select, close, writable
             <small>
               {dirty
                 ? '请先保存或放弃当前编辑。'
-                : '仅本轮限制到此目录与子目录。跳过隐藏项和忽略项。可写时直接修改磁盘文件。'}
+                : listing?.readOnly
+                  ? '此目录包含工作区元数据，仅支持读取。'
+                  : '本轮限于此目录及其子目录。模型可按路径读取隐藏文件和忽略项。'}
             </small>
           </div>
           <button
@@ -463,7 +467,7 @@ export default function Files({ client, project, access, select, close, writable
           <button
             className="solid"
             type="button"
-            disabled={!writable || busy || dirty || !listing}
+            disabled={!writable || busy || dirty || !listing || listing.readOnly}
             onClick={() => explore(true)}
           >
             允许读写

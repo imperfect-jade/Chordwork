@@ -211,8 +211,8 @@ export default function ProjectDialog({
                   }}
                 />
                 <small>
-                  普通对话可单独调整。可写时 Pi
-                  将直接修改文件。模型可按授权读取内容，工具调用可能多次计费。
+                  普通对话可单独调整。授权读取后，模型也可按路径读取 .env
+                  等隐藏文件和忽略项。可写时直接修改文件，工具调用可能多次计费。
                 </small>
               </label>
               <label className="createDirectory">

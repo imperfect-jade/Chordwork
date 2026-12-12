@@ -94,22 +94,16 @@ test('project files require pairing, a bound directory and portable relative pat
     await assert.rejects(web.readFile(id, path), { status: 400 }, path);
     await assert.rejects(web.saveFile(id, path, 'bad', null), { status: 400 }, path);
   }
-  for (const path of [
-    'external/outside',
-    '.env.local',
-    '.git/config',
-    'private/chat.sqlite',
-    'alias',
-  ]) {
+  for (const path of ['external/outside', 'private/chat.sqlite', 'alias']) {
     await assert.rejects(web.readFile(id, path), { status: 403 }, path);
     await assert.rejects(web.saveFile(id, path, 'bad', null), { status: 403 }, path);
   }
   assert.equal(readFileSync(join(home, 'outside'), 'utf8'), 'secret');
   const list = await web.listFiles(id);
   assert.ok(list.entries.some((e) => e.path === 'src' && e.directory));
-  assert.ok(
-    !list.entries.some((e) => ['private', 'external', '.env.local', '.git'].includes(e.path)),
-  );
+  assert.ok(!list.entries.some((e) => ['private', 'external'].includes(e.path)));
+  assert.ok(list.entries.some((e) => e.path === '.env.local'));
+  assert.equal((await web.readFile(id, '.env.local')).text, 'secret');
   renameSync(join(root, 'src'), join(root, 'old'));
   symlinkSync(home, join(root, 'src'), 'junction');
   await assert.rejects(web.createDirectory(id, 'src/bad'), { status: 403 });
@@ -476,17 +470,8 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
   );
 });
 
-test('directory permissions restrict direct paths, nested ignore rules, private files and links', async (t) => {
-  const denied = [
-    'README.md',
-    'src/../README.md',
-    'src2/wrong',
-    'src/.env',
-    'src/hidden.txt',
-    'src/tmp/local',
-    'src/jump/file',
-    'src/private.pem',
-  ];
+test('directory grants still exclude other paths, links and private application data', async (t) => {
+  const denied = ['README.md', 'src/../README.md', 'src2/wrong', 'src/jump/file'];
   const steps = [
     { tool: 'cw_search', args: { query: 'token', kind: 'text' } },
     ...denied.map((name) => ({ tool: 'read', args: { path: name } })),
@@ -495,16 +480,14 @@ test('directory permissions restrict direct paths, nested ignore rules, private 
   ];
   const { root, dir, run, requests, web, input } = await directoryTurn(t, (_, n) => steps[n - 1]);
   mkdirSync(join(root, 'src2'));
-  mkdirSync(join(dir, 'tmp'));
   symlinkSync(join(root, 'src2'), join(dir, 'jump'), 'junction');
-  writeFileSync(join(root, '.gitignore'), 'src/hidden.txt\n');
-  writeFileSync(join(dir, 'tmp', '.gitignore'), 'local\n');
   for (const path of denied) writeFileSync(join(root, path), 'PRIVATE_TOKEN');
+  linkSync(join(root, 'README.md'), join(dir, 'alias.txt'));
   writeFileSync(join(dir, 'ok.txt'), 'token found');
   const turn = await run();
   assert.equal(turn.tools[0].state, 'completed');
   assert.ok(turn.tools.slice(1).every((t) => t.state === 'denied'));
-  assert.equal(turn.tools.length, 10);
+  assert.equal(turn.tools.length, steps.length - 1);
   assert.match(requests[1].body.messages.at(-1).content, /token found/);
   assert.doesNotMatch(JSON.stringify(requests), /PRIVATE_TOKEN/);
   for (const path of ['..', 'src/jump', 'private', 'src/../src']) {
@@ -514,7 +497,144 @@ test('directory permissions restrict direct paths, nested ignore rules, private 
       (e) => [400, 403].includes(e.status),
     );
   }
-  assert.equal(requests.length, 11);
+  assert.equal(requests.length, steps.length);
+});
+
+test('Pi lists dotfiles, finds hidden config and edits ignored paths without exposing them in searches', async (t) => {
+  const path = 'src/build/result.ts';
+  const steps = [
+    { tool: 'ls', args: {} },
+    { tool: 'find', args: { pattern: '*.yml' } },
+    { tool: 'cw_search', args: { kind: 'text', query: 'fixture' } },
+    { tool: 'read', args: { path: 'src/.gitignore' } },
+    { tool: 'read', args: { path: 'src/.env.example' } },
+    { tool: 'read', args: { path: 'src/local.ts' } },
+    { tool: 'read', args: { path } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'previous', newText: 'current' }] } },
+    { tool: 'write', args: { path: 'src/.vscode/settings.json', content: '{}' } },
+    { parts: ['done'] },
+  ];
+  const { root, dir, requests, run, web, id } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    'src',
+    true,
+  );
+  mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
+  mkdirSync(join(dir, '.vscode'));
+  mkdirSync(join(dir, 'build'));
+  for (const [name, content] of Object.entries({
+    '.gitignore': 'src/local.ts\n',
+    'src/.gitignore': 'skip.yml\n',
+    'src/.env.example': 'fixture_template',
+    'src/.env': 'fixture_secret',
+    'src/.github/workflows/ci.yml': 'fixture_ci',
+    'src/.github/workflows/skip.yml': 'fixture_skip',
+    'src/local.ts': 'fixture_local',
+    [path]: 'fixture_previous',
+    'private/internal.txt': 'fixture_app',
+  }))
+    writeFileSync(join(root, name), content);
+  const turn = await run();
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.match(result(1), /\.github\//);
+  assert.match(result(1), /local\.ts/);
+  assert.equal(result(2), '.github/workflows/ci.yml');
+  const expected = ['src/.env.example', 'src/.github/workflows/ci.yml'];
+  assert.deepEqual(
+    JSON.parse(result(3))
+      .hits.map((h) => h.path)
+      .sort(),
+    expected,
+  );
+  assert.deepEqual(
+    (await web.searchFiles(id, 'fixture', 'text')).hits.map((h) => h.path).sort(),
+    expected,
+  );
+  assert.equal(result(4), 'skip.yml\n');
+  assert.equal(result(5), 'fixture_template');
+  assert.equal(result(6), 'fixture_local');
+  assert.equal(result(7), 'fixture_previous');
+  assert.ok(turn.tools.every((e) => e.state === 'completed'));
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'fixture_current');
+  assert.equal(readFileSync(join(dir, '.vscode/settings.json'), 'utf8'), '{}');
+  assert.doesNotMatch(JSON.stringify(requests), /fixture_secret|fixture_app|fixture_skip/);
+});
+
+test('search observes a .gitignore edit in the same turn and explicit reads use the directory grant', async (t) => {
+  const path = 'src/.gitignore';
+  const find = { tool: 'find', args: { pattern: '*.ts' } };
+  const steps = [
+    find,
+    { tool: 'read', args: { path } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'local.ts', newText: 'main.ts' }] } },
+    find,
+    { tool: 'read', args: { path: 'src/.env.local' } },
+    { tool: 'read', args: { path: 'src/sample.pem' } },
+    { parts: ['done'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
+  writeFileSync(join(dir, '.gitignore'), 'local.ts\n');
+  writeFileSync(join(dir, 'local.ts'), '');
+  writeFileSync(join(dir, 'main.ts'), '');
+  writeFileSync(join(dir, '.env.local'), 'MODE=fixture');
+  writeFileSync(join(dir, 'sample.pem'), 'sample text');
+  const turn = await run();
+  assert.ok(turn.tools.every((e) => e.state === 'completed'));
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.equal(result(1), 'main.ts');
+  assert.equal(result(4), 'local.ts');
+  assert.equal(result(5), 'MODE=fixture');
+  assert.equal(result(6), 'sample text');
+});
+
+test('metadata is readable but cannot be changed via project, directory or selected file access', async (t) => {
+  const path = '.git/config';
+  const steps = [
+    { tool: 'read', args: { path } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'original', newText: 'changed' }] } },
+    { tool: 'write', args: { path: '.codex/new', content: 'changed' } },
+    { parts: ['done'] },
+  ];
+  const { root, run, web, id, input, requests } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    '',
+    true,
+  );
+  for (const folder of ['.git', '.agents', '.codex', '.aws']) {
+    mkdirSync(join(root, folder));
+    writeFileSync(join(root, folder, 'config'), 'original');
+    const name = `${folder}/config`;
+    const file = await web.readFile(id, name);
+    assert.equal(file.readOnly, true);
+    assert.equal((await web.listFiles(id, folder)).readOnly, true);
+    await assert.rejects(web.createDirectory(id, `${folder}/new`), { status: 403 });
+    await assert.rejects(web.saveFile(id, name, 'changed', file.version), { status: 403 });
+  }
+  const { version } = await web.readFile(id, path);
+  for (const grant of [
+    { entries: [{ path, version, editable: true }] },
+    { directory: { path: '.git', editable: true } },
+  ])
+    await assert.rejects(
+      web.send({
+        ...input,
+        id: crypto.randomUUID(),
+        chatId: crypto.randomUUID(),
+        files: { ...grant, maxRequests: 2 },
+      }),
+      { status: 403 },
+    );
+  const turn = await run();
+  assert.equal(requests[1].body.messages.at(-1).content, 'original');
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'denied', 'denied'],
+  );
+  assert.deepEqual(turn.changes, []);
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'original');
+  assert.ok(!existsSync(join(root, '.codex', 'new')));
 });
 
 test('directory results can be paged without sending whole files or listings', async (t) => {
@@ -743,15 +863,14 @@ test('Pi writes a new file visible to ls, find, text search, read, edit and CLI 
   assert.deepEqual(readdirSync(dir), []);
 });
 
-test('write is scoped to the authorized directory, respects ignore rules and never clobbers a late file', async (t) => {
+test('write respects the directory grant and file versions even for ignored files', async (t) => {
   const paths = [
     'other.ts',
     'src/../out',
-    'src/.env',
-    'src/ignore.ts',
     'src/jump/wrong',
     'src/missing/new',
     'src/known.ts',
+    'src/ignore.ts',
     'src/new.ts',
   ];
   const steps = paths.map((path) => ({ tool: 'write', args: { path, content: 'proposal' } }));
@@ -770,10 +889,11 @@ test('write is scoped to the authorized directory, respects ignore rules and nev
   const turn = await run();
   assert.deepEqual(
     turn.changes.map((c) => c.path),
-    ['src/new.ts'],
+    ['src/ignore.ts', 'src/new.ts'],
   );
   assert.equal(turn.tools.length, paths.length);
-  assert.ok(turn.tools.slice(0, -1).every((e) => e.state !== 'completed'));
+  assert.ok(turn.tools.slice(0, -2).every((e) => e.state !== 'completed'));
+  assert.equal(readFileSync(join(dir, 'ignore.ts'), 'utf8'), 'proposal');
   assert.deepEqual(readdirSync(outside), []);
   assert.equal(existsSync(join(dir, 'missing')), false);
   assert.equal(readFileSync(join(dir, 'known.ts'), 'utf8'), 'keep');

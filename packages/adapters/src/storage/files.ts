@@ -17,24 +17,25 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
   type DirectorySource,
   type FileEntry,
   type FileRequest,
+  isWorkspaceMetadata,
   type Listing,
   type ProjectRecord,
+  requireWritablePath,
   type SearchResult,
   type TextFile,
 } from '@chordwork/core';
-import { DirectoryRules, skippedTrees } from './agent-directory.js';
+import { Minimatch } from 'minimatch';
 import { localFolders } from './folders.js';
+import { SearchIgnore } from './search-ignore.js';
 
 const maxBytes = 1024 * 1024;
-const hidden =
-  /^(?:\.git|\.chordwork|\.ssh|\.gnupg|\.aws|\.env(?:\..*)?|\.npmrc|\.pypirc|\.cw-write-.*|.*\.(?:pem|key|pfx|token))$/i;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function validate(part: string) {
@@ -46,7 +47,7 @@ function validate(part: string) {
     /^(con|nul|aux|prn|com[1-9]|lpt[1-9])(\.|$)/i.test(part)
   )
     throw new ChatError(400, '请用 / 分隔项目内的相对路径，不允许空段、上级路径或设备名');
-  if (hidden.test(part)) throw new ChatError(403, '受保护的项目路径');
+  if (part.startsWith('.cw-write-')) throw new ChatError(403, '不能访问写入中的临时文件');
 }
 function ioError(error: unknown): never {
   switch ((error as NodeJS.ErrnoException).code) {
@@ -86,6 +87,7 @@ function decode(path: string, raw: Buffer): TextFile {
         : 'CRLF';
   return {
     path,
+    ...(isWorkspaceMetadata(path) && { readOnly: true }),
     text: normalized,
     eol,
     bom,
@@ -114,8 +116,8 @@ export class ProjectFiles {
     const root = this.project.root;
     if (localFolders.status(this.project) !== 'ready')
       throw new ChatError(409, '工作文件夹已失联或被替换，请先检查项目');
-    if (this.protectedPath(root) || root.split(sep).some((p) => hidden.test(p)))
-      throw new ChatError(403, '无法访问受保护的目录');
+    if (this.protectedPath(root)) throw new ChatError(403, '不能访问应用数据目录');
+    if (kind === 'new') requireWritablePath(path);
     if (!path && kind === 'directory') return root;
     const parts = path.split('/');
     for (const part of parts) validate(part);
@@ -162,7 +164,11 @@ export class ProjectFiles {
     entries.sort(
       (a, b) => Number(b.directory) - Number(a.directory) || a.path.localeCompare(b.path),
     );
-    return { entries, skipped: items.length - entries.length };
+    return {
+      entries,
+      skipped: items.length - entries.length,
+      ...(isWorkspaceMetadata(path) && { readOnly: true }),
+    };
   }
 
   private snapshot(path: string) {
@@ -211,6 +217,7 @@ export class ProjectFiles {
 
   undo(path: string, version: string, before: string | null) {
     try {
+      requireWritablePath(path);
       if (before !== null) {
         this.commit(path, before, version, true);
         return;
@@ -224,6 +231,7 @@ export class ProjectFiles {
   }
 
   private commit(path: string, text: string, version: string | null, restore = false) {
+    requireWritablePath(path);
     const old = version === null ? undefined : this.snapshot(path);
     if (old && old.file.version !== version)
       throw new ChatError(409, '文件已变化，保留当前编辑，请重新核对磁盘版本');
@@ -270,11 +278,9 @@ export class ProjectFiles {
   forAgent(path: string): DirectorySource {
     const root = this.locate(path, 'directory');
     const identity = lstatSync(root, { bigint: true });
-    const rules = new DirectoryRules((name) => this.read(name));
-    const check = (name: string, directory: boolean) => {
+    const check = (name: string) => {
       if (path && name !== path && !name.startsWith(`${path}/`))
         throw new ChatError(403, '超出本轮授权目录');
-      if (name) for (const part of name.split('/')) validate(part);
       const current = lstatSync(this.locate(path, 'directory'), { bigint: true });
       if (
         current.dev !== identity.dev ||
@@ -282,31 +288,26 @@ export class ProjectFiles {
         current.birthtimeNs !== identity.birthtimeNs
       )
         throw new ChatError(409, '授权目录已被替换');
-      if (!rules.allows(name, directory)) throw new ChatError(403, '路径不在可探索范围');
     };
-    check(path, true);
     const view: DirectorySource = {
       path,
       save: (name, text, version) => {
-        check(name, false);
+        check(name);
         return this.save(name, text, version);
       },
       checkNew: (name) => {
-        check(name, false);
+        check(name);
         this.locate(name, 'new');
       },
       read: (name) => {
-        check(name, false);
+        check(name);
         return this.read(name);
       },
       list: async (name) => {
-        check(name, true);
+        check(name);
         const listing = await this.list(name);
-        check(name, true);
-        const entries = listing.entries.filter((entry) =>
-          rules.allows(entry.path, entry.directory),
-        );
-        return { entries, skipped: listing.skipped + listing.entries.length - entries.length };
+        check(name);
+        return listing;
       },
       search: (folder, query, kind, signal, offset, limit) =>
         this.search(query, kind, signal, view, folder, offset, limit),
@@ -326,7 +327,17 @@ export class ProjectFiles {
     const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
     const queue = [start];
     const term = query.toLowerCase();
-    const pattern = query.includes('/') ? query : `**/${query}`;
+    const ignores = new SearchIgnore((name) => this.read(name), kind === 'text');
+    // Match Pi find's dotfile and smart-case behavior in the scoped glob operation.
+    const pattern =
+      kind === 'glob'
+        ? new Minimatch(query.replace(/^(?:\.\/)+/, ''), {
+            dot: true,
+            matchBase: true,
+            noext: true,
+            nocase: query === term,
+          })
+        : undefined;
     let visited = 0;
     let bytes = 0;
     while (queue.length) {
@@ -340,14 +351,16 @@ export class ProjectFiles {
           return result;
         }
         const { path, directory } = entry;
+        if (ignores.ignores(path, directory)) {
+          result.skipped++;
+          continue;
+        }
         if (directory) {
-          if (skippedTrees.has(path.split('/').at(-1) ?? '')) result.skipped++;
-          else queue.push(path);
+          queue.push(path);
         } else if (kind !== 'text') {
-          const match =
-            kind === 'glob'
-              ? posix.matchesGlob(start ? path.slice(start.length + 1) : path, pattern)
-              : path.toLowerCase().includes(term);
+          const match = pattern
+            ? pattern.match(start ? path.slice(start.length + 1) : path)
+            : path.toLowerCase().includes(term);
           if (match) {
             if (offset > 0) offset--;
             else result.hits.push({ path });

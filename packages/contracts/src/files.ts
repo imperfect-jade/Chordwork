@@ -54,11 +54,13 @@ export const fileRequestSchema = z.discriminatedUnion('action', [
 ]);
 export const fileEntrySchema = z.object({ path, directory: z.boolean() });
 export const listingSchema = z.object({
+  readOnly: z.boolean().optional(),
   entries: z.array(fileEntrySchema),
   skipped: z.int().nonnegative(),
 });
 export const textFileSchema = z.object({
   path,
+  readOnly: z.boolean().optional(),
   text: z.string(),
   version: fileVersion,
   bytes: z.int().nonnegative(),

@@ -4,13 +4,13 @@
 
 ## 本地访问
 
-已配对的用户通过 `POST /v1/files` 访问执行主机上的文件。每次请求带项目 ID。路径从登记的工作文件夹开始，使用 `/` 分段。服务重新核对主机、根目录身份、路径组件和文件类型。禁止绝对路径、上级目录、设备名、符号链接、目录联接、多硬链接文件与特殊文件。目录枚举只返回项目相对路径，硬链接在实际打开时检查。不能访问应用数据目录、Git 元数据和常见凭据路径（如 .env、.ssh、.npmrc、私钥）。文件名规则无法识别所有敏感内容。
+已配对的用户通过 `POST /v1/files` 访问执行主机上的文件。每次请求带项目 ID。路径从登记的工作文件夹开始，使用 `/` 分段。服务重新核对主机、根目录身份、路径组件和文件类型。禁止绝对路径、上级目录、设备名、符号链接、目录联接、多硬链接文件与特殊文件。目录枚举只返回项目相对路径，硬链接在实际打开时检查。当前 Chordwork 数据目录按实际位置隔离，即使它位于项目内也无法访问。保存期间使用的 `.cw-write-` 临时文件保留给文件服务。
 
 | action | 输入与行为 |
 | --- | --- |
-| list | path 为空表示根目录。仅读取当前一层，返回目录优先的条目和过滤数量 |
-| search | query 为大小写不敏感的字面量。kind 选 path 查路径或 text 查内容和行号。跳过依赖与常见构建目录，返回 skipped。最多遍历 5000 个条目，读入文本累计达到 16 MiB 后停止，最多 200 条命中。incomplete 提示提前停止 |
-| read | path 指定 UTF-8 文本，最多 1 MiB。返回标准化为 LF 的文本、原始字节数、BOM、换行格式和原始字节的 SHA-256 版本 |
+| list | path 为空表示根目录。列出当前一层，含点文件和忽略项。目录优先，返回过滤数量。只读元数据目录带 `readOnly: true` |
+| search | query 为大小写不敏感的字面量。kind 选 path 查路径或 text 查内容和行号。采用下方的递归搜索规则，返回 skipped。最多遍历 5000 个条目，读入文本累计达到 16 MiB 后停止，最多 200 条命中。incomplete 提示提前停止 |
+| read | path 指定 UTF-8 文本，最多 1 MiB。返回标准化为 LF 的文本、原始字节数、BOM、换行格式和原始字节的 SHA-256 版本。只读元数据文件带 `readOnly: true` |
 | mkdir | path 指定新目录，父目录须已存在 |
 | save | path、text 与 version。新文件传 null，不能覆盖。编辑传读取时的版本。冲突返回 409，用户保留草稿并核对新内容 |
 
@@ -30,6 +30,15 @@
 
 Web 和 CLI 在发送时携带当前所选连接的 modelKey 与预期权限 permission。首条消息可用 initialPermission 设置会话覆盖。服务核对项目、模型和权限，拒绝过期或扩大权限的请求。现有会话固定模型连接。旧客户端没有给出权限时只允许纯文本，不会自动把旧的副本请求当成直接写入。
 
+## 访问权限与搜索范围
+
+- **按路径访问。** `ls`、`read`、`edit` 和 `write` 遵循项目、会话和本轮授权。点文件、扩展名、构建目录和 `.gitignore` 不影响读写权限。例如可在同一轮查看 `.github/workflows/`、更新 `.env.example`、按路径读取 `build/result.ts`。用户在 Web 或 CLI 手动操作文件也能访问这些路径。
+- **只读元数据。** 参照 [Codex 工作区默认策略](https://learn.chatgpt.com/docs/agent-approvals-security)，将登记的项目根目录下的 `.git`、`.agents`、`.codex`、`.aws` 及其内容设为只读。路径以整个段匹配，`.gitignore` 和 `.github` 不受影响。Web、CLI、Pi、逐文件授权和撤销共用此限制。Chordwork 在文件服务中检查项目相对路径，不提供操作系统沙箱。
+- **递归查找。** Web、CLI 搜索和 Pi 的 `find`、`cw_search` 遵循各级 `.gitignore`，默认跳过 `.git`、`node_modules`、`dist`、`build`、`target`、`.cache` 和 `.venv`。每次搜索重新加载需要的规则，同一轮内修改忽略文件后，下次搜索即生效。
+- **正文搜索。** 为减少无关搜索带出凭据，额外跳过常见环境文件、凭据目录和密钥扩展名。保留 `.env.example`、`.env.sample`、`.env.template` 等示例。具体默认值见[搜索规则](../../packages/adapters/src/storage/search-ignore.ts)。
+
+**授权目录意味着模型可按路径读取其中的文件，包括 `.env` 和被 Git 忽略的文件。** 模型可以自行调用 `read`，无需用户逐个点选。文件名无法判断内容是否敏感。需要限制资料范围时，选定子目录、逐文件授权或关闭文件访问。只读模式仍允许模型读取。
+
 ## Pi 目录探索
 
 启用文件工具后默认访问项目根目录，每轮最多 10 次模型请求。可在权限内进一步限定范围，例如给单轮消息传入 `files: {directory: {path: "src", editable: false}, maxRequests: 10}`。path 为空字符串时授权整个项目。目录和逐文件选择互斥。独立对话与工作流需求讨论均不开放这些工具。
@@ -43,13 +52,13 @@ Web 和 CLI 在发送时携带当前所选连接的 modelKey 与预期权限 per
 
 工具输入均使用项目相对路径。若授权 `src`，在 `ls` 结果中看到 `render/`，下一次列举传 `src/render`。
 
-选中目录不会预先上传整棵目录树。工具按需返回路径、命中摘要和所读文本，这些内容会发送至用户选择的模型。服务对列举、搜索及直接读取执行同一目录范围检查，并在每次访问时检查根目录和授权子目录身份。跳过点开头的路径及常见构建与依赖目录。按本轮首次使用时的各级 .gitignore 规则过滤，任一级排除的路径都不向模型开放。规则文件仅在本机用于过滤。未列入规则的敏感文件仍可能被模型读取，只应授权可信目录。
+选中目录不会预先上传整棵目录树。工具按需返回路径、命中摘要和所读文本，这些内容会发送至用户选择的模型。服务在访问时检查项目和本轮授权目录的身份。
 
 ### 复用边界
 
-使用锁定的 Pi 1.10.0 公开 ToolDefinition 和 Operations。Pi 处理列表格式、读取分页、批量替换与差异生成。宿主按本轮权限提供数据，`find` 的 glob 操作复用受限遍历和 Node 的模式匹配，避免直接在真实工程运行 fd。Pi 的 `ls` 只有 limit，适配器增加 offset。单轮只向模型开放已注册的受控工具。
+使用锁定的 Pi 1.10.0 公开 ToolDefinition 和 Operations。Pi 处理列表格式、读取分页、批量替换与差异生成。宿主按本轮权限提供数据，[`find` 的 glob 操作](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/find.ts)复用文件服务遍历，沿用 Pi 在 Windows 使用的 minimatch 和点文件、大小写匹配方式。全小写模式忽略大小写。Pi 的 `ls` 只有 limit，适配器增加 offset。单轮只向模型开放已注册的受控工具。
 
-核对 Pi 1.10.0 的 `core/tools/grep.js` 和 `grep.d.ts` 后保留 `cw_search`。原生 grep 直接调用本机 ripgrep，传入 `--hidden`。Operations 只参与目录判断，无法让匹配遍历逐项执行 Chordwork 的受保护路径、私有数据目录和文件类型检查。受限搜索继续使用已有文件服务，直接读取真实工作区。
+Pi 1.10.0 的[原生 grep](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/grep.ts)直接启动 ripgrep。`GrepOperations` 仅支持判断搜索起点是否为目录，不能接管遍历或读取。临时工程实测原生工具会命中项目内的应用私有目录和指向项目外文件的硬链接。因此 `cw_search` 继续复用文件服务的受限搜索，保留字面量查找和分页。点文件本身不构成保留自定义工具的理由。
 
 ## 直接写入、差异与撤销
 

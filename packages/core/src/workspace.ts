@@ -1,4 +1,14 @@
 import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
+import { ChatError } from './error.js';
+
+// Relative to the registered project, even when a turn is scoped to a subdirectory.
+export function isWorkspaceMetadata(path: string) {
+  return /^\.(git|agents|codex|aws)(\/|$)/i.test(path);
+}
+
+export function requireWritablePath(path: string) {
+  if (isWorkspaceMetadata(path)) throw new ChatError(403, '工作区元数据为只读');
+}
 
 export interface FileEdit {
   path: string;

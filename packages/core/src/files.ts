@@ -1,6 +1,12 @@
 import type { FileAccess, FileChange, TextFile } from '@chordwork/contracts';
 import { ChatError } from './error.js';
-import type { FileEdit, ProjectSource, TaskWorkspace, WorkspaceFile } from './workspace.js';
+import {
+  type FileEdit,
+  type ProjectSource,
+  requireWritablePath,
+  type TaskWorkspace,
+  type WorkspaceFile,
+} from './workspace.js';
 
 export interface FileTask {
   workspace: TaskWorkspace;
@@ -63,6 +69,7 @@ export function prepareFiles(
   const workspace: TaskWorkspace = { files };
   if (directory && access.directory) {
     const { editable } = access.directory;
+    if (editable) requireWritablePath(directory.path);
     workspace.directory = {
       path: directory.path,
       editable,
@@ -76,6 +83,7 @@ export function prepareFiles(
   } else {
     for (const { path, version, editable } of access.entries) {
       if (files.has(path)) throw new ChatError(400, '不能重复选择同一文件');
+      if (editable) requireWritablePath(path);
       const file = project.read(path);
       if (file.version !== version) throw new ChatError(409, '所选文件已变化，请重新选择');
       if (editable && file.eol === 'mixed') throw new ChatError(415, '混合换行文件为只读');

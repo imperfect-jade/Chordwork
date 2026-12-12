@@ -214,7 +214,9 @@ export async function interactive(client: ChatClient, initial: string) {
           const args = /^\/(explore|edit-dir)\s+(\d+)\s+(.+)$/u.exec(line);
           if (!args?.[2] || !args[3]) throw new Error('用法 /explore 10 src 或 /edit-dir 10 .');
           pendingFiles = sendOptions([`--${args[1]}`, args[3], '--requests', args[2]]).access;
-          console.log('下一次发送允许模型按需读取该目录及子目录，可能多次计费。/nofiles 可取消。');
+          console.log(
+            '下一次发送允许模型读取该目录及子目录，包括隐藏文件和忽略项，可能多次计费。/nofiles 可取消。',
+          );
         } else if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
