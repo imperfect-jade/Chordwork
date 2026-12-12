@@ -1,26 +1,40 @@
-import { ChatError, type TaskWorkspace, type ToolEvent } from '@chordwork/core';
-import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { ChatError, type TaskWorkspace, type ToolEvent, type WorkspaceFile } from '@chordwork/core';
+import {
+  createEditToolDefinition,
+  createReadToolDefinition,
+  defineTool,
+  type ToolDefinition,
+} from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { directoryTools, type Invoke } from './directory.js';
 
+function snapshot(text: string) {
+  return { access: async () => {}, readFile: async () => Buffer.from(text) };
+}
+
 export function workspaceTools(
+  cwd: string,
   workspace: TaskWorkspace,
   emit: (event: ToolEvent) => void,
   active: () => boolean,
 ): ToolDefinition[] {
   const files = new Map(workspace.files);
-
+  const { directory, check } = workspace;
   const invoke: Invoke = async (id, action, signal, run, name) => {
-    const file = name && (workspace.directory || files.has(name)) ? { file: name } : {};
+    const file =
+      name && name.length <= 4096 && (directory || files.has(name)) ? { file: name } : {};
     function report(state: ToolEvent['state']) {
       emit({ type: 'tool', id, action, state, ...file });
     }
     report('started');
-    let result: Awaited<ReturnType<typeof run>>;
     try {
       if (!active() || !signal) throw new Error('Inactive tool');
       signal.throwIfAborted();
-      result = await run(signal);
+      if (name && name.length > 4096) throw new ChatError(400, '路径过长');
+      const result = await run(signal);
+      signal.throwIfAborted();
+      report('completed');
+      return result;
     } catch (e) {
       if (e instanceof ChatError) {
         report(e.status === 409 ? 'conflict' : [400, 403].includes(e.status) ? 'denied' : 'failed');
@@ -30,85 +44,107 @@ export function workspaceTools(
       report(cancelled ? 'cancelled' : 'failed');
       throw new Error(cancelled ? 'Tool cancelled' : 'Tool failed');
     }
-    if ('error' in result) {
-      report(result.error);
-      throw new Error(result.error === 'denied' ? 'Access denied' : 'Baseline changed');
-    }
-    report('completed');
-    return { content: [{ type: 'text' as const, text: result.text }], details: undefined };
   };
-  const name = Type.String({
-    minLength: 1,
-    maxLength: 4096,
-    description: 'Exact file ID returned by cw_list or cw_search',
-  });
-  const tools: ToolDefinition[] = workspace.directory
-    ? directoryTools(workspace.directory, invoke)
-    : [
-        defineTool({
-          name: 'cw_list',
-          label: '文件列表',
-          description: 'List authorized files by ID.',
-          parameters: Type.Object({}, { additionalProperties: false }),
-          execute: (id, _, signal) =>
-            invoke(id, 'list', signal, async () => ({ text: JSON.stringify([...files.keys()]) })),
-        }),
-        defineTool({
-          name: 'cw_read',
-          label: '读取文件',
-          description: 'Read an authorized text file.',
-          parameters: Type.Object({ name }, { additionalProperties: false }),
-          execute: (id, { name }, signal) =>
-            invoke(
+
+  function open(name: string, mode: 'read' | 'edit'): WorkspaceFile {
+    const file = directory ? directory.open(name, mode) : files.get(name);
+    if (!file || (mode === 'edit' && !file.replace)) throw new ChatError(403, 'Access denied');
+    return file;
+  }
+
+  // Retain Pi's schemas, argument preparation and result metadata. Bind each call to one
+  // authorized snapshot. SDK path resolution never chooses the host file.
+  const read = createReadToolDefinition(cwd);
+  const scopedRead: typeof read = {
+    ...read,
+    description:
+      'Read authorized UTF-8 text by project-relative path. offset is a 1-based line, limit defaults to 100. Follow the returned offset to continue.',
+    execute: (id, args, signal, update, ctx) =>
+      invoke(
+        id,
+        'read',
+        signal,
+        async (signal) => {
+          for (const n of [args.offset, args.limit])
+            if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
+              throw new ChatError(400, '行号和行数必须为正整数');
+          const file = open(args.path, 'read');
+          const tool = createReadToolDefinition(cwd, {
+            operations: snapshot(await file.read(signal)),
+          });
+          const result = await tool
+            .execute(
               id,
-              'read',
+              { ...args, path: 'snapshot', limit: args.limit ?? 100 },
               signal,
-              async (signal) => {
-                const file = files.get(name);
-                if (!file) return { error: 'denied' };
-                return { text: await file.read(signal) };
+              update,
+              ctx,
+            )
+            .catch((error: unknown) => {
+              if (error instanceof Error && error.message.startsWith('Offset '))
+                throw new ChatError(416, '起始行超出文件范围');
+              throw error;
+            });
+          if (result.details?.truncation?.firstLineExceedsLimit)
+            throw new ChatError(413, '单行超出 Pi 读取上限，请用正文搜索定位或跳到下一行');
+          signal.throwIfAborted();
+          file.confirmRead?.();
+          return result;
+        },
+        args.path,
+      ),
+  };
+  const tools: ToolDefinition[] = [
+    ...directoryTools(cwd, directory, files, invoke),
+    defineTool(scopedRead),
+  ];
+  if (directory?.editable || [...files.values()].some((file) => file.replace)) {
+    const edit = createEditToolDefinition(cwd);
+    const scopedEdit: typeof edit = {
+      ...edit,
+      executionMode: 'sequential',
+      execute: (id, args, signal, update, ctx) =>
+        invoke(
+          id,
+          'edit',
+          signal,
+          async (signal) => {
+            const file = open(args.path, 'edit');
+            const before = await file.read(signal);
+            // Pi may fall back to fuzzy matching. Only exact source fragments are authorized here.
+            if (
+              args.edits.some(({ oldText }) => !before.includes(oldText.replaceAll('\r\n', '\n')))
+            )
+              throw new ChatError(409, '原文不匹配，请重新读取当前副本');
+            const tool = createEditToolDefinition(cwd, {
+              operations: {
+                ...snapshot(before),
+                writeFile: async (_path, after) => {
+                  const status = await file.replace?.({ before, after }, signal);
+                  if (status === 'conflict') throw new ChatError(409, 'Baseline changed');
+                  if (status !== 'applied') throw new ChatError(403, 'Access denied');
+                },
               },
-              name,
-            ),
-        }),
-      ];
-  if (workspace.directory?.edit || [...files.values()].some((file) => file.replace))
-    tools.push(
-      defineTool({
-        name: 'cw_edit',
-        label: '修改副本',
-        description:
-          'After cw_read, replace one exact fragment of the isolated copy. Include enough context to match once, or supply its 1-based starting line. Empty before is valid only for an empty file.',
-        parameters: Type.Object(
-          {
-            name,
-            before: Type.String(),
-            after: Type.String(),
-            line: Type.Optional(Type.Integer({ minimum: 1 })),
+            });
+            return tool
+              .execute(id, { ...args, path: `./${args.path}` }, signal, update, ctx)
+              .catch((error: unknown) => {
+                if (error instanceof ChatError || signal.aborted) throw error;
+                if (
+                  error instanceof Error &&
+                  /^(Found \d+ occurrences|edits\[|oldText must|No changes made|Could not find )/.test(
+                    error.message,
+                  )
+                )
+                  throw new ChatError(409, '请提供唯一且不重叠的原文，并确认替换前后的内容不同');
+                throw error;
+              });
           },
-          { additionalProperties: false },
+          args.path,
         ),
-        executionMode: 'sequential',
-        execute: (id, { name, ...patch }, signal) =>
-          invoke(
-            id,
-            'edit',
-            signal,
-            async (signal) => {
-              if (workspace.directory?.edit) workspace.directory.edit(name, patch);
-              else {
-                const file = files.get(name);
-                if (!file?.replace) return { error: 'denied' };
-                const result = await file.replace(patch, signal);
-                if (result !== 'applied') return { error: result };
-              }
-              return { text: 'Applied to isolated copy' };
-            },
-            name,
-          ),
-      }),
-    );
-  const check = workspace.check;
+    };
+    tools.push(defineTool(scopedEdit));
+  }
   if (check)
     tools.push(
       defineTool({
@@ -118,7 +154,10 @@ export function workspaceTools(
         parameters: Type.Object({}, { additionalProperties: false }),
         executionMode: 'sequential',
         execute: (id, _, signal) =>
-          invoke(id, 'check', signal, async (signal) => ({ text: await check(signal) })),
+          invoke(id, 'check', signal, async (signal) => ({
+            content: [{ type: 'text' as const, text: await check(signal) }],
+            details: undefined,
+          })),
       }),
     );
   return tools;

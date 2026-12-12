@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
@@ -285,7 +285,7 @@ export class ProjectFiles {
 
   private async search(
     query: string,
-    kind: 'path' | 'text',
+    kind: 'path' | 'text' | 'glob',
     signal: AbortSignal,
     source: Pick<DirectorySource, 'read' | 'list'> = this,
     start = '',
@@ -296,6 +296,7 @@ export class ProjectFiles {
     const result: SearchResult = { hits: [], skipped: 0, incomplete: false };
     const queue = [start];
     const term = query.toLowerCase();
+    const pattern = query.includes('/') ? query : `**/${query}`;
     let visited = 0;
     let bytes = 0;
     while (queue.length) {
@@ -312,8 +313,12 @@ export class ProjectFiles {
         if (directory) {
           if (skippedTrees.has(path.split('/').at(-1) ?? '')) result.skipped++;
           else queue.push(path);
-        } else if (kind === 'path') {
-          if (path.toLowerCase().includes(term)) {
+        } else if (kind !== 'text') {
+          const match =
+            kind === 'glob'
+              ? posix.matchesGlob(start ? path.slice(start.length + 1) : path, pattern)
+              : path.toLowerCase().includes(term);
+          if (match) {
             if (offset > 0) offset--;
             else result.hits.push({ path });
           }

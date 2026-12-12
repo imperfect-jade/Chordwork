@@ -194,11 +194,11 @@ test('Pi sees only the chosen file versions and produces reviewable changes with
   const { web, cli, id, dir } = await setup(t);
   const path = 'src/volume.ts';
   const calls = [
-    { tool: 'cw_list', args: {} },
-    { tool: 'cw_read', args: { name: 'src/secret.ts' } },
-    { tool: 'cw_read', args: { name: path } },
-    { tool: 'cw_edit', args: { name: path, before: '80', after: '70' } },
-    { tool: 'cw_edit', args: { name: path, before: '70', after: '60' } },
+    { tool: 'ls', args: {} },
+    { tool: 'read', args: { path: 'src/secret.ts' } },
+    { tool: 'read', args: { path: path } },
+    { tool: 'edit', args: { path: path, edits: [{ oldText: '80', newText: '70' }] } },
+    { tool: 'edit', args: { path: path, edits: [{ oldText: '70', newText: '60' }] } },
     { parts: ['等待采用'] },
     { parts: ['后续'] },
   ];
@@ -228,7 +228,7 @@ test('Pi sees only the chosen file versions and produces reviewable changes with
   assert.equal(turn.tools.find((e) => e.state === 'denied').action, 'read');
   assert.deepEqual(turn.changes, [{ path, version: original.version, text: '60' }]);
   assert.equal(turn.usage.output, 24);
-  assert.equal(mock.requests[1].body.messages.at(-1).content, JSON.stringify([path]));
+  assert.equal(mock.requests[1].body.messages.at(-1).content, path);
   assert.doesNotMatch(JSON.stringify(mock.requests), /never send this/);
   assert.equal((await cli.readFile(id, path)).text, '80');
   const [change] = (await cli.history(input.chatId)).turns[0].changes;
@@ -254,7 +254,7 @@ test('CLI creates, reads, searches and reviews Pi changes before explicitly appl
   assert.equal((await command(['files', 'search', id, 'text', '草稿'])).hits[0].path, path);
   const mock = await modelServer((_, n) =>
     n === 1
-      ? { tool: 'cw_edit', args: { name: path, before: '草稿', after: '定稿' } }
+      ? { tool: 'edit', args: { path: path, edits: [{ oldText: '草稿', newText: '定稿' }] } }
       : { parts: ['请审查'] },
   );
   t.after(() => mock.close());
@@ -276,7 +276,7 @@ test('CLI creates, reads, searches and reviews Pi changes before explicitly appl
 
 test('read-only selection and a one-request limit cannot yield a write', async (t) => {
   const { web, id } = await setup(t);
-  const mock = await modelServer(() => ({ tool: 'cw_read', args: { name: 'note.txt' } }));
+  const mock = await modelServer(() => ({ tool: 'read', args: { path: 'note.txt' } }));
   t.after(() => mock.close());
   const { baseUrl, model, apiKey } = mock.config;
   const { key } = await web.configure({ baseUrl, model, apiKey });
@@ -293,10 +293,7 @@ test('read-only selection and a one-request limit cannot yield a write', async (
   assert.equal(turn.status, 'failed');
   assert.match(turn.error, /上限/);
   assert.equal(mock.requests.length, 1);
-  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
-    'cw_list',
-    'cw_read',
-  ]);
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), ['ls', 'read']);
   assert.ok(!turn.changes?.length);
 });
 
@@ -355,8 +352,8 @@ test('same-name files retain separate permissions and only net edits survive a s
     }),
   );
   const edit = (index, before, after) => ({
-    tool: 'cw_edit',
-    args: { name: paths[index], before, after },
+    tool: 'edit',
+    args: { path: paths[index], edits: [{ oldText: before, newText: after }] },
   });
   const actions = [
     edit(0, '1', '2'),
@@ -392,8 +389,8 @@ test('an edit followed by exhausted request budget leaves no proposal in history
   const { web, cli, id } = await setup(t);
   const { path, version } = await web.saveFile(id, 'note.md', 'old', null);
   const mock = await modelServer(() => ({
-    tool: 'cw_edit',
-    args: { name: path, before: 'old', after: 'new' },
+    tool: 'edit',
+    args: { path: path, edits: [{ oldText: 'old', newText: 'new' }] },
   }));
   t.after(() => mock.close());
   const { baseUrl, model, apiKey } = mock.config;
@@ -434,11 +431,11 @@ async function directoryTurn(t, respond, folder = 'src', editable = false) {
 
 test('Pi discovers an unknown path and reads only the lines around a search hit', async (t) => {
   const responses = [
-    { tool: 'cw_list', args: {} },
-    { tool: 'cw_list', args: { path: 'src/render' } },
-    { tool: 'cw_search', args: { query: 'settings.ts', kind: 'path' } },
+    { tool: 'ls', args: {} },
+    { tool: 'ls', args: { path: 'src/render' } },
+    { tool: 'find', args: { pattern: '**/settings.ts' } },
     { tool: 'cw_search', args: { query: 'shadowSize', kind: 'text', path: 'src/render' } },
-    { tool: 'cw_read', args: { name: 'src/render/settings.ts', start: 260, count: 2 } },
+    { tool: 'read', args: { path: 'src/render/settings.ts', offset: 260, limit: 2 } },
     { parts: ['定位成功'] },
   ];
   const { dir, root, requests, run } = await directoryTurn(t, (_, n) => responses[n - 1]);
@@ -455,30 +452,19 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
     turn.tools.map((t) => t.action),
     ['list', 'list', 'search', 'search', 'read'],
   );
-  const result = (n) => JSON.parse(requests[n].body.messages.at(-1).content);
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.equal(result(1), 'render/\nsettings.ts');
+  assert.equal(result(2), 'settings.ts');
+  assert.deepEqual(result(3).split('\n').sort(), ['render/settings.ts', 'settings.ts']);
   assert.deepEqual(
-    result(1).entries.map((e) => e.path),
-    ['src/render', 'src/settings.ts'],
-  );
-  assert.deepEqual(
-    result(2).entries.map((e) => e.path),
-    ['src/render/settings.ts'],
-  );
-  assert.deepEqual(
-    result(3)
-      .hits.map((h) => h.path)
-      .sort(),
-    ['src/render/settings.ts', 'src/settings.ts'],
-  );
-  assert.deepEqual(
-    result(4).hits.map((h) => [h.path, h.line]),
+    JSON.parse(result(4)).hits.map((h) => [h.path, h.line]),
     [['src/render/settings.ts', 261]],
   );
-  assert.equal(result(5).text, '// 阴影\nconst shadowSize = 512;');
-  assert.equal(result(5).next, 262);
+  assert.ok(result(5).startsWith('// 阴影\nconst shadowSize = 512;'));
+  assert.match(result(5), /offset=262/);
   assert.doesNotMatch(JSON.stringify(requests), /not requested|outside scope|shadowSize = 123/);
   assert.equal(
-    requests[0].body.tools.some((t) => t.function.name === 'cw_edit'),
+    requests[0].body.tools.some((t) => t.function.name === 'edit'),
     false,
   );
 });
@@ -496,8 +482,8 @@ test('directory permissions restrict direct paths, nested ignore rules, private 
   ];
   const steps = [
     { tool: 'cw_search', args: { query: 'token', kind: 'text' } },
-    ...denied.map((name) => ({ tool: 'cw_read', args: { name } })),
-    { tool: 'cw_list', args: { path: 'src2' } },
+    ...denied.map((name) => ({ tool: 'read', args: { path: name } })),
+    { tool: 'ls', args: { path: 'src2' } },
     { parts: ['done'] },
   ];
   const { root, dir, run, requests, web, input } = await directoryTurn(t, (_, n) => steps[n - 1]);
@@ -526,11 +512,11 @@ test('directory permissions restrict direct paths, nested ignore rules, private 
 
 test('directory results can be paged without sending whole files or listings', async (t) => {
   const steps = [
-    { tool: 'cw_list', args: { limit: 2 } },
-    { tool: 'cw_list', args: { offset: 2, limit: 2 } },
+    { tool: 'ls', args: { limit: 2 } },
+    { tool: 'ls', args: { offset: 2, limit: 2 } },
     { tool: 'cw_search', args: { kind: 'text', query: 'match', limit: 2 } },
     { tool: 'cw_search', args: { kind: 'text', query: 'match', offset: 2, limit: 2 } },
-    { tool: 'cw_read', args: { name: 'src/c.ts' } },
+    { tool: 'read', args: { path: 'src/c.ts' } },
     { parts: ['ok'] },
   ];
   const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
@@ -539,31 +525,38 @@ test('directory results can be paged without sending whole files or listings', a
   const turn = await run();
   assert.equal(turn.status, 'completed');
   const result = (n) => JSON.parse(requests[n].body.messages.at(-1).content);
-  assert.equal(result(1).next, 2);
-  assert.deepEqual(
-    result(2).entries.map((e) => e.path),
-    ['src/c.ts'],
-  );
+  assert.match(requests[1].body.messages.at(-1).content, /a\.ts\nb\.ts/);
+  assert.doesNotMatch(requests[1].body.messages.at(-1).content, /c\.ts/);
+  assert.equal(requests[2].body.messages.at(-1).content, 'c.ts');
   assert.equal(result(3).next, 2);
   assert.deepEqual(
     result(4).hits.map((e) => e.path),
     ['src/c.ts'],
   );
-  assert.ok(result(5).next > 1);
+  assert.match(requests[5].body.messages.at(-1).content, /offset=\d+/);
   assert.doesNotMatch(JSON.stringify(requests), /END_OF_FILE/);
 });
 
 test('directory patch requires a read, rejects ambiguous matches and reuses the edited copy', async (t) => {
   const name = 'src/render.ts';
-  const args = { name, before: 'size = 512', after: 'size = 1024' };
+  const args = { path: name, edits: [{ oldText: 'size = 512', newText: 'size = 1024' }] };
   const steps = [
-    { tool: 'cw_edit', args },
-    { tool: 'cw_read', args: { name, start: 9001, count: 3 } },
-    { tool: 'cw_edit', args },
-    { tool: 'cw_edit', args: { ...args, line: 9003 } },
+    { tool: 'edit', args },
+    { tool: 'read', args: { path: name, offset: 9001, limit: 3 } },
+    { tool: 'edit', args },
+    {
+      tool: 'edit',
+      args: {
+        path: name,
+        edits: [{ oldText: '// shadow\nlet size = 512', newText: '// shadow\nlet size = 1024' }],
+      },
+    },
     { tool: 'cw_search', args: { query: 'size = 1024', kind: 'text' } },
-    { tool: 'cw_read', args: { name, start: 9001, count: 3 } },
-    { tool: 'cw_edit', args: { name, before: 'size = 1024', after: 'size = 2048' } },
+    { tool: 'read', args: { path: name, offset: 9001, limit: 3 } },
+    {
+      tool: 'edit',
+      args: { path: name, edits: [{ oldText: 'size = 1024', newText: 'size = 2048' }] },
+    },
     { parts: ['等待审查'] },
   ];
   const { dir, requests, run, cli, id } = await directoryTurn(
@@ -586,7 +579,7 @@ test('directory patch requires a read, rejects ambiguous matches and reuses the 
     [9003],
   );
   assert.equal(
-    JSON.parse(requests[6].body.messages.at(-1).content).text,
+    requests[6].body.messages.at(-1).content.split('\n\n[')[0],
     'let size = 512;\n// shadow\nlet size = 1024;',
   );
   assert.doesNotMatch(JSON.stringify(requests), /untouched/);
@@ -605,10 +598,13 @@ test('directory patch conflicts if the file changes between read and edit', asyn
   const { dir, run } = await directoryTurn(
     t,
     (_, n) => {
-      if (n === 1) return { tool: 'cw_read', args: { name } };
+      if (n === 1) return { tool: 'read', args: { path: name } };
       if (n === 2) {
         writeFileSync(join(dir, 'a.ts'), 'external\nsize=1');
-        return { tool: 'cw_edit', args: { name, before: 'size=1', after: 'size=2' } };
+        return {
+          tool: 'edit',
+          args: { path: name, edits: [{ oldText: 'size=1', newText: 'size=2' }] },
+        };
       }
       return { parts: ['已变化'] };
     },
@@ -629,7 +625,7 @@ test('selected file patch preserves surrounding lines and literal replacement sy
   const name = 'src/f.txt';
   const { web, input, run, id } = await directoryTurn(t, (_, n) =>
     n === 1
-      ? { tool: 'cw_edit', args: { name, before: 'old', after: '$& new' } }
+      ? { tool: 'edit', args: { path: name, edits: [{ oldText: 'old', newText: '$& new' }] } }
       : { parts: ['ok'] },
   );
   const { version } = await web.saveFile(id, name, 'keep\nold\nkeep\n', null);
@@ -641,8 +637,8 @@ test('selected file patch preserves surrounding lines and literal replacement sy
 test('an out-of-range directory read cannot unlock an edit', async (t) => {
   const name = 'src/module.ts';
   const steps = [
-    { tool: 'cw_read', args: { name, start: 90 } },
-    { tool: 'cw_edit', args: { name, before: 'x', after: 'y' } },
+    { tool: 'read', args: { path: name, offset: 90 } },
+    { tool: 'edit', args: { path: name, edits: [{ oldText: 'x', newText: 'y' }] } },
     { parts: ['ok'] },
   ];
   const { dir, run } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
@@ -658,10 +654,10 @@ test('an out-of-range directory read cannot unlock an edit', async (t) => {
 test('CLI exploration supports root and subdirectory scopes and forbids mixing access modes', async (t) => {
   const name = 'src/mode.ts';
   const steps = [
-    { tool: 'cw_list', args: {} },
+    { tool: 'ls', args: {} },
     { parts: ['ok'] },
-    { tool: 'cw_read', args: { name } },
-    { tool: 'cw_edit', args: { name, before: 'low', after: 'high' } },
+    { tool: 'read', args: { path: name } },
+    { tool: 'edit', args: { path: name, edits: [{ oldText: 'low', newText: 'high' }] } },
     { parts: ['ok'] },
   ];
   const { id, dir, command, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
@@ -677,4 +673,30 @@ test('CLI exploration supports root and subdirectory scopes and forbids mixing a
   await assert.rejects(command([...send, '--explore', 'src', '--edit', name]), /混用/);
   await assert.rejects(command([...send, '--explore', 'src', '--edit-dir', '.']), /混用/);
   assert.equal(requests.length, 5);
+});
+
+test('Pi applies a batch to one snapshot and rejects overlapping and fuzzy edits atomically', async (t) => {
+  const path = 'src/options.ts';
+  const edit = (...changes) => ({
+    tool: 'edit',
+    args: { path, edits: changes.map(([oldText, newText]) => ({ oldText, newText })) },
+  });
+  const steps = [
+    { tool: 'read', args: { path } },
+    edit(['one', 'two'], ['two', 'three']),
+    edit(['two', 'X'], ['two three', 'Y']),
+    edit(['two three  ', 'bad']),
+    { tool: 'read', args: { path } },
+    { parts: ['ok'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
+  writeFileSync(join(dir, 'options.ts'), 'one two');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'completed', 'conflict', 'conflict', 'completed'],
+  );
+  assert.equal(requests[5].body.messages.at(-1).content, 'two three');
+  assert.equal(turn.changes[0].text, 'two three');
+  assert.equal(readFileSync(join(dir, 'options.ts'), 'utf8'), 'one two');
 });

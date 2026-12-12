@@ -8,9 +8,9 @@ const after = '{"volume":60}';
 let copy = before;
 const oldSave = { volume: 35 };
 const replies = [
-  { tool: 'cw_list', args: {} },
-  { tool: 'cw_read', args: { name } },
-  { tool: 'cw_edit', args: { name, before, after } },
+  { tool: 'ls', args: {} },
+  { tool: 'read', args: { path: name } },
+  { tool: 'edit', args: { path: name, edits: [{ oldText: before, newText: after }] } },
   { tool: 'cw_check', args: {} },
   { parts: ['已验证新存档的默认音量为 60%，', '旧存档音量保持在 35%。'] },
 ];

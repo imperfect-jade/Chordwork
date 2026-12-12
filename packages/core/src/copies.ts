@@ -1,7 +1,6 @@
 import type { FileAccess, FileChange, TextFile } from '@chordwork/contracts';
 import { ChatError } from './error.js';
-import { readSlice } from './lines.js';
-import type { DirectorySource, TaskWorkspace, TextEdit, WorkspaceFile } from './workspace.js';
+import type { DirectorySource, TaskWorkspace, WorkspaceFile } from './workspace.js';
 
 export interface FileTask {
   workspace: TaskWorkspace;
@@ -12,29 +11,10 @@ export interface FileTask {
 const encoder = new TextEncoder();
 const bytes = (text: string) => encoder.encode(text).length;
 
-// Match an exact fragment once. A line narrows the possible starting positions only.
-function patchText(text: string, patch: TextEdit) {
-  const before = patch.before.replaceAll('\r\n', '\n');
-  const after = patch.after.replaceAll('\r\n', '\n');
-  if (/[\uD800-\uDFFF\0\r]/u.test(after)) throw new ChatError(400, '替换内容必须是有效文本');
-  if (!before && !text && (patch.line ?? 1) === 1) return after;
-  if (!before) throw new ChatError(409, '请提供要替换的原文，插入内容时带上相邻文本');
-  let start = 0;
-  let end = text.length;
-  if (patch.line !== undefined) {
-    for (let i = 1; i < patch.line; i++) {
-      start = text.indexOf('\n', start) + 1;
-      if (!start) throw new ChatError(409, '指定行不存在，请重新读取');
-    }
-    const newline = text.indexOf('\n', start);
-    if (newline !== -1) end = newline;
-  }
-  const at = text.indexOf(before, start);
-  if (at < 0 || at > end) throw new ChatError(409, '原文不匹配，请重新读取当前副本');
-  const duplicate = text.indexOf(before, at + 1);
-  if (duplicate !== -1 && duplicate <= end)
-    throw new ChatError(409, '原文不唯一，请指定起始行或提供更多相邻文本');
-  return text.slice(0, at) + after + text.slice(at + before.length);
+function checkedText(text: string) {
+  const normalized = text.replaceAll('\r\n', '\n');
+  if (/[\uD800-\uDFFF\0\r]/u.test(normalized)) throw new ChatError(400, '替换内容必须是有效文本');
+  return normalized;
 }
 
 export function prepareDirectory(
@@ -56,32 +36,42 @@ export function prepareDirectory(
     list: source.list,
     search: (path, query, kind, signal, offset, limit) =>
       source.search(path, query, kind, signal, offset, limit, current),
-    read(path, start, count, column) {
-      const file = current(source.read(path));
-      const part = readSlice(file.text, start, count, column);
-      observed.set(path, file.version);
-      return part;
+    editable,
+    open(path, mode) {
+      if (mode === 'edit' && (!editable || !observed.has(path)))
+        throw new ChatError(403, '请先使用 read 读取要修改的文件');
+      const file = source.read(path);
+      const { version } = file;
+      const snapshot = current(file).text;
+      if (mode === 'read')
+        return {
+          read: async () => snapshot,
+          confirmRead: () => observed.set(path, version),
+        };
+      if (observed.get(path) !== version) throw new ChatError(409, '磁盘文件已变化，请重新读取');
+      if (file.eol === 'mixed') throw new ChatError(403, '混合换行文件为只读');
+      return {
+        read: async () => snapshot,
+        async replace({ before, after }, signal) {
+          signal.throwIfAborted();
+          const latest = current(source.read(path));
+          if (latest.version !== version || latest.text !== before) return 'conflict';
+          const text = checkedText(after);
+          if (text === file.text) {
+            changes.delete(path);
+            return 'applied';
+          }
+          if (!changes.has(path) && changes.size >= 8)
+            throw new ChatError(403, '本轮最多修改 8 份文件');
+          const size =
+            bytes(file.eol === 'CRLF' ? text.replaceAll('\n', '\r\n') : text) + (file.bom ? 3 : 0);
+          if (size > 1024 * 1024) throw new ChatError(403, '修改后单个文件超过 1 MiB');
+          changes.set(path, { path, version, text });
+          return 'applied';
+        },
+      };
     },
   };
-  if (editable)
-    directory.edit = (path, patch) => {
-      const version = observed.get(path);
-      if (!version) throw new ChatError(403, '请先使用 cw_read 读取要修改的文件');
-      const file = source.read(path);
-      if (file.version !== version) throw new ChatError(409, '磁盘文件已变化，请重新读取');
-      if (file.eol === 'mixed') throw new ChatError(403, '混合换行文件为只读');
-      const text = patchText(current(file).text, patch);
-      if (text === file.text) {
-        changes.delete(path);
-        return;
-      }
-      if (!changes.has(path) && changes.size >= 8)
-        throw new ChatError(403, '本轮最多修改 8 份文件');
-      const size =
-        bytes(file.eol === 'CRLF' ? text.replaceAll('\n', '\r\n') : text) + (file.bom ? 3 : 0);
-      if (size > 1024 * 1024) throw new ChatError(403, '修改后单个文件超过 1 MiB');
-      changes.set(path, { path, version, text });
-    };
   return {
     workspace: { files: new Map(), directory },
     maxRequests,
@@ -110,7 +100,8 @@ export function prepareCopies(access: FileAccess, read: (path: string) => TextFi
     if (editable)
       copy.replace = async (patch, signal) => {
         signal.throwIfAborted();
-        const next = patchText(text, patch);
+        if (text !== patch.before) return 'conflict';
+        const next = checkedText(patch.after);
         const nextSize = size - bytes(text) + bytes(next);
         if (nextSize > limit) return 'denied';
         text = next;

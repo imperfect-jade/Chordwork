@@ -10,10 +10,10 @@ import { modelServer } from './support/model.mjs';
 const name = '游戏设置.json';
 const defaults = (volume) => JSON.stringify({ volume });
 const edit = (from, to) => ({
-  tool: 'cw_edit',
-  args: { name, before: defaults(from), after: defaults(to) },
+  tool: 'edit',
+  args: { path: name, edits: [{ oldText: defaults(from), newText: defaults(to) }] },
 });
-const read = { tool: 'cw_read', args: { name } };
+const read = { tool: 'read', args: { path: name } };
 const check = { tool: 'cw_check', args: {} };
 
 async function game(t, replies, { allow = true, limit = replies.length } = {}) {
@@ -64,7 +64,7 @@ async function game(t, replies, { allow = true, limit = replies.length } = {}) {
 
 test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the same session', async (t) => {
   const { run, events, requests, load, writes, workspace } = await game(t, [
-    { tool: 'cw_list', args: {} },
+    { tool: 'ls', args: {} },
     read,
     edit(80, 60),
     check,
@@ -78,11 +78,11 @@ test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the
   assert.equal(await load(), defaults(60));
   assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
     'cw_check',
-    'cw_edit',
-    'cw_list',
-    'cw_read',
+    'edit',
+    'ls',
+    'read',
   ]);
-  assert.equal(requests[1].body.messages.at(-1).content, JSON.stringify([name]));
+  assert.equal(requests[1].body.messages.at(-1).content, name);
   assert.equal(requests[2].body.messages.at(-1).content, defaults(80));
   assert.deepEqual(JSON.parse(requests[4].body.messages.at(-1).content), {
     fresh: { volume: 60 },
@@ -106,7 +106,7 @@ test('T24 denied writes and unrecognized file IDs have no side effects', async (
     t,
     [
       edit(80, 60),
-      { tool: 'cw_read', args: { name: '../old.json' } },
+      { tool: 'read', args: { path: '../old.json' } },
       { parts: ['没有权限'] },
       read,
       { parts: ['仍是 80%'] },
@@ -128,7 +128,11 @@ test('obsolete edits are rejected, errors are sanitized and tool returns require
     [edit(60, 50), read, { parts: ['检查失败'] }],
     { limit: 3 },
   );
-  workspace.files.get(name).read = async () => {
+  const file = workspace.files.get(name);
+  const load = file.read;
+  let reads = 0;
+  file.read = async () => {
+    if (++reads === 1) return load();
     throw new Error('private diagnostic');
   };
   await run('修改音量');
@@ -159,10 +163,7 @@ test('T26 read-only sessions cannot invoke editing tools even if the model reque
   t.after(() => session.close());
   const events = [];
   await session.run('尝试修改', (e) => events.push(e));
-  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
-    'cw_list',
-    'cw_read',
-  ]);
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), ['ls', 'read']);
   assert.ok(!events.some((e) => e.action === 'edit'));
   assert.match(mock.requests[1].body.messages.at(-1).content, /not found|unknown|not available/i);
 });

@@ -33,15 +33,16 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   let pending: Promise<TurnResult> | undefined;
   let closed = false;
   const connection = await connect(config, () => current?.reserve(budget) ?? false);
+  // Give Pi a virtual cwd. Tools access the host only through scoped operations.
+  const cwd = '/chordwork';
   const customTools = options.workspace
     ? workspaceTools(
+        cwd,
         options.workspace,
         (event) => current?.emit(event),
         () => !!current && !current.cancelled && !current.failure,
       )
     : [];
-  // Pi includes its cwd in the system message. No real user path or native file access.
-  const cwd = '/chordwork';
   const sessionManager = SessionManager.inMemory(cwd);
   // Rebuild text roles only. Do not re-execute tools, restore failed turns or charge old usage.
   for (const { input, answer } of options.history ?? []) {

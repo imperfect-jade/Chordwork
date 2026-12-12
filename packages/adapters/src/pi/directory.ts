@@ -1,130 +1,140 @@
-import type { DirectoryWorkspace, ToolEvent } from '@chordwork/core';
-import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { basename, resolve } from 'node:path';
+import {
+  ChatError,
+  type DirectoryWorkspace,
+  type ToolEvent,
+  type WorkspaceFile,
+} from '@chordwork/core';
+import {
+  createFindToolDefinition,
+  createLsToolDefinition,
+  defineTool,
+  type ToolDefinition,
+} from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
-export type Invoke = (
+export type Invoke = <T>(
   id: string,
   action: ToolEvent['action'],
   signal: AbortSignal | undefined,
-  run: (signal: AbortSignal) => Promise<{ text: string } | { error: 'denied' | 'conflict' }>,
+  run: (signal: AbortSignal) => Promise<T>,
   name?: string,
-) => Promise<{ content: { type: 'text'; text: string }[]; details: undefined }>;
+) => Promise<T>;
 
-const folder = Type.Optional(
-  Type.String({
-    maxLength: 4096,
-    description: 'Project-relative directory. Omit to start at the authorized root.',
-  }),
+const offset = Type.Optional(
+  Type.Integer({ minimum: 0, description: 'Zero-based result offset.' }),
 );
-const page = {
-  offset: Type.Optional(
-    Type.Integer({
-      minimum: 0,
-      description: 'Zero-based result offset. Use next from the previous response.',
-    }),
-  ),
-  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
-};
-const name = Type.String({
-  minLength: 1,
-  maxLength: 4096,
-  description: 'Exact project-relative file path as returned by cw_list or cw_search.',
-});
-const positive = Type.Integer({ minimum: 1 });
-function json(value: unknown) {
-  return { text: JSON.stringify(value) };
-}
-
-export function directoryTools(source: DirectoryWorkspace, invoke: Invoke): ToolDefinition[] {
-  function resolve(path?: string) {
-    return !path || path === '.' ? source.path : path;
+export function directoryTools(
+  cwd: string,
+  source: DirectoryWorkspace | undefined,
+  files: ReadonlyMap<string, WorkspaceFile>,
+  invoke: Invoke,
+): ToolDefinition[] {
+  function folder(path?: string) {
+    return !path || path === '.' ? (source?.path ?? '') : path;
   }
-  return [
-    defineTool({
-      name: 'cw_list',
-      label: '浏览目录',
-      description:
-        'List one directory. Returns project-relative paths, directory flags and optional next offset.',
-      parameters: Type.Object({ path: folder, ...page }, { additionalProperties: false }),
-      execute: (id, { path, offset = 0, limit = 50 }, signal) =>
-        invoke(
-          id,
-          'list',
-          signal,
-          async () => {
-            const { entries, skipped } = await source.list(resolve(path));
-            const end = offset + limit;
-            return json({
-              entries: entries.slice(offset, end),
-              skipped,
-              next: end < entries.length ? end : undefined,
-            });
-          },
-          resolve(path),
-        ),
-    }),
-    defineTool({
-      name: 'cw_search',
-      label: '搜索项目',
-      description:
-        'Recursively find a case-insensitive literal in file paths (path) or file content (text). For incomplete scans narrow the directory or query.',
-      parameters: Type.Object(
-        {
-          query: Type.String({ minLength: 1, maxLength: 256 }),
-          kind: Type.Union([Type.Literal('path'), Type.Literal('text')]),
-          path: folder,
-          ...page,
+  const ls = createLsToolDefinition(cwd);
+  const list = defineTool({
+    ...ls,
+    description:
+      'List the authorized folder or selected file IDs. Directory entries are relative to the listed folder. Use offset to continue.',
+    parameters: Type.Object({ ...ls.parameters.properties, offset }),
+    execute: (id, { path, offset = 0, limit }, signal, update, ctx) =>
+      invoke(
+        id,
+        'list',
+        signal,
+        async (signal) => {
+          const root = folder(path);
+          if (!source && root) throw new ChatError(403, 'Access denied');
+          const dirs = new Set<string>();
+          const names = source
+            ? (await source.list(root)).entries.map((entry) => {
+                const name = basename(entry.path);
+                if (entry.directory) dirs.add(name);
+                return name;
+              })
+            : [...files.keys()];
+          // Pi sorts after readdir. An offset needs the same order before slicing.
+          if (offset) names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+          const tool = createLsToolDefinition(cwd, {
+            operations: {
+              exists: async () => true,
+              stat: async (path) => ({
+                isDirectory: () => path === resolve(cwd) || dirs.has(basename(path)),
+              }),
+              readdir: async () => names.slice(offset),
+            },
+          });
+          return tool.execute(id, { path: '.', limit: limit ?? 50 }, signal, update, ctx);
         },
-        { additionalProperties: false },
+        folder(path),
       ),
-      execute: (id, { path, query, kind, offset = 0, limit = 20 }, signal) =>
-        invoke(
-          id,
-          'search',
-          signal,
-          async (signal) => {
-            const result = await source.search(
-              resolve(path),
-              query,
-              kind,
-              signal,
-              offset,
-              limit + 1,
-            );
-            const more = result.hits.length > limit;
-            return json({
-              ...result,
-              hits: result.hits.slice(0, limit),
-              next: more ? offset + limit : undefined,
-            });
-          },
-          resolve(path),
-        ),
-    }),
-    defineTool({
-      name: 'cw_read',
-      label: '分段读取',
-      description:
-        'Read UTF-8 text. start is a 1-based line, count defaults to 100. Continue at next (and nextColumn as column for very long lines).',
-      parameters: Type.Object(
-        {
-          name,
-          start: Type.Optional(positive),
-          count: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
-          column: Type.Optional(positive),
+  });
+  if (!source) return [list];
+  const find = createFindToolDefinition(cwd);
+  const scopedFind: typeof find = {
+    ...find,
+    execute: (id, args, signal, update, ctx) =>
+      invoke(
+        id,
+        'search',
+        signal,
+        async (signal) => {
+          const root = folder(args.path);
+          if (!args.pattern || args.pattern.length > 256)
+            throw new ChatError(400, '文件匹配模式须为 1 至 256 个字符');
+          let incomplete = false;
+          const tool = createFindToolDefinition(cwd, {
+            operations: {
+              exists: async () => true,
+              glob: async (pattern, _path, { limit }) => {
+                const result = await source.search(root, pattern, 'glob', signal, 0, limit);
+                incomplete = result.incomplete && result.hits.length < limit;
+                return result.hits.map(({ path }) => (root ? path.slice(root.length + 1) : path));
+              },
+            },
+          });
+          const result = await tool.execute(id, { ...args, path: '.' }, signal, update, ctx);
+          if (incomplete)
+            result.content.push({ type: 'text', text: 'Search incomplete. Narrow the directory.' });
+          return result;
         },
-        { additionalProperties: false },
+        folder(args.path),
       ),
-      execute: (id, { name, start = 1, count = 100, column = 1 }, signal) =>
-        invoke(
-          id,
-          'read',
-          signal,
-          async () => {
-            return json(source.read(name, start, count, column));
-          },
-          name,
-        ),
-    }),
-  ];
+  };
+  // Pi grep launches ripgrep on disk and cannot see the task's unapproved changes.
+  const search = defineTool({
+    name: 'cw_search',
+    label: '搜索项目',
+    description:
+      'Search authorized copies for a case-insensitive literal. Results use project-relative paths. Continue with next as offset. Narrow the directory if incomplete.',
+    parameters: Type.Object(
+      {
+        query: Type.String({ minLength: 1, maxLength: 256 }),
+        kind: Type.Union([Type.Literal('path'), Type.Literal('text')]),
+        path: Type.Optional(Type.String({ maxLength: 4096 })),
+        offset,
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+      },
+      { additionalProperties: false },
+    ),
+    execute: (id, { path, query, kind, offset = 0, limit = 20 }, signal) =>
+      invoke(
+        id,
+        'search',
+        signal,
+        async (signal) => {
+          const result = await source.search(folder(path), query, kind, signal, offset, limit + 1);
+          const text = JSON.stringify({
+            ...result,
+            hits: result.hits.slice(0, limit),
+            next: result.hits.length > limit ? offset + limit : undefined,
+          });
+          return { content: [{ type: 'text' as const, text }], details: undefined };
+        },
+        folder(path),
+      ),
+  });
+  return [list, defineTool(scopedFind), search];
 }

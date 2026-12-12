@@ -1,5 +1,4 @@
 import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
-import type { readSlice } from './lines.js';
 
 /** The host restricts every operation to a single project subtree. No disk writes. */
 export interface DirectorySource {
@@ -9,7 +8,7 @@ export interface DirectorySource {
   search(
     path: string,
     query: string,
-    kind: 'path' | 'text',
+    kind: 'path' | 'text' | 'glob',
     signal: AbortSignal,
     offset: number,
     limit: number,
@@ -17,10 +16,10 @@ export interface DirectorySource {
   ): Promise<SearchResult>;
 }
 
-export interface TextEdit {
+/** Full snapshots. The Harness computes the patch before submitting it to the host. */
+export interface FileReplacement {
   before: string;
   after: string;
-  line?: number | undefined;
 }
 
 export interface ProjectSource {
@@ -28,15 +27,19 @@ export interface ProjectSource {
   forAgent(path: string): DirectorySource;
 }
 
-/** An explicitly selected file copy. */
+/** A single authorized snapshot. A failed or out-of-range read cannot authorize editing. */
 export interface WorkspaceFile {
   read(signal: AbortSignal): Promise<string>;
+  confirmRead?(): void;
   /** Host checks authorization and the current baseline immediately before applying a change. */
-  replace?(change: TextEdit, signal: AbortSignal): Promise<'applied' | 'denied' | 'conflict'>;
+  replace?(
+    change: FileReplacement,
+    signal: AbortSignal,
+  ): Promise<'applied' | 'denied' | 'conflict'>;
 }
 export interface DirectoryWorkspace extends Pick<DirectorySource, 'path' | 'list' | 'search'> {
-  read(path: string, start: number, count: number, column: number): ReturnType<typeof readSlice>;
-  edit?(name: string, patch: TextEdit): void;
+  editable: boolean;
+  open(path: string, mode: 'read' | 'edit'): WorkspaceFile;
 }
 export interface TaskWorkspace {
   files: ReadonlyMap<string, WorkspaceFile>;
