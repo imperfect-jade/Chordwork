@@ -2,16 +2,21 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress } from '@chordwork/client';
+import { flags, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
   status | pair | models | list
+  projects | projects show <项目 ID>
+  projects add <名称> <工作文件夹绝对路径> [--create] [--move 对话ID]
+  projects move <独立对话 ID> <项目 ID>
+  projects discuss <项目 ID> <工作流名称> [--model 连接ID]
   services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
-  send <new 或对话 ID> "消息" [--model 连接 ID]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID]
   chat [对话 ID]   交互对话
 
 脚本命令可在最后追加 --json。交互终端不带参数时进入对话。`;
@@ -22,17 +27,18 @@ async function main() {
   if (!args.length && tty) args.push('chat');
   const json = args.at(-1) === '--json';
   if (json) args.pop();
-  const [command, id, input, flag, key] = args;
+  const [command, id, input, ...rest] = args;
   if (!command || command === '-h' || command === '--help') {
     console.log(usage);
     return;
   }
   const valid =
     command === 'services' ||
+    command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
     (['history', 'cancel'].includes(command) && args.length === 2) ||
     (command === 'chat' && !json && args.length <= 2) ||
-    (command === 'send' && (args.length === 3 || (args.length === 5 && flag === '--model')));
+    (command === 'send' && args.length >= 3);
   if (!valid) {
     console.error(usage);
     process.exitCode = 2;
@@ -53,6 +59,11 @@ async function main() {
     },
   );
   const client = new ChatClient(origin, token);
+  if (command === 'projects') {
+    const result = await projectCommand(client, args.slice(1), json);
+    console.log(json ? result : clean(result));
+    return;
+  }
   if (command === 'services') return manage(client, args.slice(1), json);
   if (command === 'pair') {
     const code = await client.pairingCode();
@@ -71,7 +82,16 @@ async function main() {
     const result = await client.cancel(id, turn.id);
     console.log(json ? JSON.stringify(result) : result.status);
   } else if (command === 'send' && id && input) {
-    const turn = await exchange(client, id, input, key, json);
+    const options = flags(rest, ['--model', '--project']);
+    const turn = await exchange(
+      client,
+      id,
+      input,
+      options.get('--model'),
+      json,
+      undefined,
+      options.get('--project'),
+    );
     if (json) console.log(JSON.stringify(turn));
     if (turn.status !== 'completed') process.exitCode = 1;
   } else if (command === 'chat' && tty) {

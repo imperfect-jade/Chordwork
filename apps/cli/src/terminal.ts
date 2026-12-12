@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
-import type { ChatClient, ChatIndex, History, Turn } from '@chordwork/client';
+import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
+import { describe, discuss, getProject, projectCommand } from './projects.js';
 
 export function clean(text: string) {
   return Array.from(stripVTControlCharacters(text))
@@ -17,8 +18,12 @@ export function printHistory(data: History) {
 }
 export function printIndex(index: ChatIndex, command: 'list' | 'models') {
   if (command === 'list') {
-    for (const c of index.chats)
-      console.log(clean(`${c.id}  ${c.running ? '●' : ' '} ${c.title} · ${c.model.name}`));
+    for (const c of index.chats) {
+      const scope = c.projectId ? `${c.workflow ? '工作流讨论' : '项目'} ${c.projectId}` : '独立';
+      console.log(
+        clean(`${c.id}  ${c.running ? '●' : ' '} ${c.title} · ${c.model.name} · ${scope}`),
+      );
+    }
     if (!index.chats.length) console.log('暂无对话');
   } else {
     for (const m of index.models)
@@ -34,10 +39,13 @@ export async function exchange(
   key: string | undefined,
   json: boolean,
   signal?: AbortSignal,
+  projectId?: string | null,
 ): Promise<Turn> {
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
   if (id !== 'new' && !chat) throw new Error('找不到对话');
+  if (chat && projectId !== undefined && projectId !== (chat.projectId ?? null))
+    throw new Error('项目与对话归属不一致，请重新打开对话');
   const modelKey =
     key ?? chat?.model.key ?? (index.models.length === 1 ? index.models[0]?.key : undefined);
   if (!modelKey || !index.models.some((m) => m.key === modelKey))
@@ -48,7 +56,7 @@ export async function exchange(
     chatId,
     input,
     modelKey,
-    projectId: chat?.projectId,
+    projectId: chat?.projectId ?? projectId ?? undefined,
     version: chat?.version ?? 0,
   };
   let printed = '';
@@ -95,6 +103,16 @@ export async function interactive(client: ChatClient, initial: string) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   let id = initial;
   let selected: string | undefined;
+  let project: Project | undefined;
+  let workflow = '';
+  async function openChat(chatId: string) {
+    const data = await client.history(chatId);
+    project = data.chat.projectId ? await getProject(client, data.chat.projectId) : undefined;
+    id = data.chat.id;
+    workflow = data.chat.workflow ? data.chat.title : '';
+    selected = data.chat.model.key;
+    printHistory(data);
+  }
   let active: AbortController | undefined;
   rl.on('SIGINT', () => {
     if (active) active.abort();
@@ -104,18 +122,47 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log(
       'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
-    if (id !== 'new') printHistory(await client.history(id));
+    console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
+    if (id !== 'new') await openChat(id);
     else printIndex(await client.index(), 'models');
     for (;;) {
-      const line = (await rl.question('\n你  ').catch(() => '/exit')).trim();
+      const label = [project?.name ?? '独立对话', workflow, '你'].filter(Boolean).join(' › ');
+      const line = (await rl.question(clean(`\n${label}  `)).catch(() => '/exit')).trim();
       if (!line) continue;
       if (line === '/exit') break;
       try {
         if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
+        } else if (line === '/projects') {
+          console.log(clean(await projectCommand(client, [], false)));
+        } else if (line.startsWith('/project ')) {
+          const target = await getProject(client, line.slice(9).trim());
+          const index = await client.index();
+          project = target;
+          workflow = '';
+          selected = undefined;
+          id = 'new';
+          console.log(clean(describe(target)));
+          printIndex(
+            { ...index, chats: index.chats.filter((c) => c.projectId === target.id) },
+            'list',
+          );
+        } else if (line.startsWith('/move ')) {
+          if (id === 'new' || project) throw new Error('请先打开一段独立对话');
+          const target = await getProject(client, line.slice(6).trim());
+          await client.transfer(id, target.id);
+          project = target;
+          console.log(clean(`已转入 ${target.name}`));
+        } else if (line.startsWith('/workflow ')) {
+          if (!project) throw new Error('请使用 /project 选择项目');
+          const chat = await discuss(client, project.id, line.slice(10).trim(), selected);
+          await openChat(chat.id);
+          console.log('已创建工作流，当前仅讨论需求');
         } else if (line === '/new') {
           id = 'new';
+          project = undefined;
+          workflow = '';
           selected = undefined;
           console.log('新对话');
         } else if (line === '/list' || line === '/models')
@@ -124,16 +171,24 @@ export async function interactive(client: ChatClient, initial: string) {
           const model = (await client.index()).models.find((m) => m.key === line.slice(7).trim());
           if (!model) throw new Error('连接 ID 无效');
           selected = model.key;
+          workflow = '';
           id = 'new';
           console.log(clean(`新对话 · ${model.name}`));
         } else if (line.startsWith('/open ') || line === '/history') {
-          const data = await client.history(line === '/history' ? id : line.slice(6).trim());
-          id = data.chat.id;
-          selected = undefined;
-          printHistory(data);
+          await openChat(line === '/history' ? id : line.slice(6).trim());
+        } else if (/^\/(projects?|move|workflow|open|model)(\s|$)/u.test(line)) {
+          throw new Error('请检查命令参数');
         } else {
           active = new AbortController();
-          const turn = await exchange(client, id, line, selected, false, active.signal);
+          const turn = await exchange(
+            client,
+            id,
+            line,
+            selected,
+            false,
+            active.signal,
+            project?.id ?? null,
+          );
           id = turn.chatId;
         }
       } catch (error) {

@@ -171,4 +171,31 @@ test('terminal sends and resumes an authenticated browser conversation with JSON
   assert.equal(second.stdout.trim(), 'Pi  你好终端');
   assert.equal(JSON.parse((await run('history', chatId, '--json')).stdout).turns.length, 2);
   assert.equal(mock.requests.length, 2);
+  const script = async (...args) => JSON.parse((await run(...args, '--json')).stdout);
+  const project = await script(
+    'projects',
+    'add',
+    '图形学',
+    join(root, '新 项目'),
+    '--create',
+    '--move',
+    chatId,
+  );
+  assert.equal((await service.web.history(chatId)).chat.projectId, project.id);
+  assert.deepEqual(await script('projects'), [project]);
+  const key = (await service.web.index()).models[0].key;
+  const discussion = await script('projects', 'discuss', project.id, '游戏开发', '--model', key);
+  assert.equal((await service.web.history(discussion.id)).chat.workflow.stage, 'discussion');
+  assert.equal(mock.requests.length, 2);
+  const next = await script('send', 'new', '普通对话', '--project', project.id, '--model', key);
+  const other = await script('send', 'new', '独立');
+  assert.equal((await service.web.history(other.chatId)).chat.projectId, undefined);
+  await script('projects', 'move', other.chatId, project.id);
+  const group = await script('projects', 'show', project.id);
+  assert.equal(group.chats.length, 4);
+  assert.ok(group.chats.some((c) => c.id === next.chatId && c.projectId === project.id));
+  await script('send', discussion.id, '讨论');
+  assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /需求讨论/);
+  await assert.rejects(run('send', 'new', '误发', '--project'), { stdout: '' });
+  assert.equal(mock.requests.length, 5);
 });
