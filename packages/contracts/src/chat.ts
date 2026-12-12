@@ -27,6 +27,8 @@ export const sendSchema = z.strictObject({
   projectId: id.optional(),
   version: count,
   modelKey: key,
+  permission: permissionSchema.optional(),
+  initialPermission: permissionSchema.optional(),
   files: fileAccessSchema.optional(),
   input: z.string().trim().min(1).max(8000),
 });
@@ -51,6 +53,8 @@ export const turnSchema = z.object({
   answer: z.string(),
   created: count,
   omitted: count,
+  permission: permissionSchema.optional(),
+  initialPermission: permissionSchema.optional(),
   files: fileAccessSchema.optional(),
   tools: z.array(toolRecordSchema).optional(),
   changes: z.array(fileChangeSchema).optional(),
@@ -64,6 +68,7 @@ export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('models') }),
   z.object({ type: z.literal('projects') }),
+  z.object({ type: z.literal('edit-undone'), chatId: id, turnId: id, path: z.string() }),
   z.object({ type: z.literal('turn'), chat: chatSchema, turn: turnSchema }),
 ]);
 export type ModelInfo = z.infer<typeof modelSchema>;

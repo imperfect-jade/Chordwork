@@ -26,12 +26,13 @@ import { explain } from './useChat.js';
 interface Props {
   client: ChatClient;
   project: Project;
+  writable: boolean;
   access: FileAccess | undefined;
   select: ((files: FileAccess) => void) | undefined;
   close: () => void;
 }
 
-export default function Files({ client, project, access, select, close }: Props) {
+export default function Files({ client, project, access, select, close, writable }: Props) {
   const id = project.id;
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -135,14 +136,6 @@ export default function Files({ client, project, access, select, close }: Props)
     if (!file || !select || dirty) return;
     if (access?.directory && !window.confirm('改为只授权当前文件，移除本轮目录授权？')) return;
     const entries = access?.entries.filter((e) => e.path !== file.path) ?? [];
-    if (entries.length >= 8) {
-      setError('每轮最多选择 8 个文件，请先在输入框移除部分文件');
-      return;
-    }
-    if (new TextEncoder().encode(file.text).length > 65536) {
-      setError('所选文件超过本轮 64 KiB 限制');
-      return;
-    }
     entries.push({ path: file.path, version: file.version, editable });
     setError('');
     select({ entries, maxRequests: access?.maxRequests ?? 6 });
@@ -404,7 +397,7 @@ export default function Files({ client, project, access, select, close }: Props)
                 {selected &&
                   (selected.version === file.version
                     ? selected.editable
-                      ? ' · 已选改副本'
+                      ? ' · 已选可写'
                       : ' · 已选只读'
                     : ' · 版本已变，请重新选择')}
               </small>
@@ -421,10 +414,10 @@ export default function Files({ client, project, access, select, close }: Props)
                   <button
                     className="outline"
                     type="button"
-                    disabled={busy || dirty || mixed}
+                    disabled={!writable || busy || dirty || mixed}
                     onClick={() => attach(true)}
                   >
-                    本轮可改副本
+                    本轮可写
                   </button>
                 </>
               )}
@@ -456,7 +449,7 @@ export default function Files({ client, project, access, select, close }: Props)
             <small>
               {dirty
                 ? '请先保存或放弃当前编辑。'
-                : '模型可读取此目录和子目录，跳过隐藏项和忽略项。可改副本时允许提议新建或修改文件，采用后才写入。'}
+                : '仅本轮限制到此目录与子目录。跳过隐藏项和忽略项。可写时直接修改磁盘文件。'}
             </small>
           </div>
           <button
@@ -470,10 +463,10 @@ export default function Files({ client, project, access, select, close }: Props)
           <button
             className="solid"
             type="button"
-            disabled={busy || dirty || !listing}
+            disabled={!writable || busy || dirty || !listing}
             onClick={() => explore(true)}
           >
-            探索并改副本
+            允许读写
           </button>
         </div>
       )}

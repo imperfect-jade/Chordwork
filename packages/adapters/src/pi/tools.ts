@@ -124,7 +124,7 @@ export function workspaceTools(
             if (
               args.edits.some(({ oldText }) => !before.includes(oldText.replaceAll('\r\n', '\n')))
             )
-              throw new ChatError(409, '原文不匹配，请重新读取当前副本');
+              throw new ChatError(409, '原文不匹配，请重新读取当前文件');
             const tool = createEditToolDefinition(cwd, {
               operations: {
                 ...snapshot(before),
@@ -153,8 +153,8 @@ export function workspaceTools(
       ...write,
       executionMode: 'sequential',
       description: directory
-        ? 'Propose a new UTF-8 file in an existing authorized directory, or a complete rewrite after read. Use a project-relative path. Only the user can apply it to disk.'
-        : 'Propose a complete rewrite of a selected editable copy. No new files.',
+        ? 'Create a UTF-8 file in an existing authorized directory, or rewrite an existing file after read. Use a project-relative path.'
+        : 'Rewrite a selected editable file. No new files.',
       execute: (id, args, signal, update, ctx) =>
         invoke(
           id,
@@ -165,7 +165,7 @@ export function workspaceTools(
             const before = await file.read(signal);
             const tool = createWriteToolDefinition(cwd, {
               operations: {
-                // The host already verified the parent. Proposals never create directories.
+                // The host already verified the parent. Only the user creates directories.
                 mkdir: async () => {},
                 writeFile: writer(file, before, signal),
               },

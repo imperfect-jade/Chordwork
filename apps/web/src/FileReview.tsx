@@ -16,7 +16,109 @@ function firstDifference(a: string, b: string) {
   return line;
 }
 
-export default function FileReview({ client, projectId, change, close }: Props) {
+export default function FileReview(props: Props) {
+  const { change } = props;
+  if (change.applied)
+    return (
+      <Diff
+        key={change.applied.turnId + change.applied.version}
+        {...props}
+        turnId={change.applied.turnId}
+      />
+    );
+  return <LegacyReview {...props} change={change} />;
+}
+
+function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
+  const [patch, setPatch] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [undone, setUndone] = useState(change.applied?.undone ?? false);
+  useEffect(() => {
+    let active = true;
+    void client
+      .diffFile(turnId, change.path)
+      .then((value) => {
+        if (active) setPatch(value);
+      })
+      .catch((e) => {
+        if (active) setError(explain(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, turnId, change.path]);
+  async function undo() {
+    if (!change.applied) return;
+    if (change.version === null && !window.confirm(`撤销新建将删除 ${change.path}，是否继续？`))
+      return;
+    setBusy(true);
+    try {
+      await client.undoFile(turnId, change.path, change.applied.version);
+      setUndone(true);
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <aside className="details fileReview" aria-label="文件差异">
+      <div className="row fileTop">
+        <h2>文件差异</h2>
+        <button type="button" className="icon" aria-label="关闭审查" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="comparePath">
+        <strong>{change.path}</strong>
+        <small>{change.version === null ? '新增' : '修改'}</small>
+      </div>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <pre className="filePatch">
+        {patch.split('\n').map((line, i) => (
+          <span
+            key={String(i) + line.slice(0, 8)}
+            className={
+              line.startsWith('+')
+                ? 'added'
+                : line.startsWith('-')
+                  ? 'removed'
+                  : line.startsWith('@@')
+                    ? 'hunk'
+                    : ''
+            }
+          >
+            {line}
+            {'\n'}
+          </span>
+        ))}
+      </pre>
+      <div className="fileBottom">
+        <span role="status">{undone ? '已撤销' : '本轮写入记录 · 撤销前将核对磁盘版本'}</span>
+        <button
+          type="button"
+          className="outline"
+          disabled={!patch || busy || undone}
+          onClick={undo}
+        >
+          {change.version === null ? '撤销新建' : '撤销本次修改'}
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function LegacyReview({
+  client,
+  projectId,
+  change,
+  close,
+}: Omit<Props, 'change'> & { change: Extract<FileChange, { text: string }> }) {
   const [file, setFile] = useState<TextFile | null>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);

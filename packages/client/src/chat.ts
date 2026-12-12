@@ -151,6 +151,12 @@ export class ChatClient {
   async readFile(projectId: string, path: string) {
     return textFileSchema.parse(await this.files({ action: 'read', projectId, path }));
   }
+  async diffFile(turnId: string, path: string): Promise<string> {
+    return (await this.request('files/diff', { turnId, path })).json();
+  }
+  async undoFile(turnId: string, path: string, version: string) {
+    await this.request('files/undo', { turnId, path, version });
+  }
   async reviewFile(projectId: string, change: FileChange) {
     try {
       return await this.readFile(projectId, change.path);

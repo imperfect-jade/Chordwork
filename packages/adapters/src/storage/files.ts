@@ -22,7 +22,6 @@ import { setImmediate } from 'node:timers/promises';
 import {
   ChatError,
   type DirectorySource,
-  type DirectoryView,
   type FileEntry,
   type FileRequest,
   type Listing,
@@ -202,7 +201,29 @@ export class ProjectFiles {
   }
 
   // Keep compare and commit synchronous so two writes through this service cannot interleave.
-  private save(path: string, text: string, version: string | null) {
+  save(path: string, text: string, version: string | null) {
+    try {
+      return this.commit(path, text, version);
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+
+  undo(path: string, version: string, before: string | null) {
+    try {
+      if (before !== null) {
+        this.commit(path, before, version, true);
+        return;
+      }
+      const file = this.snapshot(path);
+      if (file.file.version !== version) throw new ChatError(409, '文件已变化，无法撤销新建');
+      unlinkSync(file.full);
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+
+  private commit(path: string, text: string, version: string | null, restore = false) {
     const old = version === null ? undefined : this.snapshot(path);
     if (old && old.file.version !== version)
       throw new ChatError(409, '文件已变化，保留当前编辑，请重新核对磁盘版本');
@@ -210,8 +231,9 @@ export class ProjectFiles {
     const full = old?.full ?? this.locate(path, 'new');
     if (old) accessSync(full, constants.W_OK);
     if (/[\uD800-\uDFFF\0]/u.test(text)) throw new ChatError(415, '请输入有效的 UTF-8 文本');
-    const body = old ? text.replace(/\r?\n/g, old.file.eol === 'CRLF' ? '\r\n' : '\n') : text;
-    const raw = Buffer.from((old?.file.bom ? '\uFEFF' : '') + body);
+    const body =
+      old && !restore ? text.replace(/\r?\n/g, old.file.eol === 'CRLF' ? '\r\n' : '\n') : text;
+    const raw = Buffer.from((old?.file.bom && !restore ? '\uFEFF' : '') + body);
     if (raw.length > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
     const saved = decode(path, raw);
     const tmp = join(dirname(full), `.cw-write-${randomUUID()}`);
@@ -265,6 +287,10 @@ export class ProjectFiles {
     check(path, true);
     const view: DirectorySource = {
       path,
+      save: (name, text, version) => {
+        check(name, false);
+        return this.save(name, text, version);
+      },
       checkNew: (name) => {
         check(name, false);
         this.locate(name, 'new');
@@ -282,8 +308,8 @@ export class ProjectFiles {
         );
         return { entries, skipped: listing.skipped + listing.entries.length - entries.length };
       },
-      search: (folder, query, kind, signal, offset, limit, copies) =>
-        this.search(query, kind, signal, copies ?? view, folder, offset, limit),
+      search: (folder, query, kind, signal, offset, limit) =>
+        this.search(query, kind, signal, view, folder, offset, limit),
     };
     return view;
   }
@@ -292,7 +318,7 @@ export class ProjectFiles {
     query: string,
     kind: 'path' | 'text' | 'glob',
     signal: AbortSignal,
-    source: DirectoryView = this,
+    source: Pick<DirectorySource, 'list' | 'read'> = this,
     start = '',
     offset = 0,
     limit = 200,

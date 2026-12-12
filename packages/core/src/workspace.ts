@@ -1,15 +1,20 @@
 import type { Listing, SearchResult, TextFile } from '@chordwork/contracts';
 
-export interface DirectoryView {
-  list(path: string): Promise<Listing>;
-  read(path: string): Pick<TextFile, 'text' | 'bytes'>;
+export interface FileEdit {
+  path: string;
+  before: string | null;
+  after: string;
 }
 
-/** The host restricts every operation to a single project subtree. No disk writes. */
-export interface DirectorySource {
+export interface WritableFiles {
+  read(path: string): TextFile;
+  save(path: string, text: string, version: string | null): TextFile;
+}
+
+/** Operations resolve under the authorized root, including at the point of write. */
+export interface DirectorySource extends WritableFiles {
   path: string;
   checkNew(path: string): void;
-  read(path: string): TextFile;
   list(path: string): Promise<Listing>;
   search(
     path: string,
@@ -18,7 +23,6 @@ export interface DirectorySource {
     signal: AbortSignal,
     offset: number,
     limit: number,
-    view?: DirectoryView,
   ): Promise<SearchResult>;
 }
 
@@ -28,8 +32,7 @@ export interface FileReplacement {
   after: string;
 }
 
-export interface ProjectSource {
-  read(path: string): TextFile;
+export interface ProjectSource extends WritableFiles {
   forAgent(path: string): DirectorySource;
 }
 

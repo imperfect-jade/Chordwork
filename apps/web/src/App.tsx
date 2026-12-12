@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
+import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
 import { useChat } from './useChat.js';
@@ -108,7 +109,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
   };
-  const inputReady = c.online && !c.loading && !c.sending;
+  const inputReady = c.online && !c.loading && !c.sending && !c.setting;
   const submit = () => {
     if (!inputReady) return;
     if (!c.connected) {
@@ -310,7 +311,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
         <div className="column controls">
           {changes && changes.length > 0 && (
             <div className="changeStrip">
-              <span>本轮建议 · {changes.length} 个文件</span>
+              <span>
+                {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
+              </span>
               {changes.slice(0, 2).map((change) => (
                 <button
                   type="button"
@@ -352,7 +355,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       onClick={() => c.setFiles(undefined)}
                     >
                       <FolderSearch />
-                      {c.files.directory.editable ? '探索并改副本' : '只读探索'}
+                      {c.files.directory.editable ? '可写目录' : '只读探索'}
                       <span>{c.files.directory.path || '项目根目录'}</span>
                       <X />
                     </button>
@@ -370,7 +373,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         c.setFiles(entries.length ? { ...c.files, entries } : undefined);
                       }}
                     >
-                      {entry.editable ? '改副本' : '只读'} <span>{entry.path}</span>
+                      {entry.editable ? '可写' : '只读'} <span>{entry.path}</span>
                       <X />
                     </button>
                   ))}
@@ -438,17 +441,25 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 </span>
                 <ChevronDown />
               </button>
-              {project?.status === 'ready' && !discussion && (
+              {project && c.permission && (
+                <PermissionSelect
+                  value={c.override ?? 'inherit'}
+                  projectDefault={project.defaultPermission}
+                  disabled={!inputReady || !!c.running}
+                  change={(value) => void c.changePermission('chat', value)}
+                />
+              )}
+              {c.permission && c.permission !== 'none' && (
                 <button
                   type="button"
                   aria-label="探索目录"
-                  title="选择 Pi 本轮可探索的目录"
+                  title="只允许 Pi 本轮访问指定目录或文件"
                   className="exploreButton"
                   disabled={!inputReady}
                   onClick={() => viewFiles(true)}
                 >
                   <FolderSearch />
-                  探索目录
+                  <span>限定范围</span>
                 </button>
               )}
               {c.running ? (
@@ -513,7 +524,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       {project && typeof details === 'object' && (
         <Suspense fallback={null}>
           <FileReview
-            key={details.path}
+            key={details.path + (details.applied?.turnId ?? '')}
             projectId={project.id}
             client={client}
             change={details}
@@ -539,7 +550,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             <dd>Pi · {discussion ? '工作流主会话' : project ? '项目对话' : '独立对话'}</dd>
             {changes && changes.length > 0 && (
               <>
-                <dt>本轮修改建议</dt>
+                <dt>{changes[0]?.applied ? '本轮修改' : '本轮修改建议'}</dt>
                 {changes.map((change) => (
                   <dd key={change.path}>
                     <button type="button" className="changeLink" onClick={() => setDetails(change)}>
@@ -554,6 +565,36 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <>
                 <dt>项目</dt>
                 <dd>{project.name}</dd>
+                {!discussion && (
+                  <>
+                    <dt>项目默认权限</dt>
+                    <dd>
+                      <PermissionSelect
+                        value={project.defaultPermission}
+                        disabled={!inputReady || !!c.running}
+                        change={(value) => void c.changePermission('project', value)}
+                      />
+                    </dd>
+                    <dd>修改后对跟随项目的会话生效。已单独设置的会话保持原权限。</dd>
+                    {c.permission && c.permission !== 'none' && (
+                      <>
+                        <dt>工作区每轮最多请求</dt>
+                        <dd>
+                          <select
+                            aria-label="工作区请求上限"
+                            value={c.limit}
+                            onChange={(e) => c.setLimit(Number(e.target.value))}
+                          >
+                            {Array.from({ length: 12 }, (_, i) => i + 1).map((count) => (
+                              <option key={count}>{count}</option>
+                            ))}
+                          </select>{' '}
+                          次 · 可能多次计费
+                        </dd>
+                      </>
+                    )}
+                  </>
+                )}
                 <dt>工作文件夹 · {folderState[project.status]}</dt>
                 <dd>{project.root}</dd>
                 <dt>执行主机</dt>
@@ -588,7 +629,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。
             {project &&
               !discussion &&
-              '模型只能读取本轮授权的目录或文件。建议须经你采用才会写入原文件。'}
+              '模型可按权限读取项目文件。可写模式下直接写入，修改后可以查看差异和撤销。'}
           </p>
         </aside>
       )}
@@ -599,7 +640,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             project={project}
             close={() => viewFiles(false)}
             access={c.files}
-            select={discussion ? undefined : c.setFiles}
+            writable={c.permission === 'workspace-write'}
+            select={c.permission && c.permission !== 'none' ? c.setFiles : undefined}
           />
         </Suspense>
       )}

@@ -30,16 +30,20 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
         ? [
             `Authorized directory: ${JSON.stringify(options.workspace.directory.path || '.')}. Use ls and find (results relative to the listed directory), cw_search for text, and read with offset/limit. Use project-relative paths with / for all inputs. Omit the directory to start at the authorized root.`,
             options.workspace.directory.editable
-              ? 'Use read first for existing files. Prefer edit for exact replacements. Use write for new files in existing directories or complete rewrites. Verify proposals with read and report them for review.'
+              ? 'Use read first for existing files. Prefer edit for exact replacements. Use write for new files in existing directories or complete rewrites. Verify the changes with read.'
               : 'This directory is read-only.',
           ]
         : options.workspace
           ? [
-              'Use ls to discover selected files and read for their contents. For editable copies use edit for a minimal exact replacement. Report proposals for user review.',
+              'Use ls to discover selected files and read for their contents. For editable files use edit for a minimal exact replacement.',
             ]
           : []),
       'If a change is denied or verification fails, report that explicitly.',
-      'Do not claim to have changed the original project. Edits affect only a task copy.',
+      ...(options.workspace
+        ? [
+            'Successful edits are written directly to the authorized workspace. Report actual changes and any unfinished work.',
+          ]
+        : []),
     ].join('\n'),
     ...(options.workspace ? { workspace: options.workspace } : {}),
     ...(options.context ? { context: options.context } : {}),

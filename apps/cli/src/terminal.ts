@@ -2,7 +2,14 @@ import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
 import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
 import { fileCommand, fileSummary, selectFiles, sendOptions } from './files.js';
-import { describe, discuss, getProject, projectCommand } from './projects.js';
+import {
+  chatPermission,
+  describe,
+  discuss,
+  getProject,
+  parsePermission,
+  projectCommand,
+} from './projects.js';
 
 export function clean(text: string) {
   return Array.from(stripVTControlCharacters(text))
@@ -43,6 +50,9 @@ export async function exchange(
   signal?: AbortSignal,
   projectId?: string | null,
   access?: ReturnType<typeof sendOptions>['access'],
+  preset?: string,
+  requests?: string,
+  shownMode?: string,
 ): Promise<Turn> {
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
@@ -56,13 +66,35 @@ export async function exchange(
   const chatId = chat?.id ?? crypto.randomUUID();
   const project = chat?.projectId ?? projectId ?? undefined;
   if (access && chat?.workflow) throw new Error('工作流讨论不支持文件授权');
+  if (preset && (chat || !project))
+    throw new Error('--permission 仅用于新项目会话，已有会话请用 permission 命令');
+  const initialPermission = preset ? parsePermission(preset) : undefined;
+  const permission =
+    project && !chat?.workflow
+      ? (initialPermission ??
+        chat?.permission ??
+        (await getProject(client, project)).defaultPermission)
+      : undefined;
+  if (shownMode && shownMode !== permission)
+    throw new Error('权限已从其他入口变更，请用 /history 或 /project 刷新后发送');
+  if (requests && (!permission || permission === 'none')) throw new Error('请先开启项目文件权限');
   const message = {
     id: crypto.randomUUID(),
     chatId,
     input,
     modelKey,
     projectId: project,
-    files: access ? await selectFiles(client, project, access) : undefined,
+    permission,
+    initialPermission,
+    files: access
+      ? await selectFiles(client, project, access)
+      : requests
+        ? {
+            entries: [],
+            directory: { path: '', editable: permission === 'workspace-write' },
+            maxRequests: Number(requests),
+          }
+        : undefined,
     version: chat?.version ?? 0,
   };
   let printed = '';
@@ -112,6 +144,7 @@ export async function interactive(client: ChatClient, initial: string) {
   let selected: string | undefined;
   let project: Project | undefined;
   let workflow = '';
+  let override: string | undefined;
   let pendingFiles: ReturnType<typeof sendOptions>['access'];
   async function openChat(chatId: string) {
     const data = await client.history(chatId);
@@ -119,6 +152,7 @@ export async function interactive(client: ChatClient, initial: string) {
     id = data.chat.id;
     workflow = data.chat.workflow ? data.chat.title : '';
     selected = data.chat.model.key;
+    override = data.chat.permission;
     printHistory(data);
   }
   let active: AbortController | undefined;
@@ -130,6 +164,7 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log(
       'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
+    console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
     console.log(
@@ -140,9 +175,14 @@ export async function interactive(client: ChatClient, initial: string) {
     for (;;) {
       const folder = pendingFiles?.directory;
       const scope = folder
-        ? `${folder.editable ? '可改副本' : '只读'} ${folder.path || '.'} · 最多 ${pendingFiles?.maxRequests} 次`
+        ? `${folder.editable ? '可写' : '只读'} ${folder.path || '.'} · 最多 ${pendingFiles?.maxRequests} 次`
         : '';
-      const label = [project?.name ?? '独立对话', workflow, scope, '你']
+      const label = [
+        project?.name ?? '独立对话',
+        workflow,
+        scope || (project && !workflow ? (override ?? project.defaultPermission) : ''),
+        '你',
+      ]
         .filter(Boolean)
         .join(' › ');
       const line = (await rl.question(clean(`\n${label}  `)).catch(() => '/exit')).trim();
@@ -151,7 +191,24 @@ export async function interactive(client: ChatClient, initial: string) {
       try {
         if (/^\/(new|project|move|workflow|model|open|explore|edit-dir|nofiles)(\s|$)/u.test(line))
           pendingFiles = undefined;
-        if (line === '/nofiles') console.log('已清除文件授权');
+
+        if (/^\/(permission|project-permission)(\s|$)/u.test(line)) {
+          if (!project || workflow) throw new Error('请先进入普通项目对话');
+          const [cmd, value] = line.split(/\s+/u);
+          if (!value) {
+            console.log(`项目 · ${project.defaultPermission}  对话 · ${override ?? 'inherit'}`);
+            continue;
+          }
+          if (cmd === '/project-permission') {
+            await client.setPermission({ projectId: project.id, mode: parsePermission(value) });
+            project = await getProject(client, project.id);
+          } else {
+            const next = value === 'inherit' ? undefined : parsePermission(value);
+            if (id !== 'new') await chatPermission(client, id, value);
+            override = next;
+          }
+          pendingFiles = undefined;
+        } else if (line === '/nofiles') console.log('已清除本轮范围限制，使用会话权限');
         else if (/^\/(explore|edit-dir)(\s|$)/u.test(line)) {
           if (!project || workflow) throw new Error('请先进入普通项目对话');
           const args = /^\/(explore|edit-dir)\s+(\d+)\s+(.+)$/u.exec(line);
@@ -177,6 +234,7 @@ export async function interactive(client: ChatClient, initial: string) {
           const target = await getProject(client, line.slice(9).trim());
           const index = await client.index();
           project = target;
+          override = undefined;
           workflow = '';
           selected = undefined;
           id = 'new';
@@ -190,6 +248,7 @@ export async function interactive(client: ChatClient, initial: string) {
           const target = await getProject(client, line.slice(6).trim());
           await client.transfer(id, target.id);
           project = target;
+          override = undefined;
           console.log(clean(`已转入 ${target.name}`));
         } else if (line.startsWith('/workflow ')) {
           if (!project) throw new Error('请使用 /project 选择项目');
@@ -199,6 +258,7 @@ export async function interactive(client: ChatClient, initial: string) {
         } else if (line === '/new') {
           id = 'new';
           project = undefined;
+          override = undefined;
           workflow = '';
           selected = undefined;
           console.log('新对话');
@@ -208,6 +268,7 @@ export async function interactive(client: ChatClient, initial: string) {
           const model = (await client.index()).models.find((m) => m.key === line.slice(7).trim());
           if (!model) throw new Error('连接 ID 无效');
           selected = model.key;
+          override = undefined;
           workflow = '';
           id = 'new';
           console.log(clean(`新对话 · ${model.name}`));
@@ -228,6 +289,9 @@ export async function interactive(client: ChatClient, initial: string) {
             active.signal,
             project?.id ?? null,
             access,
+            id === 'new' ? override : undefined,
+            undefined,
+            project && !workflow ? (override ?? project.defaultPermission) : undefined,
           );
           id = turn.chatId;
         }

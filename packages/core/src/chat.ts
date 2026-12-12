@@ -1,17 +1,18 @@
 import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
-import { type FileTask, prepareCopies, prepareDirectory } from './copies.js';
 import { ChatError } from './error.js';
+import { type FileTask, prepareFiles } from './files.js';
+import type { ProjectRecord } from './projects.js';
 import type { AgentSession } from './runtime.js';
-import type { ProjectSource } from './workspace.js';
+import type { FileEdit, ProjectSource } from './workspace.js';
 
 export type { Chat, History, Turn };
 
 export interface ConversationStore {
-  hasProject(id: string): boolean;
+  findProject(id: string): ProjectRecord | undefined;
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
-  save(chat: Chat, turn: Turn): void;
+  save(chat: Chat, turn: Turn, edit?: FileEdit): void;
 }
 
 type Open = (
@@ -70,13 +71,24 @@ export class Conversations {
   send(input: SendInput, model: ModelInfo | undefined): Turn {
     if (this.closing) throw new ChatError(503, '服务正在关闭');
     const { chatId, id, version, modelKey } = input;
+    const files =
+      input.files ??
+      (input.permission && input.permission !== 'none'
+        ? {
+            entries: [],
+            directory: { path: '', editable: input.permission === 'workspace-write' },
+            maxRequests: 10,
+          }
+        : undefined);
     const previous = this.store.findTurn(id);
     const saved = this.store.history(chatId);
     if (previous) {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
-        JSON.stringify(previous.files) !== JSON.stringify(input.files) ||
+        JSON.stringify(previous.files) !== JSON.stringify(files) ||
+        previous.permission !== input.permission ||
+        previous.initialPermission !== input.initialPermission ||
         saved?.chat.model.key !== modelKey ||
         saved.turns[version]?.id !== id
       )
@@ -85,26 +97,28 @@ export class Conversations {
     }
     if (saved && saved.chat.projectId !== input.projectId)
       throw new ChatError(409, '对话归属已更新，请刷新后再发送');
-    if (input.projectId && !this.store.hasProject(input.projectId))
-      throw new ChatError(404, '找不到项目');
+    const project = input.projectId ? this.store.findProject(input.projectId) : undefined;
+    if (input.projectId && !project) throw new ChatError(404, '找不到项目');
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
     if ((saved?.chat.version ?? 0) !== version || (saved && saved.chat.model.key !== modelKey))
       throw new ChatError(409, '对话已更新，请刷新后再发送');
-    let task: FileTask | undefined;
-    if (input.files) {
-      const project = input.projectId;
-      if (!project || saved?.chat.workflow || !this.source)
-        throw new ChatError(400, '仅普通项目对话支持授权文件副本');
-      const source = this.source(project);
-      task = input.files.directory
-        ? prepareDirectory(
-            source.forAgent(input.files.directory.path),
-            input.files.directory.editable,
-            input.files.maxRequests,
-          )
-        : prepareCopies(input.files, (path) => source.read(path));
+    if (input.initialPermission && (saved || !input.permission))
+      throw new ChatError(400, '仅新对话可指定初始权限');
+    const permission = saved?.chat.permission ?? input.initialPermission;
+    if (input.permission || files) {
+      if (!project || saved?.chat.workflow || !input.permission)
+        throw new ChatError(400, '请在普通项目对话中确认当前工作区权限');
+      if (input.permission !== (permission ?? project.defaultPermission))
+        throw new ChatError(409, '权限已变化，请刷新并核对后发送');
+      if (
+        files &&
+        (input.permission === 'none' ||
+          (input.permission !== 'workspace-write' &&
+            (files.directory?.editable || files.entries.some((e) => e.editable))))
+      )
+        throw new ChatError(403, '文件授权超出当前会话权限');
     }
     const { history, omitted } = selectContext(saved?.turns ?? []);
     const created = Date.now();
@@ -112,7 +126,7 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
-      permission: saved?.chat.permission,
+      permission,
       title:
         saved?.chat.title ?? Array.from(input.input.replace(/\s+/gu, ' ')).slice(0, 36).join(''),
       model,
@@ -126,13 +140,24 @@ export class Conversations {
       created,
       omitted,
       input: input.input,
-      files: input.files,
+      permission: input.permission,
+      initialPermission: input.initialPermission,
+      files,
       answer: '',
       status: 'running',
       error: null,
       usage: null,
     };
     const job: Job = { chat, turn };
+    let task: FileTask | undefined;
+    if (files) {
+      if (!this.source || !project) throw new ChatError(400, '无法打开项目文件');
+      turn.changes = [];
+      task = prepareFiles(this.source(project.id), files, id, (changes, edit) => {
+        turn.changes = changes;
+        this.store.save(chat, turn, edit);
+      });
+    }
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
@@ -178,7 +203,7 @@ export class Conversations {
       });
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;
-      if (task && !job.stopped && result.status === 'completed') turn.changes = task.changes();
+
       if (result.status === 'failed') turn.error = reasons[result.reason];
     } catch {
       turn.status = 'failed';

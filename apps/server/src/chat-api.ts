@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
+  generateUnifiedPatch,
   inspectHost,
   localFolders,
   ProjectFiles,
@@ -16,6 +17,7 @@ import {
   connectionSchema,
   createProjectSchema,
   discussionSchema,
+  editRefSchema,
   fileRequestSchema,
   pairingSchema,
   permissionChangeSchema,
@@ -156,6 +158,25 @@ export class ChatApi {
       const data = await body(req);
       if (path === '/v1/permissions') {
         this.projects.setPermission(parse(permissionChangeSchema, data));
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/files/diff' || path === '/v1/files/undo') {
+        const ref = parse(editRefSchema, data);
+        const turn = this.store.findTurn(ref.turnId);
+        const change = turn?.changes?.find((c) => c.path === ref.path);
+        const edit = this.store.edit(ref.turnId, ref.path);
+        if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
+        if (path === '/v1/files/diff')
+          return reply(res, generateUnifiedPatch(ref.path, edit.before ?? '', edit.after));
+        const chat = this.store.findChat(turn.chatId);
+        if (!chat?.projectId || chat.running) throw new ChatError(409, '请先等待对话结束');
+        if (change.applied.undone) throw new ChatError(409, '这次修改已经撤销');
+        if (ref.version !== change.applied.version)
+          throw new ChatError(409, '修改记录已更新，请重新查看差异');
+        this.files(chat.projectId).undo(ref.path, change.applied.version, edit.before);
+        change.applied.undone = true;
+        this.store.updateTurn(turn);
+        this.broadcast({ type: 'edit-undone', chatId: chat.id, turnId: turn.id, path: ref.path });
         return reply(res, { ok: true });
       }
       if (path === '/v1/projects')

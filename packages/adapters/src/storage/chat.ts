@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   Chat,
   ConversationStore,
+  FileEdit,
   History,
   ProjectRecord,
   ProjectStore,
@@ -24,6 +25,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
+        CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;
@@ -58,9 +60,6 @@ export class ChatStore implements ConversationStore, ProjectStore {
   }
   updateChat(chat: Chat) {
     this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), chat.id);
-  }
-  hasProject(id: string) {
-    return !!this.db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
   }
   register(project: ProjectRecord | undefined, chat: Chat | undefined) {
     this.transaction(() => {
@@ -110,7 +109,22 @@ export class ChatStore implements ConversationStore, ProjectStore {
       throw error;
     }
   }
-  save(chat: Chat, turn: Turn) {
+  updateTurn(turn: Turn) {
+    this.db.prepare('UPDATE turns SET data=? WHERE id=?').run(JSON.stringify(turn), turn.id);
+  }
+
+  edit(turnId: string, path: string) {
+    const row = this.db
+      .prepare('SELECT original,edited FROM file_edits WHERE turn=? AND path=?')
+      .get(turnId, path);
+    if (!row) return;
+    return {
+      before: row.original === null ? null : String(row.original),
+      after: String(row.edited),
+    };
+  }
+
+  save(chat: Chat, turn: Turn, edit?: FileEdit) {
     this.transaction(() => {
       this.db
         .prepare(
@@ -122,6 +136,14 @@ export class ChatStore implements ConversationStore, ProjectStore {
           'INSERT INTO turns VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
         )
         .run(turn.id, chat.id, chat.version, JSON.stringify(turn));
+      if (edit && !turn.changes?.some((change) => change.path === edit.path))
+        this.db.prepare('DELETE FROM file_edits WHERE turn=? AND path=?').run(turn.id, edit.path);
+      else if (edit)
+        this.db
+          .prepare(
+            'INSERT INTO file_edits VALUES(?,?,?,?) ON CONFLICT(turn,path) DO UPDATE SET edited=excluded.edited',
+          )
+          .run(turn.id, edit.path, edit.before, edit.after);
     });
   }
 

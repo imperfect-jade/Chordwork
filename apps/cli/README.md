@@ -32,11 +32,16 @@
 
 ## 项目文件
 
-普通项目对话可以按轮授权整个项目或一个子目录。下面的脚本命令与其他示例一样省略 `npm run cli --`。
+项目的默认权限由普通会话继承。新项目预选 `workspace-write`，旧项目升级后使用 `none`。可写时工具直接落盘，停止生成后已写入的文件仍然保留。开启文件工具时默认每轮最多 10 次请求。下面的脚本命令省略 `npm run cli --`。
+
+- `projects add 名称 绝对路径 --permission read-only` 创建默认只读项目。已有项目用 `projects permission 项目ID workspace-write` 修改默认值。
+- `send new "审查项目" --project 项目ID --permission read-only` 单独设置新会话权限。省略权限时跟随项目。
+- `permission 对话ID none` 关闭此会话的文件访问。用 `permission 对话ID inherit` 恢复跟随。可选 `read-only` 或 `workspace-write`。
+- 交互终端用 `/permission` 查看权限，通过 `/permission read-only` 或 `/project-permission workspace-write` 调整。
 
 - `send new "找出渲染入口" --project 项目ID --explore . --requests 8` 允许在根目录及子目录中搜索和读取文件。
-- `send 对话ID "将默认阴影尺寸改到 1024" --edit-dir src --requests 10` 允许在 src 内探索、修改副本和提议新建文件。新建建议仅限已有目录。用下表中的 review 和 apply 核对并采用建议。
-- 交互模式可先输入 `/explore 8 .` 或 `/edit-dir 10 src`，再输入消息。`/nofiles` 清除待发送授权。切换项目、对话或模型也会清除授权。
+- `send 对话ID "将默认阴影尺寸改到 1024" --edit-dir src --requests 10` 将本轮限制在 src 下，可直接修改和新建文件。父目录须已存在。
+- 交互模式可先输入 `/explore 8 .` 或 `/edit-dir 10 src`，再输入消息。`/nofiles` 清除单轮范围限制并恢复会话权限。切换项目、对话或模型也会清除单轮选择。
 
 目录与逐文件授权互斥。选择目录意味着模型可以请求该范围内未排除的文件名和内容。模型请求可能多次计费，次数范围为 1 到 12。
 
@@ -49,10 +54,11 @@
 | `files mkdir 项目ID 路径`                            | 创建一级目录                                                 |
 | `files create 项目ID 路径 --stdin`                   | 从管道读入 UTF-8 文本创建文件，同名时失败                    |
 | `files save 项目ID 路径 版本 --stdin`                | 按读取时的版本保存管道传入的全文，空输入会清空文件           |
-| `files review 对话ID 回合ID 路径`                    | 对照磁盘文本与 Pi 建议，待新建文件的 current 为 null         |
-| `files apply 对话ID 回合ID 路径 --yes`               | 修改须匹配原版本，新建时不覆盖同名文件                       |
+| `files review 对话ID 回合ID 路径`                    | 查看本轮在该文件上的差异                                     |
+| `files undo 对话ID 回合ID 路径 --yes`                | 核对版本后撤销该文件的修改或新建                             |
+| `files apply 对话ID 回合ID 路径 --yes`               | 仅用于旧版尚未采用的建议                                     |
 
-例如 `send new "调低默认音量" --project 项目ID --read README.md --edit src/volume.ts --requests 6`。可重复传入 `--read` 或 `--edit`。分别授权 Pi 读文件或编辑副本，按发送时读取的版本生效，仅限本轮。必须指定最多允许几次模型请求，可能多次计费。用 `history 对话ID` 查看操作与建议。详见[项目文件限制](../../docs/modules/files.md)。
+例如 `send new "调低默认音量" --project 项目ID --read README.md --edit src/volume.ts --requests 6`。可重复传入 `--read` 或 `--edit`。在会话允许的范围内指定只读或可写文件，按发送时读取的版本生效，仅限本轮。必须指定最多允许几次模型请求，可能多次计费。用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 
 ## 独立对话
 

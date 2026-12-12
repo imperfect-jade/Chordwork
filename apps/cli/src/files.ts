@@ -4,7 +4,8 @@ import { flags } from './projects.js';
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
   files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
   files create <项目ID> <路径> --stdin | files save <项目ID> <路径> <版本> --stdin
-  files review <对话ID> <回合ID> <路径> | files apply <对话ID> <回合ID> <路径> --yes
+  files review <对话ID> <回合ID> <路径> | files undo <对话ID> <回合ID> <路径> --yes
+  旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
   send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
   或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录`;
 
@@ -70,13 +71,24 @@ export async function fileCommand(client: ChatClient, args: string[], json: bool
   if (
     value &&
     ((action === 'review' && args.length === 4) ||
-      (action === 'apply' && args.length === 5 && flag === '--yes'))
+      ((action === 'apply' || action === 'undo') && args.length === 5 && flag === '--yes'))
   ) {
     const turnId = path;
     const { chat, turns } = await client.history(id);
-    const turn = turns.find((t) => t.id === turnId && t.status === 'completed');
+    const turn = turns.find((t) => t.id === turnId);
     const change = turn?.changes?.find((c) => c.path === value);
     if (!chat.projectId || !change) throw new Error('此回合没有对应的文件建议');
+    if (change.applied) {
+      if (action === 'undo') {
+        await client.undoFile(turnId, value, change.applied.version);
+        return output({ path: value, undone: true }, `已撤销 ${value}`);
+      }
+      if (action !== 'review') throw new Error('本次修改已写入工作区');
+      const diff = await client.diffFile(turnId, value);
+      return output({ change, diff }, diff);
+    }
+    if (action === 'undo' || turn?.status !== 'completed')
+      throw new Error('此回合没有可撤销的直接写入');
     if (action === 'review') {
       const current = await client.reviewFile(chat.projectId, change);
       const status =
@@ -109,21 +121,28 @@ export function sendOptions(args: string[]) {
       selection.push({ path: value, editable: name === '--edit' });
     else other.push(name, value);
   }
-  const options = flags(other, ['--model', '--project', '--requests', '--explore', '--edit-dir']);
+  const options = flags(other, [
+    '--model',
+    '--permission',
+    '--project',
+    '--requests',
+    '--explore',
+    '--edit-dir',
+  ]);
   const folder = options.get('--explore') ?? options.get('--edit-dir');
   if (folder && (selection.length || (options.has('--explore') && options.has('--edit-dir'))))
-    throw new Error('只读目录、可改副本目录和逐文件授权不可混用');
+    throw new Error('只读目录、可写目录和逐文件授权不可混用');
   const directory = folder
     ? { path: folder === '.' ? '' : folder, editable: options.has('--edit-dir') }
     : undefined;
   const maxRequests = Number(options.get('--requests'));
   const hasFiles = !!directory || selection.length > 0;
-  if (!hasFiles && options.has('--requests')) throw new Error('请同时指定文件或目录');
+
   if (
-    hasFiles &&
-    (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 12 || selection.length > 8)
+    (hasFiles || options.has('--requests')) &&
+    (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 12)
   )
-    throw new Error('最多选 8 个文件，并用 --requests 指定 1 到 12 次请求上限');
+    throw new Error('用 --requests 指定 1 到 12 次请求上限');
   return { options, access: hasFiles ? { selection, directory, maxRequests } : undefined };
 }
 
@@ -145,14 +164,15 @@ export function fileSummary(turn: Turn) {
   return [
     ...(turn.files?.directory
       ? [
-          `${turn.files.directory.editable ? '目录可改副本' : '只读目录'}  ${turn.files.directory.path || '项目根目录'}`,
+          `${turn.files.directory.editable ? '可写目录' : '只读目录'}  ${turn.files.directory.path || '项目根目录'}`,
         ]
       : []),
-    ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑副本' : '只读'}  ${e.path}`) ?? []),
+    ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑' : '只读'}  ${e.path}`) ?? []),
     ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
-    ...(turn.changes?.map(
-      (c) =>
-        `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
+    ...(turn.changes?.map((c) =>
+      c.applied
+        ? `${c.applied.undone ? '已撤销' : '已写入'}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`
+        : `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
     ) ?? []),
   ].join('\n');
 }

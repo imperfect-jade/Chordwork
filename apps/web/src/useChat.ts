@@ -3,6 +3,7 @@ import {
   type ChatIndex,
   type FileAccess,
   type History,
+  type Permission,
   type Project,
   ServiceError,
   type Turn,
@@ -24,6 +25,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [modelKey, setModel] = useState('');
+  const [initialPermission, setInitialPermission] = useState<Permission>();
+  const [setting, setSetting] = useState(false);
+  const [limit, setLimit] = useState(10);
   const [files, setFiles] = useState<FileAccess>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = id || `new:${draftProject}`;
@@ -33,6 +37,11 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const projectId = id ? chat?.projectId : draftProject || undefined;
   const project = projects.find((p) => p.id === projectId);
+  const override = id ? chat?.permission : initialPermission;
+  const permission =
+    project?.status === 'ready' && !chat?.workflow
+      ? (override ?? project.defaultPermission)
+      : undefined;
   const model = id
     ? (index.models.find((m) => m.key === chat?.model.key) ?? chat?.model)
     : index.models.find((m) => m.key === modelKey);
@@ -51,6 +60,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       try {
         for await (const event of client.events(signal)) {
           if (signal.aborted) return;
+          if (event.type === 'edit-undone') {
+            if (event.chatId === id) {
+              const snapshot = await client.history(id);
+              if (!signal.aborted) setHistory(snapshot);
+            }
+            continue;
+          }
           if (event.type !== 'turn') {
             const [list, folders] = await Promise.all([
               client.index(),
@@ -72,10 +88,10 @@ export function useChat(client: ChatClient, onExpired: () => void) {
               if (id && !selected) select('');
               setOnline(true);
             } else if (event.type === 'projects' && selected?.projectId) {
-              // Transfer updates ownership only. Keep the current timeline and reading position.
+              // Refresh ownership and permissions without resetting the timeline.
               setHistory((old) =>
-                old?.chat.id === selected.id && old.chat.projectId !== selected.projectId
-                  ? { ...old, chat: { ...old.chat, projectId: selected.projectId } }
+                old?.chat.id === selected.id && old.chat.version === selected.version
+                  ? { ...old, chat: selected }
                   : old,
               );
             }
@@ -129,12 +145,34 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   }, [client, id, draftProject, onExpired, refresh]);
 
   function choose(next: string, scope = '') {
-    if (sending) return;
+    if (sending || setting) return;
+    setInitialPermission(undefined);
     setFiles(undefined);
     setNotice('');
     if (next !== id) setHistory(undefined);
     setDraftProject(next ? '' : scope);
     select(next);
+  }
+
+  async function changePermission(scope: 'project' | 'chat', mode: Permission | 'inherit') {
+    if (!project || setting || sending || running) return;
+    if (scope === 'chat' && !id) {
+      setInitialPermission(mode === 'inherit' ? undefined : mode);
+      setFiles(undefined);
+      return;
+    }
+    setSetting(true);
+    setNotice('');
+    try {
+      if (scope === 'chat') await client.setPermission({ chatId: id, mode });
+      else if (mode !== 'inherit') await client.setPermission({ projectId: project.id, mode });
+      setFiles(undefined);
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setNotice(explain(e));
+    } finally {
+      setSetting(false);
+    }
   }
 
   async function send() {
@@ -143,6 +181,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       !model ||
       !connected ||
       !draft.trim() ||
+      setting ||
       sending ||
       running ||
       (id && !data) ||
@@ -158,12 +197,22 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         chatId: target,
         projectId,
         input: draft,
-        files,
+        permission,
+        initialPermission: !id && permission ? initialPermission : undefined,
+        files:
+          permission && permission !== 'none'
+            ? (files ?? {
+                entries: [],
+                directory: { path: '', editable: permission === 'workspace-write' },
+                maxRequests: limit,
+              })
+            : undefined,
         modelKey: model.key,
         version: chat?.version ?? 0,
       });
       setDraft('');
       setFiles(undefined);
+      setInitialPermission(undefined);
       setDraftProject('');
       select(target);
     } catch (error) {
@@ -196,6 +245,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       if (model && model.key !== key) setFiles(undefined);
       setModel(key);
     },
+    permission,
+    override,
+    changePermission,
+    setting,
+    limit,
+    setLimit,
     files,
     setFiles,
     turns: data?.turns ?? [],

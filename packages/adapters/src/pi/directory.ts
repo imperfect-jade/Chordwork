@@ -103,12 +103,12 @@ export function directoryTools(
         folder(args.path),
       ),
   };
-  // Pi grep launches ripgrep on disk and cannot see the task's unapproved changes.
+  // Pi grep always passes --hidden to ripgrep. Its operations cannot filter protected files.
   const search = defineTool({
     name: 'cw_search',
     label: '搜索项目',
     description:
-      'Search authorized copies for a case-insensitive literal. Results use project-relative paths. Continue with next as offset. Narrow the directory if incomplete.',
+      'Search authorized files for a case-insensitive literal. Results use project-relative paths. Continue with next as offset. Narrow the directory if incomplete.',
     parameters: Type.Object(
       {
         query: Type.String({ minLength: 1, maxLength: 256 }),

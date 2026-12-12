@@ -408,3 +408,63 @@
     min-height: 420px;
   }
 }
+.filePatch {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font:
+    13px / 1.7 ui-monospace,
+    Consolas,
+    monospace;
+  margin: 0;
+  padding: 12px 0;
+}
+.filePatch span {
+  display: block;
+  min-width: max-content;
+  padding: 0 14px;
+}
+.filePatch .added {
+  background: #e7f6ec;
+  color: #156a3d;
+}
+.filePatch .removed {
+  background: #fff0ee;
+  color: #a3392f;
+}
+.filePatch .hunk {
+  background: var(--pale);
+  color: var(--accent);
+}
+.permissionPicker {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: #505367;
+  max-width: 100%;
+}
+.composer .permissionPicker {
+  flex: none;
+  max-width: 44%;
+  border-color: transparent;
+}
+.permissionPicker:hover {
+  background: #f5f5fa;
+}
+@media (max-width: 760px) {
+  .exploreButton span {
+    display: none;
+  }
+  .composer .permissionPicker {
+    max-width: 48%;
+    font-size: 12px;
+    padding: 4px 0;
+  }
+  .composer > .row {
+    gap: 4px;
+  }
+}

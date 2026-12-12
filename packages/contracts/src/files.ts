@@ -7,17 +7,24 @@ export const fileAccessSchema = z
   .strictObject({
     entries: z
       .array(z.strictObject({ path, version: fileVersion, editable: z.boolean() }))
-      .max(8)
       .default([]),
     directory: z.strictObject({ path: z.string().max(4096), editable: z.boolean() }).optional(),
     maxRequests: z.int().min(1).max(12),
   })
   .refine(({ entries, directory }) => (directory ? entries.length === 0 : entries.length > 0));
-// null is create-only. An existing file always requires its original version.
-export const fileChangeSchema = z.object({
+// Legacy proposals contain text. Direct edits reference their durable before/after images.
+const changeBase = z.object({ path, version: fileVersion.nullable() });
+export const fileChangeSchema = z.union([
+  changeBase.extend({
+    applied: z.object({ turnId: z.uuid(), version: fileVersion, undone: z.boolean().optional() }),
+    text: z.never().optional(),
+  }),
+  changeBase.extend({ text: z.string(), applied: z.never().optional() }),
+]);
+export const editRefSchema = z.strictObject({
+  turnId: z.uuid(),
   path,
-  version: fileVersion.nullable(),
-  text: z.string(),
+  version: fileVersion.optional(),
 });
 export const toolRecordSchema = z.object({
   action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check']),

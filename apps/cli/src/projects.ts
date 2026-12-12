@@ -1,4 +1,14 @@
-import type { ChatClient, Project } from '@chordwork/client';
+import type { ChatClient, Permission, Project } from '@chordwork/client';
+
+export function parsePermission(value: string): Permission {
+  if (value === 'none' || value === 'read-only' || value === 'workspace-write') return value;
+  throw new Error('请选择 none、read-only 或 workspace-write');
+}
+export async function chatPermission(client: ChatClient, chatId: string, value: string) {
+  const mode = value === 'inherit' ? 'inherit' : parsePermission(value);
+  await client.setPermission({ chatId, mode });
+  return { chatId, mode };
+}
 
 export function flags(args: string[], names: string[]) {
   const options = new Map<string, string>();
@@ -14,7 +24,7 @@ export function flags(args: string[], names: string[]) {
 
 export function describe(project: Project) {
   const status = { ready: '可访问', changed: '目录已变化', missing: '无法访问' };
-  return `${project.id}  ${project.name} · ${project.host} · ${status[project.status]}\n  ${project.root}`;
+  return `${project.id}  ${project.name} · ${project.host} · ${status[project.status]} · ${project.defaultPermission}\n  ${project.root}`;
 }
 
 export async function getProject(client: ChatClient, id: string) {
@@ -57,12 +67,18 @@ export async function projectCommand(client: ChatClient, args: string[], json: b
     );
   }
   if (first && second) {
+    if (action === 'permission' && !rest.length) {
+      const mode = parsePermission(second);
+      await client.setPermission({ projectId: first, mode });
+      return result({ projectId: first, mode }, `项目默认权限 · ${mode}`);
+    }
     if (action === 'add') {
-      const opts = flags(rest, ['--create', '--move']);
+      const opts = flags(rest, ['--create', '--move', '--permission']);
       const project = await client.createProject({
         id: crypto.randomUUID(),
         name: first,
         root: second,
+        defaultPermission: parsePermission(opts.get('--permission') ?? 'workspace-write'),
         createFolder: opts.has('--create'),
         chatId: opts.get('--move'),
       });

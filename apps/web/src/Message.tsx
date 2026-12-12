@@ -9,8 +9,8 @@ const actions = {
   list: '列出文件',
   search: '搜索',
   read: '读取',
-  edit: '修改副本',
-  write: '写入副本',
+  edit: '修改文件',
+  write: '写入文件',
   check: '检查',
 };
 const results = {
@@ -46,13 +46,13 @@ const Message = memo(function Message({
             <details className="fileTrace">
               <summary>
                 {turn.files.directory
-                  ? `${turn.files.directory.editable ? '目录可改副本' : '只读目录'} · ${turn.files.directory.path || '项目根目录'}`
+                  ? `${turn.files.directory.editable ? '可写目录' : '只读目录'} · ${turn.files.directory.path || '项目根目录'}`
                   : `${turn.files.entries.length} 个文件`}{' '}
                 · {turn.tools?.length ?? 0} 次工具操作
               </summary>
               {turn.files.entries.map((f) => (
                 <div key={f.path}>
-                  {f.editable ? '可改副本' : '只读'} · {f.path}
+                  {f.editable ? '可写' : '只读'} · {f.path}
                 </div>
               ))}
               <div>
@@ -87,7 +87,14 @@ const Message = memo(function Message({
             <div key={change.path}>
               <button type="button" className="reviewFile" onClick={() => review(change)}>
                 <FileDiff />
-                {change.version === null ? '查看新建建议' : '查看修改建议'} · {change.path}
+                {change.applied?.undone
+                  ? '已撤销 · 查看差异'
+                  : change.applied
+                    ? '查看差异'
+                    : change.version === null
+                      ? '查看新建建议'
+                      : '查看修改建议'}{' '}
+                · {change.path}
               </button>
             </div>
           ))}

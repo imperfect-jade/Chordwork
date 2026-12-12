@@ -3,21 +3,23 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
 import { fileCommand, fileUsage, sendOptions } from './files.js';
-import { projectCommand } from './projects.js';
+import { chatPermission, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
   status | pair | models | list
   projects | projects show <项目 ID>
-  projects add <名称> <工作文件夹绝对路径> [--create] [--move 对话ID]
+  projects add <名称> <工作文件夹绝对路径> [--create] [--move 对话ID] [--permission 模式]
+  projects permission <项目 ID> none|read-only|workspace-write
+  permission <对话 ID> inherit|none|read-only|workspace-write
   projects move <独立对话 ID> <项目 ID>
   projects discuss <项目 ID> <工作流名称> [--model 连接ID]
   services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式]
 ${fileUsage}
   chat [对话 ID]   交互对话
 
@@ -46,6 +48,7 @@ async function main() {
     return;
   }
   const valid =
+    (command === 'permission' && args.length === 3) ||
     command === 'files' ||
     command === 'services' ||
     command === 'projects' ||
@@ -75,6 +78,11 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'permission' && id && input) {
+    const result = await chatPermission(client, id, input);
+    console.log(json ? JSON.stringify(result) : `对话权限 · ${result.mode}`);
+    return;
+  }
   if (command === 'files') {
     const result = await fileCommand(client, args.slice(1), json);
     console.log(json ? result : clean(result));
@@ -113,6 +121,8 @@ async function main() {
       undefined,
       options.get('--project'),
       access,
+      options.get('--permission'),
+      options.get('--requests'),
     );
     if (json) console.log(JSON.stringify(turn));
     if (turn.status !== 'completed') process.exitCode = 1;

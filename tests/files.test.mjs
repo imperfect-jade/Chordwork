@@ -190,7 +190,7 @@ async function runTurn(client, input) {
     if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
   }
 }
-test('Pi sees only the chosen file versions and produces reviewable changes without writing', async (t) => {
+test('Pi writes only chosen versions, coalesces edits and supports versioned undo', async (t) => {
   const { web, cli, id, dir } = await setup(t);
   const path = 'src/volume.ts';
   const calls = [
@@ -216,6 +216,7 @@ test('Pi sees only the chosen file versions and produces reviewable changes with
     modelKey: key,
     version: 0,
     input: '降低默认音量',
+    permission: 'workspace-write',
     files,
   };
   await assert.rejects(web.send({ ...input, projectId: undefined }), { status: 400 });
@@ -226,23 +227,24 @@ test('Pi sees only the chosen file versions and produces reviewable changes with
   const turn = await runTurn(web, input);
   assert.equal(turn.status, 'completed');
   assert.equal(turn.tools.find((e) => e.state === 'denied').action, 'read');
-  assert.deepEqual(turn.changes, [{ path, version: original.version, text: '60' }]);
+  assert.equal(turn.changes.length, 1);
+  assert.equal(turn.changes[0].version, original.version);
   assert.equal(turn.usage.output, 24);
   assert.equal(mock.requests[1].body.messages.at(-1).content, path);
   assert.doesNotMatch(JSON.stringify(mock.requests), /never send this/);
-  assert.equal((await cli.readFile(id, path)).text, '80');
-  const [change] = (await cli.history(input.chatId)).turns[0].changes;
-  await cli.saveFile(id, change.path, change.text, change.version);
   assert.equal(readFileSync(join(dir, 'volume.ts'), 'utf8'), '60');
+  assert.match(await cli.diffFile(turn.id, path), /-80/);
   await assert.rejects(web.send({ ...input, id: crypto.randomUUID(), version: 1 }), {
     status: 409,
   });
   assert.equal(mock.requests.length, 6);
   await runTurn(web, { ...input, id: crypto.randomUUID(), version: 1, files: undefined });
-  assert.equal(mock.requests[6].body.tools?.length ?? 0, 0);
+  assert.ok(mock.requests[6].body.tools.some((t) => t.function.name === 'edit'));
+  await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
+  assert.equal((await web.readFile(id, path)).text, '80');
   assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
 });
-test('CLI creates, reads, searches and reviews Pi changes before explicitly applying them', async (t) => {
+test('CLI creates, reads, searches, reviews and undoes Pi changes', async (t) => {
   const { web, command, id } = await setup(t);
   const path = '文稿/说明.md';
   await command(['files', 'mkdir', id, '文稿']);
@@ -264,14 +266,13 @@ test('CLI creates, reads, searches and reviews Pi changes before explicitly appl
   await assert.rejects(command(send), /--requests/);
   const turn = await command([...send, '--requests', '2']);
   const ref = [turn.chatId, turn.id, path];
-  const { current, change } = await command(['files', 'review', ...ref]);
-  assert.equal(current.text, '草稿');
-  assert.equal(change.text, '定稿');
-  await assert.rejects(command(['files', 'apply', ...ref]), /--yes/);
-  assert.equal((await web.readFile(id, path)).text, '草稿');
-  await command(['files', 'apply', ...ref, '--yes']);
+  const { change, diff } = await command(['files', 'review', ...ref]);
+  assert.ok(change.applied);
+  assert.match(diff, /-草稿/);
   assert.equal((await web.readFile(id, path)).text, '定稿');
-  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /变化|版本|修改/);
+  await assert.rejects(command(['files', 'undo', ...ref]), /--yes/);
+  await command(['files', 'undo', ...ref, '--yes']);
+  assert.equal((await web.readFile(id, path)).text, '草稿');
 });
 
 test('read-only selection and a one-request limit cannot yield a write', async (t) => {
@@ -288,6 +289,7 @@ test('read-only selection and a one-request limit cannot yield a write', async (
     modelKey: key,
     version: 0,
     input: 'test',
+    permission: 'workspace-write',
     files: { entries: [{ path, version, editable: false }], maxRequests: 1 },
   });
   assert.equal(turn.status, 'failed');
@@ -310,8 +312,6 @@ test('invalid scopes and workflow discussions fail before model use or recording
     modelKey: key,
   });
   const { version, path } = await web.saveFile(id, 'small.txt', 'a', null);
-  const large = await web.saveFile(id, 'large.txt', `${'界'.repeat(21845)}x`, null);
-  assert.equal(large.bytes, 64 * 1024);
   const mixed = await web.saveFile(id, 'mixed.txt', 'x\r\ny\n', null);
   const item = { path, version, editable: true };
   const request = (entries, chatId = crypto.randomUUID()) =>
@@ -322,18 +322,16 @@ test('invalid scopes and workflow discussions fail before model use or recording
       modelKey: key,
       version: 0,
       input: '检查',
+      permission: 'workspace-write',
       files: { entries, maxRequests: 4 },
     });
   await assert.rejects(request([item], chat.id), { status: 400 });
   await assert.rejects(request([item, item]), { status: 400 });
-  await assert.rejects(
-    request([item, { path: large.path, version: large.version, editable: false }]),
-    { status: 413 },
-  );
+
   await assert.rejects(request([{ path: mixed.path, version: mixed.version, editable: true }]), {
     status: 415,
   });
-  await assert.rejects(request(Array(9).fill(item)), { status: 400 });
+
   assert.equal(mock.requests.length, 0);
   assert.deepEqual(
     (await web.index()).chats.map((c) => c.id),
@@ -374,6 +372,7 @@ test('same-name files retain separate permissions and only net edits survive a s
     modelKey: key,
     version: 0,
     input: '检查设置',
+    permission: 'workspace-write',
     files: { entries, maxRequests: actions.length },
   });
   assert.equal(turn.status, 'completed');
@@ -381,11 +380,15 @@ test('same-name files retain separate permissions and only net edits survive a s
     turn.tools.map((result) => result.state),
     ['denied', 'completed', 'conflict', 'completed', 'completed'],
   );
-  assert.deepEqual(turn.changes, [{ path: paths[1], version: entries[1].version, text: '2' }]);
-  for (const path of paths) assert.equal((await web.readFile(id, path)).text, '1');
+  assert.deepEqual(
+    turn.changes.map((c) => c.path),
+    [paths[1]],
+  );
+  for (const path of paths)
+    assert.equal((await web.readFile(id, path)).text, path === paths[1] ? '2' : '1');
 });
 
-test('an edit followed by exhausted request budget leaves no proposal in history', async (t) => {
+test('an exhausted budget preserves completed writes and their undo records', async (t) => {
   const { web, cli, id } = await setup(t);
   const { path, version } = await web.saveFile(id, 'note.md', 'old', null);
   const mock = await modelServer(() => ({
@@ -402,12 +405,15 @@ test('an edit followed by exhausted request budget leaves no proposal in history
     modelKey: key,
     version: 0,
     input: '编辑',
+    permission: 'workspace-write',
     files: { entries: [{ path, version, editable: true }], maxRequests: 1 },
   });
   assert.equal(turn.tools[0].state, 'completed');
   assert.equal(turn.status, 'failed');
   assert.equal(mock.requests.length, 1);
-  assert.equal((await cli.history(turn.chatId)).turns[0].changes, undefined);
+  assert.equal((await cli.history(turn.chatId)).turns[0].changes.length, 1);
+  assert.equal((await cli.readFile(id, path)).text, 'new');
+  await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
   assert.equal((await cli.readFile(id, path)).text, 'old');
 });
 
@@ -424,6 +430,7 @@ async function directoryTurn(t, respond, folder = 'src', editable = false) {
     modelKey: key,
     version: 0,
     input: '找到渲染配置，检查阴影选项',
+    permission: 'workspace-write',
     files: { entries: [], directory: { path: folder, editable }, maxRequests: 12 },
   };
   return { ...project, input, requests: mock.requests, run: () => runTurn(project.web, input) };
@@ -537,7 +544,7 @@ test('directory results can be paged without sending whole files or listings', a
   assert.doesNotMatch(JSON.stringify(requests), /END_OF_FILE/);
 });
 
-test('directory patch requires a read, rejects ambiguous matches and reuses the edited copy', async (t) => {
+test('directory patch requires a read, rejects ambiguous matches and rereads the saved file', async (t) => {
   const name = 'src/render.ts';
   const args = { path: name, edits: [{ oldText: 'size = 512', newText: 'size = 1024' }] };
   const steps = [
@@ -559,12 +566,7 @@ test('directory patch requires a read, rejects ambiguous matches and reuses the 
     },
     { parts: ['等待审查'] },
   ];
-  const { dir, requests, run, cli, id } = await directoryTurn(
-    t,
-    (_, n) => steps[n - 1],
-    'src',
-    true,
-  );
+  const { dir, requests, run, cli } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
   const original = `\uFEFF${'// untouched\r\n'.repeat(9000)}let size = 512;\r\n// shadow\r\nlet size = 512;\r\n`;
   const disk = join(dir, 'render.ts');
   writeFileSync(disk, original);
@@ -583,14 +585,13 @@ test('directory patch requires a read, rejects ambiguous matches and reuses the 
     'let size = 512;\n// shadow\nlet size = 1024;',
   );
   assert.doesNotMatch(JSON.stringify(requests), /untouched/);
-  assert.equal(readFileSync(disk, 'utf8'), original);
   assert.equal(turn.changes.length, 1);
-  const [change] = turn.changes;
-  await cli.saveFile(id, change.path, change.text, change.version);
   assert.equal(
     readFileSync(disk, 'utf8'),
     original.replace('shadow\r\nlet size = 512', 'shadow\r\nlet size = 2048'),
   );
+  await cli.undoFile(turn.id, name, turn.changes[0].applied.version);
+  assert.equal(readFileSync(disk, 'utf8'), original);
 });
 
 test('directory patch conflicts if the file changes between read and edit', async (t) => {
@@ -631,7 +632,8 @@ test('selected file patch preserves surrounding lines and literal replacement sy
   const { version } = await web.saveFile(id, name, 'keep\nold\nkeep\n', null);
   input.files = { entries: [{ path: name, editable: true, version }], maxRequests: 2 };
   const turn = await run();
-  assert.deepEqual(turn.changes, [{ path: name, version, text: 'keep\n$& new\nkeep\n' }]);
+  assert.equal(turn.changes[0].version, version);
+  assert.equal((await web.readFile(id, name)).text, 'keep\n$& new\nkeep\n');
 });
 
 test('an out-of-range directory read cannot unlock an edit', async (t) => {
@@ -668,8 +670,8 @@ test('CLI exploration supports root and subdirectory scopes and forbids mixing a
   assert.equal(view.tools[0].state, 'completed');
   const edit = await command([...send, '--edit-dir', 'src']);
   assert.deepEqual(edit.files.directory, { path: 'src', editable: true });
-  assert.equal(edit.changes[0].text, 'quality=high');
-  assert.equal(readFileSync(join(dir, 'mode.ts'), 'utf8'), 'quality=low');
+  assert.ok(edit.changes[0].applied);
+  assert.equal(readFileSync(join(dir, 'mode.ts'), 'utf8'), 'quality=high');
   await assert.rejects(command([...send, '--explore', 'src', '--edit', name]), /混用/);
   await assert.rejects(command([...send, '--explore', 'src', '--edit-dir', '.']), /混用/);
   assert.equal(requests.length, 5);
@@ -697,11 +699,11 @@ test('Pi applies a batch to one snapshot and rejects overlapping and fuzzy edits
     ['completed', 'completed', 'conflict', 'conflict', 'completed'],
   );
   assert.equal(requests[5].body.messages.at(-1).content, 'two three');
-  assert.equal(turn.changes[0].text, 'two three');
-  assert.equal(readFileSync(join(dir, 'options.ts'), 'utf8'), 'one two');
+  assert.ok(turn.changes[0].applied);
+  assert.equal(readFileSync(join(dir, 'options.ts'), 'utf8'), 'two three');
 });
 
-test('Pi write stages a new file visible to ls, find, text search, read and edit before CLI approval', async (t) => {
+test('Pi writes a new file visible to ls, find, text search, read, edit and CLI undo', async (t) => {
   const path = 'src/阴影.ts';
   const steps = [
     { tool: 'write', args: { path, content: 'const shadowSize = 512;\n' } },
@@ -733,15 +735,12 @@ test('Pi write stages a new file visible to ls, find, text search, read and edit
   assert.equal(result(5), 'const shadowSize = 512;\n');
   const text = 'const shadowSize = 1024;\n';
   assert.equal(result(7), text);
-  const change = { path, version: null, text };
-  assert.deepEqual(turn.changes, [change]);
+  assert.equal(turn.changes[0].version, null);
   const ref = [turn.chatId, turn.id, path];
-  assert.deepEqual(await command(['files', 'review', ...ref]), { current: null, change });
-  await assert.rejects(command(['files', 'apply', ...ref]), /--yes/);
-  assert.deepEqual(readdirSync(dir), []);
-  await command(['files', 'apply', ...ref, '--yes']);
   assert.equal(readFileSync(join(dir, '阴影.ts'), 'utf8'), text);
-  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /同名|存在/);
+  assert.match((await command(['files', 'review', ...ref])).diff, /1024/);
+  await command(['files', 'undo', ...ref, '--yes']);
+  assert.deepEqual(readdirSync(dir), []);
 });
 
 test('write is scoped to the authorized directory, respects ignore rules and never clobbers a late file', async (t) => {
@@ -769,20 +768,26 @@ test('write is scoped to the authorized directory, respects ignore rules and nev
   writeFileSync(join(root, '.gitignore'), 'src/ignore.ts\n');
   writeFileSync(join(dir, 'known.ts'), 'keep');
   const turn = await run();
-  assert.deepEqual(turn.changes, [{ path: 'src/new.ts', version: null, text: 'proposal' }]);
+  assert.deepEqual(
+    turn.changes.map((c) => c.path),
+    ['src/new.ts'],
+  );
   assert.equal(turn.tools.length, paths.length);
   assert.ok(turn.tools.slice(0, -1).every((e) => e.state !== 'completed'));
   assert.deepEqual(readdirSync(outside), []);
   assert.equal(existsSync(join(dir, 'missing')), false);
   assert.equal(readFileSync(join(dir, 'known.ts'), 'utf8'), 'keep');
-  await web.saveFile(id, 'src/new.ts', 'external', null);
-  const ref = [turn.chatId, turn.id, 'src/new.ts'];
-  assert.equal((await command(['files', 'review', ...ref])).current.text, 'external');
-  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /同名|存在/);
+  const written = await web.readFile(id, 'src/new.ts');
+  assert.equal(written.text, 'proposal');
+  await web.saveFile(id, 'src/new.ts', 'external', written.version);
+  await assert.rejects(
+    command(['files', 'undo', turn.chatId, turn.id, 'src/new.ts', '--yes']),
+    /变化/,
+  );
   assert.equal(readFileSync(join(dir, 'new.ts'), 'utf8'), 'external');
 });
 
-test('write after a successful read can fill an empty file without changing the original', async (t) => {
+test('write after a successful read can fill an empty file', async (t) => {
   const path = 'src/empty.ts';
   const steps = [
     { tool: 'read', args: { path } },
@@ -792,8 +797,8 @@ test('write after a successful read can fill an empty file without changing the 
   const { dir, run, web, id } = await directoryTurn(t, (_, n) => steps[n - 1], 'src', true);
   const { version } = await web.saveFile(id, path, '', null);
   const turn = await run();
-  assert.deepEqual(turn.changes, [{ path, version, text: 'hello' }]);
-  assert.equal(readFileSync(join(dir, 'empty.ts'), 'utf8'), '');
+  assert.equal(turn.changes[0].version, version);
+  assert.equal(readFileSync(join(dir, 'empty.ts'), 'utf8'), 'hello');
 });
 
 test('read-only directories expose neither edit nor write', async (t) => {
@@ -813,7 +818,7 @@ test('read-only directories expose neither edit nor write', async (t) => {
   assert.deepEqual(readdirSync(dir), []);
 });
 
-test('Pi write cannot extend individual file grants and only rewrites the selected editable copy', async (t) => {
+test('Pi write cannot extend individual file grants and only rewrites the selected editable file', async (t) => {
   const paths = ['src/readonly.ts', 'src/selected.ts', 'src/new.ts'];
   const steps = paths.map((path) => ({ tool: 'write', args: { path, content: 'new' } }));
   steps.push({ parts: ['done'] });
@@ -830,8 +835,11 @@ test('Pi write cannot extend individual file grants and only rewrites the select
     turn.tools.map((e) => e.state),
     ['denied', 'completed', 'denied'],
   );
-  assert.deepEqual(turn.changes, [{ path: paths[1], version: entries[1].version, text: 'new' }]);
-  assert.equal(readFileSync(join(dir, 'selected.ts'), 'utf8'), 'old');
+  assert.deepEqual(
+    turn.changes.map((c) => c.path),
+    [paths[1]],
+  );
+  assert.equal(readFileSync(join(dir, 'selected.ts'), 'utf8'), 'new');
   assert.equal(existsSync(join(dir, 'new.ts')), false);
 });
 
@@ -854,7 +862,7 @@ test('a line beyond Pi read limits does not enable an existing file rewrite or s
   assert.deepEqual(turn.changes, []);
 });
 
-test('the eight file limit applies to new proposals, including empty files at the project root', async (t) => {
+test('the working directory supports more than eight changes including empty files', async (t) => {
   const steps = Array.from({ length: 9 }, (_, i) => ({
     tool: 'write',
     args: { path: `${i}.txt`, content: '' },
@@ -862,9 +870,108 @@ test('the eight file limit applies to new proposals, including empty files at th
   steps.push({ tool: 'ls', args: {} }, { parts: ['ok'] });
   const { run, root, requests } = await directoryTurn(t, (_, n) => steps[n - 1], '', true);
   const turn = await run();
-  assert.equal(turn.changes.length, 8);
-  assert.equal(turn.tools[8].state, 'denied');
+  assert.equal(turn.changes.length, 9);
+  assert.equal(turn.tools[8].state, 'completed');
   assert.match(requests[10].body.messages.at(-1).content, /7\.txt/);
-  assert.doesNotMatch(requests[10].body.messages.at(-1).content, /8\.txt/);
-  assert.equal(existsSync(join(root, '0.txt')), false);
+  assert.match(requests[10].body.messages.at(-1).content, /8\.txt/);
+  assert.equal(existsSync(join(root, '0.txt')), true);
+});
+
+test('permission snapshots are enforced before billing and project access is independent of a chat override', async (t) => {
+  const path = 'src/game.ts';
+  const steps = [
+    { tool: 'write', args: { path, content: 'real' } },
+    { parts: ['ok'] },
+    { parts: ['read'] },
+    { parts: ['another'] },
+    { parts: ['off'] },
+  ];
+  const { web, cli, id, run, input, dir, requests } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+  );
+  delete input.files;
+  input.permission = 'workspace-write';
+  const turn = await run();
+  assert.equal(readFileSync(join(dir, 'game.ts'), 'utf8'), 'real');
+  assert.equal(turn.changes[0].applied.turnId, turn.id);
+  assert.match(await cli.diffFile(turn.id, path), /\+real/);
+  const next = { ...input, id: crypto.randomUUID(), version: 1 };
+  await cli.setPermission({ chatId: turn.chatId, mode: 'read-only' });
+  await assert.rejects(web.send(next), { status: 409 });
+  next.permission = 'read-only';
+  await assert.rejects(
+    web.send({
+      ...next,
+      files: { entries: [], directory: { path: 'src', editable: true }, maxRequests: 4 },
+    }),
+    { status: 403 },
+  );
+  await runTurn(web, next);
+  assert.ok(!requests[2].body.tools.some((t) => t.function.name === 'write'));
+  await runTurn(web, { ...input, chatId: crypto.randomUUID(), id: crypto.randomUUID() });
+  assert.ok(requests[3].body.tools.some((t) => t.function.name === 'write'));
+  await web.setPermission({ projectId: id, mode: 'none' });
+  await runTurn(cli, {
+    ...input,
+    permission: 'none',
+    chatId: crypto.randomUUID(),
+    id: crypto.randomUUID(),
+  });
+  assert.equal(requests[4].body.tools?.length ?? 0, 0);
+  assert.equal((await web.history(turn.chatId)).chat.permission, 'read-only');
+  await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
+  assert.equal(existsSync(join(dir, 'game.ts')), false);
+  writeFileSync(join(dir, 'game.ts'), 'real');
+  await assert.rejects(cli.undoFile(turn.id, path, turn.changes[0].applied.version), {
+    status: 409,
+  });
+  assert.equal(readFileSync(join(dir, 'game.ts'), 'utf8'), 'real');
+  assert.equal((await web.history(turn.chatId)).turns[0].changes[0].applied.undone, true);
+});
+
+test('a real edit is visible before the next request, and stale undo cannot overwrite an external edit', async (t) => {
+  const path = 'src/entry.ts';
+  let real;
+  const { web, input, dir, run } = await directoryTurn(t, (_, n) => {
+    if (n === 1) return { tool: 'read', args: { path } };
+    if (n === 2)
+      return { tool: 'edit', args: { path, edits: [{ oldText: 'one', newText: 'two' }] } };
+    real = readFileSync(join(dir, 'entry.ts'), 'utf8');
+    return { parts: ['done'] };
+  });
+  delete input.files;
+  input.permission = 'workspace-write';
+  const disk = join(dir, 'entry.ts');
+  writeFileSync(disk, 'one');
+  const turn = await run();
+  assert.equal(real, 'two');
+  await assert.rejects(web.undoFile(turn.id, path, '0'.repeat(64)), { status: 409 });
+  assert.equal(readFileSync(disk, 'utf8'), 'two');
+  writeFileSync(disk, 'user');
+  await assert.rejects(web.undoFile(turn.id, path, turn.changes[0].applied.version), {
+    status: 409,
+  });
+  assert.equal(readFileSync(disk, 'utf8'), 'user');
+});
+
+test('CLI default project access, new chat overrides and permission reset use the same state as Web', async (t) => {
+  const { web, id, command, requests } = await directoryTurn(t, () => ({ parts: ['ok'] }));
+  await command(['projects', 'permission', id, 'read-only']);
+  assert.equal((await web.projects())[0].defaultPermission, 'read-only');
+  const first = await command(['send', 'new', '分析', '--project', id, '--permission', 'none']);
+  const sibling = await command(['send', 'new', '分析', '--project', id]);
+  assert.equal((await web.history(first.chatId)).chat.permission, 'none');
+  assert.equal(requests[0].body.tools?.length ?? 0, 0);
+  assert.ok(!requests[1].body.tools.some((t) => t.function.name === 'edit'));
+  await command(['permission', first.chatId, 'inherit']);
+  await web.setPermission({ projectId: id, mode: 'workspace-write' });
+  await command(['send', first.chatId, '再试']);
+  assert.ok(requests[2].body.tools.some((t) => t.function.name === 'edit'));
+  await command(['permission', sibling.chatId, 'read-only']);
+  await assert.rejects(
+    command(['send', sibling.chatId, '越权', '--edit-dir', '.', '--requests', '2']),
+    /权限/,
+  );
+  assert.equal(requests.length, 3);
 });

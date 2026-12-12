@@ -257,3 +257,38 @@ test('project defaults and chat overrides survive restart without changing sibli
   await assert.rejects(again.setPermission({ projectId: p.id, mode: 'inherit' }), { status: 400 });
   await assert.rejects(again.setPermission({ projectId: p.id, mode: 'anything' }), { status: 400 });
 });
+
+test('legacy project rows gain no ongoing file permission on upgrade', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-legacy-'));
+  const file = join(root, 'db.sqlite');
+  const id = uuid();
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE projects(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
+  db.prepare('INSERT INTO projects VALUES(?,?)').run(
+    id,
+    JSON.stringify({
+      id,
+      name: 'legacy',
+      root,
+      identity: 'old',
+      host: 'old',
+      created: 1,
+      request: { id, name: 'legacy', root, createFolder: false },
+    }),
+  );
+  db.close();
+  const api = new ChatApi(file);
+  const server = createLocalServer(api);
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+  assert.equal((await client.projects())[0].defaultPermission, 'none');
+  await client.setPermission({ projectId: id, mode: 'read-only' });
+  assert.equal((await client.projects())[0].defaultPermission, 'read-only');
+});

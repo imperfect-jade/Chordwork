@@ -1,6 +1,7 @@
-import type { Chat, ChatClient, ModelInfo, Project } from '@chordwork/client';
+import type { Chat, ChatClient, ModelInfo, Permission, Project } from '@chordwork/client';
 import { ArrowLeft, ChevronRight, Folder, FolderPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import PermissionSelect from './PermissionSelect.js';
 import { folderState } from './ProjectTree.js';
 import { explain } from './useChat.js';
 
@@ -33,6 +34,7 @@ export default function ProjectDialog({
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [root, setRoot] = useState('');
+  const [defaultPermission, setDefaultPermission] = useState<Permission>('workspace-write');
   const [createFolder, setCreateFolder] = useState(false);
   const [model, setModel] = useState(
     models.some((m) => m.key === current?.key) ? (current?.key ?? '') : '',
@@ -71,6 +73,7 @@ export default function ProjectDialog({
           name,
           root,
           createFolder,
+          defaultPermission,
           chatId: move?.id,
         });
         complete(move?.id ?? '', project.id);
@@ -196,6 +199,21 @@ export default function ProjectDialog({
                   onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
                   required
                 />
+              </label>
+              <label htmlFor="newProjectPermission">
+                项目默认权限
+                <PermissionSelect
+                  id="newProjectPermission"
+                  value={defaultPermission}
+                  disabled={busy}
+                  change={(mode) => {
+                    if (mode !== 'inherit') setDefaultPermission(mode);
+                  }}
+                />
+                <small>
+                  普通对话可单独调整。可写时 Pi
+                  将直接修改文件。模型可按授权读取内容，工具调用可能多次计费。
+                </small>
               </label>
               <label className="createDirectory">
                 <input
