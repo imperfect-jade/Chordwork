@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { ProjectFiles } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -218,6 +219,165 @@ async function runTurn(client, input) {
     if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
   }
 }
+
+for (const mode of ['turn', 'checkpoint']) {
+  test(`T126 ${mode} recovers only its own scope and preserves the cross-client conversation`, async (t) => {
+    const file = 'src/画质设置.txt';
+    const generated = 'src/result.txt';
+    const responses = [
+      { tool: 'read', args: { path: file } },
+      { tool: 'edit', args: { path: file, edits: [{ oldText: 'low', newText: 'high' }] } },
+      { parts: ['第一轮完成'] },
+      { tool: 'write', args: { path: generated, content: 'texture' } },
+      { parts: ['第二轮完成'] },
+      { tool: 'read', args: { path: file } },
+      { parts: ['已读取恢复后的设置'] },
+    ];
+    const { web, cli, dir, input, command, requests, run } = await directoryTurn(
+      t,
+      (_, n) => responses[n - 1],
+      'src',
+      true,
+    );
+    const original = '\uFEFFquality=low\r\nrenderer=software\r\n';
+    writeFileSync(join(dir, '画质设置.txt'), original);
+    const first = await run();
+    const second = await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 1 });
+    assert.equal(second.status, 'completed');
+    const diff = await web.diffFile(first.id, file);
+    assert.match(diff, /-.*quality=low/);
+    const target = { chatId: first.chatId, turnId: first.id, mode };
+    const preview = await web.previewRecovery(target);
+    const entries = [{ path: file, action: 'restore' }];
+    if (mode === 'checkpoint') entries.unshift({ path: generated, action: 'delete' });
+    assert.deepEqual(preview.entries, entries);
+    assert.equal(readFileSync(join(dir, 'result.txt'), 'utf8'), 'texture');
+    assert.match(readFileSync(join(dir, '画质设置.txt'), 'utf8'), /high/);
+
+    const subcommand = mode === 'turn' ? 'undo-turn' : 'restore';
+    const args = ['files', subcommand, first.chatId, first.id];
+    assert.deepEqual(await command(args), preview);
+    const restored = await command([...args, '--confirm', preview.confirmation]);
+    assert.equal(restored.state, 'completed');
+    assert.deepEqual(
+      restored.completed,
+      entries.map((entry) => entry.path),
+    );
+    assert.equal(readFileSync(join(dir, '画质设置.txt'), 'utf8'), original);
+    assert.equal(existsSync(join(dir, 'result.txt')), mode === 'turn');
+    assert.equal(requests.length, 5);
+    await assert.rejects(web.applyRecovery(target, preview.confirmation), { status: 409 });
+    const history = await web.history(first.chatId);
+    assert.equal(history.chat.id, first.chatId);
+    assert.deepEqual(
+      history.turns.map(({ id, answer }) => ({ id, answer })),
+      [
+        { id: first.id, answer: first.answer },
+        { id: second.id, answer: second.answer },
+      ],
+    );
+    assert.deepEqual(history.turns[0].recoveries, [restored]);
+    assert.ok(history.turns[0].changes[0].applied.undone);
+    assert.equal(!!history.turns[1].changes[0].applied.undone, mode === 'checkpoint');
+    assert.equal(await cli.diffFile(first.id, file), diff);
+    await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 2 });
+    assert.match(requests[6].body.messages.at(-1).content, /quality=low/);
+  });
+}
+
+test('recovery rejects a stale preview before touching any file and can narrow its scope', async (t) => {
+  const responses = [
+    { tool: 'write', args: { path: 'src/a.txt', content: 'agent a' } },
+    { tool: 'write', args: { path: 'src/b.txt', content: 'agent b' } },
+    { parts: ['完成'] },
+  ];
+  const { web, cli, dir, run } = await directoryTurn(t, (_, n) => responses[n - 1], 'src', true);
+  const turn = await run();
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn' };
+  const original = await web.previewRecovery(target);
+  writeFileSync(join(dir, 'b.txt'), 'user edit');
+  await assert.rejects(cli.applyRecovery(target, original.confirmation), { status: 409 });
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'agent a');
+  const conflict = await cli.previewRecovery(target);
+  assert.equal(conflict.confirmation, null);
+  assert.deepEqual(
+    conflict.entries.map((entry) => entry.action),
+    ['delete', 'conflict'],
+  );
+  const selected = { ...target, paths: ['src/a.txt'] };
+  const preview = await web.previewRecovery(selected);
+  assert.equal((await cli.applyRecovery(selected, preview.confirmation)).state, 'completed');
+  assert.equal(existsSync(join(dir, 'a.txt')), false);
+  assert.equal(readFileSync(join(dir, 'b.txt'), 'utf8'), 'user edit');
+});
+
+test('history checks intervening same-path writes even when disk content matches an older edit', async (t) => {
+  const path = 'src/a.txt';
+  const responses = [
+    { tool: 'write', args: { path, content: 'first' } },
+    { parts: ['新建'] },
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'second' } },
+    { parts: ['续改'] },
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'first' } },
+    { parts: ['另一个会话恢复了同样的文本'] },
+  ];
+  const { web, dir, input, run } = await directoryTurn(t, (_, n) => responses[n - 1], 'src', true);
+  const first = await run();
+  const second = await runTurn(web, { ...input, id: crypto.randomUUID(), version: 1 });
+  const other = await runTurn(web, {
+    ...input,
+    chatId: crypto.randomUUID(),
+    id: crypto.randomUUID(),
+  });
+  const target = { chatId: first.chatId, turnId: first.id, mode: 'turn' };
+  assert.equal((await web.previewRecovery(target)).confirmation, null);
+  await assert.rejects(web.undoFile(first.id, path, first.changes[0].applied.version), {
+    status: 409,
+  });
+  const checkpoint = { ...target, mode: 'checkpoint' };
+  assert.equal((await web.previewRecovery(checkpoint)).confirmation, null);
+  await web.undoFile(other.id, path, other.changes[0].applied.version);
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'second');
+  const preview = await web.previewRecovery(checkpoint);
+  assert.deepEqual(preview.entries, [{ path, action: 'delete' }]);
+  assert.deepEqual((await web.applyRecovery(checkpoint, preview.confirmation)).completed, [path]);
+  const { turns } = await web.history(first.chatId);
+  assert.equal(turns[1].id, second.id);
+  assert.ok(turns.every((turn) => turn.changes[0].applied.undone));
+  assert.equal(existsSync(join(dir, 'a.txt')), false);
+});
+
+test('a recovery interrupted by a filesystem error records its completed paths and can resume the rest', async (t) => {
+  const responses = [
+    { tool: 'write', args: { path: 'src/a.txt', content: 'agent a' } },
+    { tool: 'write', args: { path: 'src/b.txt', content: 'agent b' } },
+    { parts: ['完成'] },
+  ];
+  const { web, cli, dir, run } = await directoryTurn(t, (_, n) => responses[n - 1], 'src', true);
+  const turn = await run();
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn' };
+  const { confirmation } = await web.previewRecovery(target);
+  const original = ProjectFiles.prototype.undo;
+  const mocked = t.mock.method(ProjectFiles.prototype, 'undo', function (path, ...args) {
+    if (path === 'src/b.txt') throw new Error('injected filesystem error');
+    return original.call(this, path, ...args);
+  });
+  const result = await cli.applyRecovery(target, confirmation);
+  mocked.mock.restore();
+  assert.equal(result.state, 'partial');
+  assert.deepEqual(result.completed, ['src/a.txt']);
+  assert.deepEqual(result.pending, ['src/b.txt']);
+  assert.equal(existsSync(join(dir, 'a.txt')), false);
+  assert.equal(existsSync(join(dir, 'b.txt')), true);
+  assert.deepEqual((await cli.history(turn.chatId)).turns[0].recoveries, [result]);
+  const remaining = await cli.previewRecovery(target);
+  assert.deepEqual(remaining.entries, [{ path: 'src/b.txt', action: 'delete' }]);
+  assert.equal((await web.applyRecovery(target, remaining.confirmation)).state, 'completed');
+  assert.equal(existsSync(join(dir, 'b.txt')), false);
+});
+
 test('Pi writes only chosen versions, coalesces edits and supports versioned undo', async (t) => {
   const { web, cli, id, dir } = await setup(t);
   const path = 'src/volume.ts';

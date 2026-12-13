@@ -106,6 +106,7 @@ M0 先用模拟服务验证“讨论 → 保存草稿 → 等待用户 → 跨�
 | GET /v1/projects | 按执行主机、规范化目录和文件系统标识复核项目状态。失联或目录已变更时仍可查询历史和讨论文本 |
 | POST /v1/permissions | 用 projectId 或 chatId 和 mode 更新默认权限或单会话覆盖 |
 | POST /v1/files/diff、POST /v1/files/undo | 按 turnId、path 获取差异，撤销时另传预期写入版本 version |
+| POST /v1/files/recovery/preview、POST /v1/files/recovery/apply | 按会话、锚点回合和模式预览整轮撤销或历史恢复。可限定路径，确认时提交当前预览确认码 |
 | POST /v1/files | [项目文件](files.md)的目录、搜索、读取、新建与版本化保存操作 |
 | POST /v1/projects | 提交稳定的 id、name、绝对路径 root、createFolder。仅显式选择创建才新建末级目录。可传 chatId，在同一 SQLite 事务内登记项目、变更独立对话归属并记录转入。磁盘目录不受数据库回滚影响 |
 | POST /v1/projects/transfer | 将 chatId 整段转入 projectId。重复转入相同项目无副作用，已属于其他项目返回 409。转入不增加消息版本 |

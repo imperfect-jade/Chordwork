@@ -22,6 +22,8 @@ import {
   pairingSchema,
   permissionChangeSchema,
   profileRef,
+  recoveryApplyRequestSchema,
+  recoveryPreviewRequestSchema,
   saveServiceSchema,
   sendSchema,
   serviceActionSchema,
@@ -29,6 +31,7 @@ import {
 } from '@chordwork/contracts';
 import { ChatError, Conversations, Projects } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
+import { FileRecoveryService } from './file-recovery.js';
 import { Services } from './services.js';
 
 function reply(res: ServerResponse, data: unknown, status = 200) {
@@ -75,6 +78,7 @@ export class ChatApi {
   private store: ChatStore;
   private engine: Conversations;
   private projects: Projects;
+  private recovery: FileRecoveryService;
 
   constructor(
     private readonly path: string,
@@ -83,6 +87,7 @@ export class ChatApi {
     vault?: typeof systemCredentials,
   ) {
     this.store = new ChatStore(path);
+    this.recovery = new FileRecoveryService(this.store, (projectId) => this.files(projectId));
     try {
       this.services = new Services(this.store, vault);
       if (initial)
@@ -160,6 +165,14 @@ export class ChatApi {
         this.projects.setPermission(parse(permissionChangeSchema, data));
         return reply(res, { ok: true });
       }
+      if (path === '/v1/files/recovery/preview')
+        return reply(res, this.recovery.preview(parse(recoveryPreviewRequestSchema, data)));
+      if (path === '/v1/files/recovery/apply') {
+        const { confirmation, ...target } = parse(recoveryApplyRequestSchema, data);
+        const result = this.recovery.apply(target, confirmation);
+        this.broadcast({ type: 'files-recovered', chatId: target.chatId });
+        return reply(res, result);
+      }
       if (path === '/v1/files/diff' || path === '/v1/files/undo') {
         const ref = parse(editRefSchema, data);
         const turn = this.store.findTurn(ref.turnId);
@@ -168,15 +181,13 @@ export class ChatApi {
         if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
         if (path === '/v1/files/diff')
           return reply(res, generateUnifiedPatch(ref.path, edit.before ?? '', edit.after));
-        const chat = this.store.findChat(turn.chatId);
-        if (!chat?.projectId || chat.running) throw new ChatError(409, '请先等待对话结束');
-        if (change.applied.undone) throw new ChatError(409, '这次修改已经撤销');
-        if (ref.version !== change.applied.version)
-          throw new ChatError(409, '修改记录已更新，请重新查看差异');
-        this.files(chat.projectId).undo(ref.path, change.applied.version, edit.before);
-        change.applied.undone = true;
-        this.store.updateTurn(turn);
-        this.broadcast({ type: 'edit-undone', chatId: chat.id, turnId: turn.id, path: ref.path });
+        this.recovery.undo(turn.chatId, turn.id, ref.path, ref.version);
+        this.broadcast({
+          type: 'edit-undone',
+          chatId: turn.chatId,
+          turnId: turn.id,
+          path: ref.path,
+        });
         return reply(res, { ok: true });
       }
       if (path === '/v1/projects')

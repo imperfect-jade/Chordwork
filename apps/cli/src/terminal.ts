@@ -20,7 +20,7 @@ export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
     console.log(clean(`\n你  ${turn.input}\nPi  ${turn.answer}`));
-    if (turn.files) console.log(clean(fileSummary(turn)));
+    if (turn.files || turn.recoveries?.length) console.log(clean(fileSummary(turn)));
     if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
     if (turn.omitted) console.log(`本轮未传入较早的 ${turn.omitted} 轮对话`);
   }
@@ -167,6 +167,7 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
+    console.log('文件恢复  /undo-turn 回合ID  /restore 回合ID  · 预览后可追加 --confirm 确认码');
     console.log(
       '仅下一条消息  /explore 次数 目录  /edit-dir 次数 目录  /nofiles 清除授权 · . 表示项目根目录',
     );
@@ -220,6 +221,11 @@ export async function interactive(client: ChatClient, initial: string) {
         } else if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
+        } else if (/^\/(undo-turn|restore)(\s|$)/u.test(line)) {
+          if (id === 'new' || !project || workflow) throw new Error('请先进入普通项目对话');
+          const [command, turn, ...options] = line.slice(1).split(/\s+/u);
+          if (!command || !turn) throw new Error('请提供回合 ID，可用 /history 查看');
+          console.log(clean(await fileCommand(client, [command, id, turn, ...options], false)));
         } else if (/^\/(files|read|find)(\s|$)/u.test(line)) {
           if (!project) throw new Error('请使用 /project 选择项目');
           const command = line.split(/\s/u)[0];

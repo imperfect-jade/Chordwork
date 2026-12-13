@@ -1,5 +1,6 @@
 export type {
   FileEntry,
+  FileRecovery,
   FileRequest,
   HostInfo,
   Listing,

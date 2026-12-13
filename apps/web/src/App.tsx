@@ -1,4 +1,4 @@
-import { ChatClient, type FileChange } from '@chordwork/client';
+import { ChatClient, type FileChange, type RecoveryTarget } from '@chordwork/client';
 import {
   ArrowUp,
   ChevronDown,
@@ -31,6 +31,7 @@ const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
 const Files = lazy(() => import('./Files.js'));
 const FileReview = lazy(() => import('./FileReview.js'));
+const RecoveryDialog = lazy(() => import('./RecoveryDialog.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
 if (initial) window.history.replaceState(null, '', location.pathname);
 
@@ -89,7 +90,17 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState<boolean | FileChange>(false);
+  const [recovery, setRecovery] = useState<RecoveryTarget>();
   const changes = c.turns.at(-1)?.changes;
+  const latestRestorable = c.turns.findLastIndex((turn) =>
+    turn.changes?.some((change) => change.applied && !change.applied.undone),
+  );
+  const reviewedChange =
+    typeof details === 'object' && details.applied
+      ? (c.turns
+          .find((turn) => turn.id === details.applied?.turnId)
+          ?.changes?.find((change) => change.path === details.path) ?? details)
+      : details;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -286,8 +297,16 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 </div>
               )}
               <Suspense fallback={<p>正在显示消息…</p>}>
-                {c.turns.map((t) => (
-                  <Message key={t.id} turn={t} review={setDetails} />
+                {c.turns.map((t, index) => (
+                  <Message
+                    key={t.id}
+                    turn={t}
+                    review={setDetails}
+                    openRecovery={
+                      project && !discussion && !c.running && c.online ? setRecovery : undefined
+                    }
+                    canCheckpoint={index <= latestRestorable}
+                  />
                 ))}
               </Suspense>
             </div>
@@ -521,13 +540,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           )}
         </div>
       </main>
-      {project && typeof details === 'object' && (
+      {project && typeof reviewedChange === 'object' && (
         <Suspense fallback={null}>
           <FileReview
-            key={details.path + (details.applied?.turnId ?? '')}
+            key={reviewedChange.path + (reviewedChange.applied?.turnId ?? '')}
             projectId={project.id}
             client={client}
-            change={details}
+            change={reviewedChange}
             close={() => setDetails(false)}
           />
         </Suspense>
@@ -660,6 +679,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               setAction(undefined);
             }}
           />
+        </Suspense>
+      )}
+      {recovery?.chatId === c.id && (
+        <Suspense fallback={<span role="status">正在加载恢复预览…</span>}>
+          <RecoveryDialog client={client} target={recovery} close={() => setRecovery(undefined)} />
         </Suspense>
       )}
       {models && (

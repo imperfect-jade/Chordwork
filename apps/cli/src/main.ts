@@ -84,7 +84,9 @@ async function main() {
     return;
   }
   if (command === 'files') {
-    const result = await fileCommand(client, args.slice(1), json);
+    const result = await fileCommand(client, args.slice(1), json, () => {
+      process.exitCode = 1;
+    });
     console.log(json ? result : clean(result));
     return;
   }

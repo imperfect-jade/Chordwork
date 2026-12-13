@@ -97,3 +97,46 @@ test('database excludes another writer, preserves partial text and never replays
   assert.equal(restarted.findTurn(next.id).status, 'failed');
   assert.doesNotMatch(JSON.stringify(restarted.history(chatId)), /sensitive/);
 });
+
+test('a service restart preserves a stopped recovery and flags its outstanding files for review', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-recovery-'));
+  const file = join(root, 'chat.sqlite');
+  const { id, chatId, input } = message();
+  const recovery = {
+    id: crypto.randomUUID(),
+    mode: 'checkpoint',
+    state: 'running',
+    completed: ['first.txt'],
+    pending: ['second.txt'],
+  };
+  const store = new ChatStore(file);
+  store.save(
+    { id: chatId, title: input, updated: 1, version: 1, model, running: false },
+    {
+      id,
+      chatId,
+      input,
+      answer: 'conversation stays',
+      created: 1,
+      omitted: 0,
+      status: 'completed',
+      error: null,
+      usage: null,
+    },
+  );
+  store.saveRecovery(id, recovery);
+  store.close();
+  const restarted = new ChatStore(file);
+  t.after(() => {
+    restarted.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const [turn] = restarted.history(chatId).turns;
+  assert.equal(turn.answer, 'conversation stays');
+  assert.equal(turn.status, 'completed');
+  const [{ state, completed, pending, error }] = turn.recoveries;
+  assert.equal(state, 'interrupted');
+  assert.deepEqual(completed, ['first.txt']);
+  assert.deepEqual(pending, ['second.txt']);
+  assert.match(error, /核对/);
+});

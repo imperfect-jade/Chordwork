@@ -60,7 +60,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       try {
         for await (const event of client.events(signal)) {
           if (signal.aborted) return;
-          if (event.type === 'edit-undone') {
+          if (event.type === 'edit-undone' || event.type === 'files-recovered') {
             if (event.chatId === id) {
               const snapshot = await client.history(id);
               if (!signal.aborted) setHistory(snapshot);

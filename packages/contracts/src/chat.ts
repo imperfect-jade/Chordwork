@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { fileAccessSchema, fileChangeSchema, toolRecordSchema } from './files.js';
+import {
+  fileAccessSchema,
+  fileChangeSchema,
+  fileRecoverySchema,
+  toolRecordSchema,
+} from './files.js';
 
 import { permissionSchema } from './projects.js';
 
@@ -58,6 +63,7 @@ export const turnSchema = z.object({
   files: fileAccessSchema.optional(),
   tools: z.array(toolRecordSchema).optional(),
   changes: z.array(fileChangeSchema).optional(),
+  recoveries: z.array(fileRecoverySchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
   error: z.string().nullable(),
   usage: z.object({ input: count, output: count, cacheRead: count, cacheWrite: count }).nullable(),
@@ -69,6 +75,7 @@ export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('models') }),
   z.object({ type: z.literal('projects') }),
   z.object({ type: z.literal('edit-undone'), chatId: id, turnId: id, path: z.string() }),
+  z.object({ type: z.literal('files-recovered'), chatId: id }),
   z.object({ type: z.literal('turn'), chat: chatSchema, turn: turnSchema }),
 ]);
 export type ModelInfo = z.infer<typeof modelSchema>;

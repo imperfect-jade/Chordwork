@@ -4,6 +4,7 @@ import type {
   Chat,
   ConversationStore,
   FileEdit,
+  FileRecovery,
   History,
   ProjectRecord,
   ProjectStore,
@@ -26,10 +27,29 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
+        CREATE INDEX IF NOT EXISTS file_edits_path ON file_edits(path);
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
-        UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;
-        COMMIT;`);
+        UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;`);
+      const interrupted = this.db
+        .prepare(
+          `SELECT data FROM turns WHERE EXISTS (
+            SELECT 1 FROM json_each(turns.data,'$.recoveries')
+            WHERE json_extract(value,'$.state')='running'
+          )`,
+        )
+        .all();
+      for (const row of interrupted) {
+        const turn: Turn = JSON.parse(String(row.data));
+        for (const recovery of turn.recoveries ?? []) {
+          if (recovery.state === 'running') {
+            recovery.state = 'interrupted';
+            recovery.error = '服务在恢复过程中中断，请核对剩余文件的实际状态';
+          }
+        }
+        this.updateTurn(turn);
+      }
+      this.db.exec('COMMIT');
     } catch (error) {
       this.db.close();
       throw error;
@@ -109,7 +129,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
       throw error;
     }
   }
-  updateTurn(turn: Turn) {
+  private updateTurn(turn: Turn) {
     this.db.prepare('UPDATE turns SET data=? WHERE id=?').run(JSON.stringify(turn), turn.id);
   }
 
@@ -122,6 +142,52 @@ export class ChatStore implements ConversationStore, ProjectStore {
       before: row.original === null ? null : String(row.original),
       after: String(row.edited),
     };
+  }
+
+  // A write moves the row to the end, even when its turn already edited this path.
+  // Read only the active lineage since the oldest edit selected for recovery.
+  activeEdits(projectId: string, path: string, since: string) {
+    return this.db
+      .prepare(
+        `SELECT edits.turn FROM file_edits AS edits
+         JOIN turns ON turns.id=edits.turn
+         JOIN chats ON chats.id=turns.chat
+         WHERE edits.path=? AND json_extract(chats.data,'$.projectId')=?
+           AND edits.rowid >= (SELECT rowid FROM file_edits WHERE turn=? AND path=?)
+           AND EXISTS (
+             SELECT 1 FROM json_each(turns.data,'$.changes')
+             WHERE json_extract(value,'$.path')=edits.path
+               AND json_type(value,'$.applied')='object'
+               AND coalesce(json_extract(value,'$.applied.undone'),0)=0
+           )
+         ORDER BY edits.rowid DESC`,
+      )
+      .all(path, projectId, since, path)
+      .map((row) => String(row.turn));
+  }
+
+  saveRecovery(
+    anchor: string,
+    recovery: FileRecovery | undefined,
+    restored?: { path: string; turns: string[] },
+  ) {
+    this.transaction(() => {
+      for (const id of new Set([anchor, ...(restored?.turns ?? [])])) {
+        const turn = this.findTurn(id);
+        if (!turn) throw new Error('Missing file recovery turn');
+        if (restored?.turns.includes(id)) {
+          const change = turn.changes?.find((entry) => entry.path === restored.path);
+          if (!change?.applied) throw new Error('Missing file recovery edit');
+          change.applied.undone = true;
+        }
+        if (id === anchor && recovery)
+          turn.recoveries = [
+            ...(turn.recoveries ?? []).filter((entry) => entry.id !== recovery.id),
+            recovery,
+          ];
+        this.updateTurn(turn);
+      }
+    });
   }
 
   save(chat: Chat, turn: Turn, edit?: FileEdit) {
@@ -141,7 +207,8 @@ export class ChatStore implements ConversationStore, ProjectStore {
       else if (edit)
         this.db
           .prepare(
-            'INSERT INTO file_edits VALUES(?,?,?,?) ON CONFLICT(turn,path) DO UPDATE SET edited=excluded.edited',
+            `INSERT INTO file_edits VALUES(?,?,?,?) ON CONFLICT(turn,path) DO UPDATE SET
+             edited=excluded.edited,rowid=(SELECT max(rowid)+1 FROM file_edits)`,
           )
           .run(turn.id, edit.path, edit.before, edit.after);
     });

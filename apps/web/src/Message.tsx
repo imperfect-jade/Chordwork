@@ -1,4 +1,4 @@
-import type { FileChange, Turn } from '@chordwork/client';
+import type { FileChange, RecoveryTarget, Turn } from '@chordwork/client';
 import { Check, Copy, FileDiff } from 'lucide-react';
 import { memo, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -23,9 +23,13 @@ const results = {
 const Message = memo(function Message({
   turn,
   review,
+  openRecovery,
+  canCheckpoint,
 }: {
   turn: Turn;
   review: (change: FileChange) => void;
+  openRecovery: ((target: RecoveryTarget) => void) | undefined;
+  canCheckpoint: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
@@ -38,7 +42,20 @@ const Message = memo(function Message({
   }[turn.status];
   return (
     <article>
-      <div className="user">{turn.input}</div>
+      <div className="user">
+        {turn.input}
+        {openRecovery && canCheckpoint && (
+          <button
+            type="button"
+            className="linkButton recoveryLink"
+            onClick={() =>
+              openRecovery({ chatId: turn.chatId, turnId: turn.id, mode: 'checkpoint' })
+            }
+          >
+            将文件恢复到本轮之前
+          </button>
+        )}
+      </div>
       <div className="assistant">
         <Mark />
         <div className="markdown">
@@ -97,6 +114,28 @@ const Message = memo(function Message({
                 · {change.path}
               </button>
             </div>
+          ))}
+          {openRecovery &&
+            turn.changes?.some((change) => change.applied && !change.applied.undone) && (
+              <button
+                type="button"
+                className="linkButton"
+                onClick={() => openRecovery({ chatId: turn.chatId, turnId: turn.id, mode: 'turn' })}
+              >
+                撤销本轮
+              </button>
+            )}
+          {turn.recoveries?.map((recovery) => (
+            <details className="fileTrace" key={recovery.id}>
+              <summary>
+                {recovery.mode === 'turn' ? '撤销本轮' : '恢复历史检查点'} · 已处理{' '}
+                {recovery.completed.length} 个文件
+                {recovery.pending.length > 0 && ` · ${recovery.pending.length} 个待核对`}
+              </summary>
+              {recovery.completed.length > 0 && <div>{recovery.completed.join('、')}</div>}
+              {recovery.pending.length > 0 && <div>待核对 · {recovery.pending.join('、')}</div>}
+              {recovery.error && <div>{recovery.error}</div>}
+            </details>
           ))}
           {status && (
             <small className={turn.status === 'failed' ? 'error' : 'status'}>

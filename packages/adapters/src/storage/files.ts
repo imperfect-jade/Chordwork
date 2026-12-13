@@ -36,6 +36,10 @@ import { localFolders } from './folders.js';
 const maxBytes = 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
+  return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+}
+
 function validate(part: string) {
   if (
     !part ||
@@ -214,26 +218,44 @@ export class ProjectFiles {
     }
   }
 
-  undo(path: string, version: string, before: string | null) {
+  verifyUndo(path: string, version: string) {
     try {
       requireWritablePath(path);
-      if (before !== null) {
-        this.commit(path, before, version, true);
-        return;
-      }
       const file = this.snapshot(path);
-      if (file.file.version !== version) throw new ChatError(409, '文件已变化，无法撤销新建');
-      unlinkSync(file.full);
+      if (file.file.version !== version) throw new ChatError(409, '磁盘文件已变化');
+      if (file.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
+      accessSync(file.full, constants.W_OK);
+      accessSync(dirname(file.full), constants.W_OK | constants.X_OK);
+      return identity(file.stat);
     } catch (error) {
       return ioError(error);
     }
   }
 
-  private commit(path: string, text: string, version: string | null, restore = false) {
+  undo(path: string, version: string, before: string | null, expectedIdentity: string) {
+    try {
+      if (this.verifyUndo(path, version) !== expectedIdentity)
+        throw new ChatError(409, '文件已被替换，请重新预览');
+      if (before !== null) this.commit(path, before, version, true, expectedIdentity);
+      else unlinkSync(this.locate(path, 'file'));
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+
+  private commit(
+    path: string,
+    text: string,
+    version: string | null,
+    restore = false,
+    expectedIdentity?: string,
+  ) {
     requireWritablePath(path);
     const old = version === null ? undefined : this.snapshot(path);
     if (old && old.file.version !== version)
       throw new ChatError(409, '文件已变化，保留当前编辑，请重新核对磁盘版本');
+    if (old && expectedIdentity && identity(old.stat) !== expectedIdentity)
+      throw new ChatError(409, '文件已被替换，请重新预览');
     if (old?.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
     const full = old?.full ?? this.locate(path, 'new');
     if (old) accessSync(full, constants.W_OK);

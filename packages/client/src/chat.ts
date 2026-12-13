@@ -9,6 +9,7 @@ import {
   type FileChange,
   type FileRequest,
   fileEntrySchema,
+  fileRecoverySchema,
   historySchema,
   hostSchema,
   indexSchema,
@@ -18,6 +19,8 @@ import {
   pairingSchema,
   projectSchema,
   projectsSchema,
+  type RecoveryTarget,
+  recoveryPreviewSchema,
   reportSchema,
   type SaveService,
   type SendInput,
@@ -41,6 +44,7 @@ export type {
   FileAccess,
   FileChange,
   FileEntry,
+  FileRecovery,
   History,
   HostInfo,
   Listing,
@@ -48,6 +52,8 @@ export type {
   Permission,
   PermissionChange,
   Project,
+  RecoveryPreview,
+  RecoveryTarget,
   SaveService,
   SearchResult,
   SendInput,
@@ -156,6 +162,22 @@ export class ChatClient {
   }
   async undoFile(turnId: string, path: string, version: string) {
     await this.request('files/undo', { turnId, path, version });
+  }
+  async previewRecovery(target: RecoveryTarget, signal?: AbortSignal) {
+    return recoveryPreviewSchema.parse(
+      await (await this.request('files/recovery/preview', target, signal)).json(),
+    );
+  }
+  async applyRecovery(target: RecoveryTarget, confirmation: string) {
+    return fileRecoverySchema.parse(
+      await (
+        await this.request(
+          'files/recovery/apply',
+          { ...target, confirmation },
+          AbortSignal.timeout(120000),
+        )
+      ).json(),
+    );
   }
   async reviewFile(projectId: string, change: FileChange) {
     try {

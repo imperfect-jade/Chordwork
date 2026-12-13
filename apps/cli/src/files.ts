@@ -1,10 +1,11 @@
-import type { ChatClient, FileAccess, Turn } from '@chordwork/client';
+import type { ChatClient, FileAccess, RecoveryTarget, Turn } from '@chordwork/client';
 import { flags } from './projects.js';
 
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
   files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
   files create <项目ID> <路径> --stdin | files save <项目ID> <路径> <版本> --stdin
   files review <对话ID> <回合ID> <路径> | files undo <对话ID> <回合ID> <路径> --yes
+  files undo-turn|restore <对话ID> <回合ID> [--path 路径]... [--confirm 预览确认码]
   旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
   send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
   或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录
@@ -28,7 +29,12 @@ async function stdin(keepBom: boolean) {
   }
 }
 
-export async function fileCommand(client: ChatClient, args: string[], json: boolean) {
+export async function fileCommand(
+  client: ChatClient,
+  args: string[],
+  json: boolean,
+  partial?: () => void,
+) {
   const [action, id, path, value, flag] = args;
   const output = (data: unknown, text: string) => (json ? JSON.stringify(data) : text);
   if (!id) throw new Error(fileUsage);
@@ -44,6 +50,58 @@ export async function fileCommand(client: ChatClient, args: string[], json: bool
     );
   }
   if (!path) throw new Error(fileUsage);
+  if (action === 'undo-turn' || action === 'restore') {
+    const paths: string[] = [];
+    let confirmation: string | undefined;
+    for (let i = 3; i < args.length; i += 2) {
+      const option = args[i];
+      const value = args[i + 1];
+      if (!value) throw new Error(fileUsage);
+      if (option === '--path') paths.push(value);
+      else if (option === '--confirm' && !confirmation && /^[a-f0-9]{64}$/u.test(value))
+        confirmation = value;
+      else throw new Error(fileUsage);
+    }
+    const target: RecoveryTarget = {
+      chatId: id,
+      turnId: path,
+      mode: action === 'undo-turn' ? 'turn' : 'checkpoint',
+      ...(paths.length && { paths }),
+    };
+    if (confirmation) {
+      const result = await client.applyRecovery(target, confirmation);
+      if (result.state !== 'completed') partial?.();
+      return output(
+        result,
+        [
+          `已处理 ${result.completed.length} 个文件`,
+          ...result.completed,
+          ...(result.error ? [result.error] : []),
+          ...result.pending.map((entry) => `待核对 · ${entry}`),
+        ].join('\n'),
+      );
+    }
+    const preview = await client.previewRecovery(target);
+    const labels = {
+      restore: '恢复原内容',
+      delete: '删除新建文件',
+      unchanged: '已处于目标版本',
+      conflict: '有冲突',
+    };
+    return output(
+      preview,
+      [
+        ...(preview.entries.length ? [] : ['所选范围没有待恢复的文件']),
+        ...preview.entries.map(
+          (entry) =>
+            `${labels[entry.action]} · ${entry.path}${entry.reason ? ` · ${entry.reason}` : ''}`,
+        ),
+        ...(preview.confirmation
+          ? [`确认恢复请在同一命令追加 --confirm ${preview.confirmation}`]
+          : []),
+      ].join('\n'),
+    );
+  }
   if (action === 'search' && (path === 'text' || path === 'path') && value && args.length === 4) {
     const data = await client.searchFiles(id, value, path);
     const rows = data.hits.map((h) => (h.line ? `${h.path}:${h.line}  ${h.excerpt}` : h.path));
@@ -183,6 +241,14 @@ export function fileSummary(turn: Turn) {
       c.applied
         ? `${c.applied.undone ? '已撤销' : '已写入'}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`
         : `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
+    ) ?? []),
+    ...(turn.recoveries?.map((recovery) =>
+      [
+        `${recovery.mode === 'turn' ? '撤销本轮' : '恢复历史检查点'} · 已处理 ${recovery.completed.length} 个文件`,
+        ...recovery.completed,
+        ...recovery.pending.map((path) => `待核对 · ${path}`),
+        ...(recovery.error ? [recovery.error] : []),
+      ].join('\n'),
     ) ?? []),
   ].join('\n');
 }

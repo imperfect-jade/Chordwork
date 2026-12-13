@@ -56,7 +56,11 @@
 | `files save 项目ID 路径 版本 --stdin`                | 按读取时的版本保存管道传入的全文，空输入会清空文件           |
 | `files review 对话ID 回合ID 路径`                    | 查看本轮在该文件上的差异                                     |
 | `files undo 对话ID 回合ID 路径 --yes`                | 核对版本后撤销该文件的修改或新建                             |
+| `files undo-turn 对话ID 回合ID`                      | 预览仅撤销所选回合仍生效的文件修改                           |
+| `files restore 对话ID 回合ID`                        | 预览恢复该回合和本会话后续仍生效的文件修改                   |
 | `files apply 对话ID 回合ID 路径 --yes`               | 仅用于旧版尚未采用的建议                                     |
+
+对整轮撤销或历史恢复，先预览，再在同一条命令末尾加 `--confirm 预览确认码` 执行。脚本可重复使用 `--path 路径` 预览和确认指定文件。交互终端可用 `/undo-turn 回合ID` 或 `/restore 回合ID` 处理当前会话。历史消息和差异保留，可用 `/history` 查看恢复结果。
 
 例如 `send new "调低默认音量" --project 项目ID --read README.md --edit src/volume.ts --requests 6`。可重复传入 `--read` 或 `--edit`。在会话允许的范围内指定只读或可写文件，按发送时读取的版本生效，仅限本轮。必须指定最多允许几次模型请求，可能多次计费。用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 

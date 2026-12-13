@@ -30,10 +30,11 @@ export default function FileReview(props: Props) {
 }
 
 function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
-  const [patch, setPatch] = useState('');
+  const [patch, setPatch] = useState<string>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [undone, setUndone] = useState(change.applied?.undone ?? false);
+  const [justUndone, setUndone] = useState(false);
+  const undone = justUndone || change.applied?.undone;
   useEffect(() => {
     let active = true;
     void client
@@ -80,7 +81,7 @@ function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
         </div>
       )}
       <pre className="filePatch">
-        {patch.split('\n').map((line, i) => (
+        {patch?.split('\n').map((line, i) => (
           <span
             key={String(i) + line.slice(0, 8)}
             className={
@@ -103,7 +104,7 @@ function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
         <button
           type="button"
           className="outline"
-          disabled={!patch || busy || undone}
+          disabled={patch === undefined || busy || undone}
           onClick={undo}
         >
           {change.version === null ? '撤销新建' : '撤销本次修改'}

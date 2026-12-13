@@ -26,6 +26,39 @@ export const editRefSchema = z.strictObject({
   path,
   version: fileVersion.optional(),
 });
+const recoveryMode = z.enum(['turn', 'checkpoint']);
+const recoveryTarget = {
+  chatId: z.uuid(),
+  turnId: z.uuid(),
+  mode: recoveryMode,
+  paths: z.array(path).min(1).optional(),
+};
+export const recoveryPreviewRequestSchema = z.strictObject(recoveryTarget);
+export const recoveryApplyRequestSchema = z.strictObject({
+  ...recoveryTarget,
+  confirmation: fileVersion,
+});
+export const recoveryPreviewSchema = z.object({
+  confirmation: fileVersion.nullable(),
+  entries: z.array(
+    z.object({
+      path,
+      action: z.enum(['restore', 'delete', 'unchanged', 'conflict']),
+      reason: z.string().optional(),
+    }),
+  ),
+});
+export const fileRecoverySchema = z.object({
+  id: z.uuid(),
+  mode: recoveryMode,
+  state: z.enum(['running', 'completed', 'partial', 'interrupted']),
+  completed: z.array(path),
+  pending: z.array(path),
+  error: z.string().optional(),
+});
+export type RecoveryTarget = z.infer<typeof recoveryPreviewRequestSchema>;
+export type RecoveryPreview = z.infer<typeof recoveryPreviewSchema>;
+export type FileRecovery = z.infer<typeof fileRecoverySchema>;
 export const toolRecordSchema = z.object({
   action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check']),
   file: path.optional(),

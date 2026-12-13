@@ -468,3 +468,35 @@
     gap: 4px;
   }
 }
+.user .recoveryLink {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.75rem;
+}
+
+.recoveryDialog ul {
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.recoveryDialog li label {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.recoveryDialog li input {
+  width: auto;
+  margin-top: 3px;
+}
+
+.recoveryDialog li small {
+  display: block;
+}
+
+.recoveryDialog footer {
+  flex-wrap: wrap;
+}
