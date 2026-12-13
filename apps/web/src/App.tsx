@@ -22,7 +22,10 @@ import { Mark, Pair } from './Access.js';
 import { useConversationDrag } from './conversation-drag.js';
 import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
+import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
+import RightPanel from './RightPanel.js';
+import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
 
 const Services = lazy(() => import('./Services.js'));
@@ -79,6 +82,8 @@ const ideas = [
   { icon: FileText, title: '润色文字', text: '请保留原意，让下面这段文字更清晰自然。\n\n' },
 ];
 
+type SelectedChange = { turnId: string; path: string };
+
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
   const [action, setAction] = useState<ProjectAction>();
@@ -88,27 +93,39 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [models, setModels] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
-  const [details, setDetails] = useState<boolean | FileChange>(false);
+  const [details, setDetails] = useState<boolean | SelectedChange>(false);
+  const reviewFile = useCallback(
+    (turnId: string, path: string) => setDetails({ turnId, path }),
+    [],
+  );
+  const [projectSettings, setProjectSettings] = useState(false);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
   const [moveNotice, setMoveNotice] = useState('');
   const [moving, setMoving] = useState(false);
   const moveInFlight = useRef(false);
-  const changes = c.turns.at(-1)?.changes;
+  const latestTurn = c.turns.at(-1);
+  const changes = latestTurn?.changes;
+  const panelChanges = new Map<string, { turnId: string; change: FileChange }>();
+  if (details && project) {
+    for (const turn of c.turns) {
+      if ((turn.bindingVersion ?? 0) < project.fileHistoryFrom) continue;
+      for (const change of turn.changes ?? []) {
+        panelChanges.delete(change.path);
+        panelChanges.set(change.path, { turnId: turn.id, change });
+      }
+    }
+  }
   const latestRestorable = c.turns.findLastIndex(
     (turn) =>
       (turn.bindingVersion ?? 0) >= (project?.fileHistoryFrom ?? 0) &&
       turn.changes?.some((change) => change.applied && !change.applied.undone),
   );
   const reviewedTurn =
-    typeof details === 'object'
-      ? c.turns.find((turn) =>
-          details.applied ? turn.id === details.applied.turnId : turn.changes?.includes(details),
-        )
-      : undefined;
+    typeof details === 'object' ? c.turns.find((turn) => turn.id === details.turnId) : undefined;
   const reviewedChange =
     typeof details === 'object'
-      ? (reviewedTurn?.changes?.find((change) => change.path === details.path) ?? details)
-      : details;
+      ? reviewedTurn?.changes?.find((change) => change.path === details.path)
+      : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -127,6 +144,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     c.choose(id, projectId);
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
+    setProjectSettings(false);
     viewFiles(undefined);
     setMoveNotice('');
   };
@@ -165,11 +183,15 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     follow.current = true;
     void c.send();
   };
-  const total = c.turns.reduce(
-    (n, t) =>
-      t.usage ? n + t.usage.input + t.usage.output + t.usage.cacheRead + t.usage.cacheWrite : n,
-    0,
-  );
+  const contextIndex = c.turns.findLastIndex((turn) => turn.status === 'completed');
+  const contextTurn = c.turns[contextIndex];
+  const canReadFiles = (mode: typeof c.permission) =>
+    mode === 'read-only' || mode === 'workspace-write';
+  const contextUsage =
+    contextIndex >= (c.chat?.contextStart ?? 0) &&
+    canReadFiles(contextTurn?.permission) === canReadFiles(c.permission)
+      ? contextTurn?.contextUsage
+      : undefined;
   return (
     <div className="app">
       {nav && (
@@ -272,27 +294,40 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           <strong>{c.chat?.title ?? '新对话'}</strong>
           {discussion && <span className="phase">需求讨论</span>}
           {project && (
-            <button
-              type="button"
-              className="transfer"
-              aria-label="项目文件"
-              title="项目文件"
-              disabled={project.status !== 'ready' || !inputReady}
-              onClick={() => viewFiles(project)}
-            >
-              <FolderTree />
-              <span>项目文件</span>
-            </button>
+            <div className="headerActions">
+              <button
+                type="button"
+                className="transfer"
+                aria-label="项目文件"
+                title="项目文件"
+                disabled={project.status !== 'ready' || !inputReady}
+                onClick={() => viewFiles(project)}
+              >
+                <FolderTree />
+                <span>项目文件</span>
+              </button>
+              <button
+                type="button"
+                className="icon"
+                aria-label="项目设置"
+                title="项目设置"
+                onClick={() => setProjectSettings(true)}
+              >
+                <Settings2 />
+              </button>
+              <button
+                type="button"
+                title={details ? '收起右侧栏' : '打开右侧栏'}
+                aria-label={details ? '收起右侧栏' : '打开右侧栏'}
+                aria-expanded={!!details}
+                aria-controls={details ? 'right-panel' : undefined}
+                className="icon"
+                onClick={() => setDetails(!details)}
+              >
+                <PanelRight />
+              </button>
+            </div>
           )}
-          <button
-            type="button"
-            title="对话详情"
-            aria-label="对话详情"
-            className="icon"
-            onClick={() => setDetails(details !== true)}
-          >
-            <PanelRight />
-          </button>
         </header>
         {project && project.status !== 'ready' && (
           <div className="folderAlert">
@@ -334,7 +369,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   <Message
                     key={t.id}
                     turn={t}
-                    review={setDetails}
+                    review={reviewFile}
                     openRecovery={
                       project?.status === 'ready' &&
                       (t.bindingVersion ?? 0) >= project.fileHistoryFrom &&
@@ -368,7 +403,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
         )}
         <div className="column controls">
-          {changes && changes.length > 0 && (
+          {latestTurn && changes && changes.length > 0 && (
             <div className="changeStrip">
               <span>
                 {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
@@ -378,7 +413,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   type="button"
                   title={change.path}
                   key={change.path}
-                  onClick={() => setDetails(change)}
+                  onClick={() => setDetails({ turnId: latestTurn.id, path: change.path })}
                 >
                   <FileText />
                   <span>{change.path}</span>
@@ -391,7 +426,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               )}
             </div>
           )}
-          {c.notice && (
+          {c.notice && !projectSettings && (
             <p role="alert" className="error">
               {c.notice}
             </p>
@@ -506,137 +541,98 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               ))}
             </div>
           ) : (
-            <div className="footnote">
-              {c.loading
-                ? '正在读取对话…'
-                : c.connected
-                  ? 'Enter 发送 · Shift + Enter 换行'
-                  : '点击模型名称配置连接'}
-            </div>
+            <UsageStrip turns={c.turns} context={contextUsage} />
           )}
         </div>
       </main>
-      {project && typeof reviewedChange === 'object' && (
-        <Suspense fallback={null}>
-          <FileReview
-            key={reviewedChange.path + (reviewedChange.applied?.turnId ?? '')}
-            projectId={project.id}
-            bindingVersion={project.bindingVersion}
-            historical={(reviewedTurn?.bindingVersion ?? 0) < project.fileHistoryFrom}
-            client={client}
-            change={reviewedChange}
-            close={() => setDetails(false)}
-          />
-        </Suspense>
-      )}
-      {details === true && (
-        <aside className="details">
-          <div className="row">
-            <h2>对话详情</h2>
-            <button
-              className="icon"
-              type="button"
-              onClick={() => setDetails(false)}
-              aria-label="关闭详情"
+      {project && details && (
+        <RightPanel nav={nav}>
+          {reviewedChange && reviewedTurn ? (
+            <Suspense
+              fallback={
+                <span className="panelLoading" role="status">
+                  正在加载差异…
+                </span>
+              }
             >
-              <X />
-            </button>
-          </div>
-          <dl>
-            <dt>运行环境</dt>
-            <dd>Pi · {discussion ? '工作流主会话' : project ? '项目对话' : '独立对话'}</dd>
-            {changes && changes.length > 0 && (
-              <>
-                <dt>{changes[0]?.applied ? '本轮修改' : '本轮修改建议'}</dt>
-                {changes.map((change) => (
-                  <dd key={change.path}>
-                    <button type="button" className="changeLink" onClick={() => setDetails(change)}>
-                      <FileText />
-                      {change.path}
-                    </button>
-                  </dd>
-                ))}
-              </>
-            )}
-            {project && (
-              <>
-                <dt>项目</dt>
-                <dd>{project.name}</dd>
-                {!discussion && (
-                  <>
-                    <dt>项目默认权限</dt>
-                    <dd>
-                      <PermissionSelect
-                        value={project.defaultPermission}
-                        disabled={!inputReady || !!c.running}
-                        change={(value) => void c.changePermission('project', value)}
-                      />
-                    </dd>
-                    <dd>修改后对跟随项目的会话生效。已单独设置的会话保持原权限。</dd>
-                    {c.permission && c.permission !== 'none' && (
-                      <>
-                        <dt>工作区每轮最多请求</dt>
-                        <dd>
-                          <select
-                            aria-label="工作区请求上限"
-                            value={c.limit}
-                            onChange={(e) => c.setLimit(Number(e.target.value))}
-                          >
-                            {Array.from({ length: 12 }, (_, i) => i + 1).map((count) => (
-                              <option key={count}>{count}</option>
-                            ))}
-                          </select>{' '}
-                          次 · 可能多次计费
-                        </dd>
-                      </>
-                    )}
-                  </>
-                )}
-                <dt>工作文件夹 · {folderState[project.status]}</dt>
-                <dd>{project.root}</dd>
-                <dt>执行主机</dt>
-                <dd>{project.host}</dd>
-                <button type="button" className="linkButton recheck" onClick={c.reload}>
-                  重新检查目录
-                </button>
+              <FileReview
+                key={reviewedTurn.id + reviewedChange.path}
+                projectId={project.id}
+                bindingVersion={project.bindingVersion}
+                historical={(reviewedTurn?.bindingVersion ?? 0) < project.fileHistoryFrom}
+                client={client}
+                change={reviewedChange}
+                back={() => setDetails(true)}
+                close={() => setDetails(false)}
+              />
+            </Suspense>
+          ) : (
+            <aside className="details panelOverview" aria-label="工作区详情">
+              <div className="row panelTop">
+                <h2>{discussion ? '工作流' : '文件变更'}</h2>
                 <button
                   type="button"
-                  className="linkButton recheck"
-                  disabled={!inputReady || !!c.running}
-                  onClick={() => setAction({ kind: 'rebind', project })}
+                  className="icon"
+                  aria-label="关闭右侧栏"
+                  onClick={() => setDetails(false)}
                 >
-                  重新绑定工作文件夹
+                  <X />
                 </button>
-                {discussion && (
-                  <>
-                    <dt>工作流阶段</dt>
-                    <dd>需求讨论 · 尚未派发</dd>
-                  </>
-                )}
-              </>
-            )}
-            <dt>模型</dt>
-            <dd>{c.model?.name ?? '待选择'}</dd>
-            <dt>服务地址</dt>
-            <dd>{c.model?.endpoint ?? '—'}</dd>
-            <dt>已报告用量</dt>
-            <dd>{total ? `${total.toLocaleString()} tokens` : '暂无数据'}</dd>
-            <dt>对话轮数</dt>
-            <dd>{c.turns.length}</dd>
-            {c.id && (
-              <>
-                <dt>对话 ID</dt>
-                <dd>{c.id}</dd>
-              </>
-            )}
-          </dl>
-          <p>
-            对话保存在本机。所选模型会收到本轮输入和会话上下文。长对话会自动生成接续摘要，可能产生额外费用。
-            {project &&
-              !discussion &&
-              '模型可读取授权范围内的隐藏文件和忽略项。可写时直接修改文件，之后可查看差异和撤销。'}
-          </p>
-        </aside>
+              </div>
+              {discussion ? (
+                <div className="workflowStatus">
+                  <strong>{c.chat?.title}</strong>
+                  <small>需求讨论 · 尚未派发</small>
+                </div>
+              ) : panelChanges.size ? (
+                <ul className="panelChanges">
+                  {Array.from(panelChanges.values())
+                    .reverse()
+                    .map(({ turnId, change }) => (
+                      <li key={change.path}>
+                        <button
+                          type="button"
+                          title={change.path}
+                          onClick={() => setDetails({ turnId, path: change.path })}
+                        >
+                          <FileText />
+                          <span>{change.path}</span>
+                          <small>
+                            {change.applied?.undone
+                              ? '已撤销'
+                              : !change.applied
+                                ? '建议'
+                                : change.version === null
+                                  ? '新增'
+                                  : '修改'}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              ) : (
+                <p className="panelEmpty">本对话暂无文件变更</p>
+              )}
+            </aside>
+          )}
+        </RightPanel>
+      )}
+      {project && projectSettings && (
+        <ProjectSettings
+          project={project}
+          permission={c.permission}
+          limit={c.limit}
+          disabled={!inputReady || !!c.running}
+          notice={c.notice}
+          close={() => setProjectSettings(false)}
+          recheck={c.reload}
+          rebind={() => {
+            setProjectSettings(false);
+            setAction({ kind: 'rebind', project });
+          }}
+          changeDefault={(value) => void c.changePermission('project', value)}
+          setLimit={c.setLimit}
+        />
       )}
       {project?.id === fileView?.id && fileView && (
         <Suspense fallback={<span role="status">正在打开文件…</span>}>

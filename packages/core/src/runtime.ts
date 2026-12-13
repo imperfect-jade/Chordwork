@@ -39,6 +39,8 @@ export type RuntimeEvent =
       cacheWrite: number;
     }
   | { type: 'compaction'; state: 'started' | 'completed' | 'failed' }
+  | { type: 'cache-usage'; input: number; read: number }
+  | { type: 'context-usage'; used: number | null; capacity: number }
   | { type: 'context-checkpoint'; checkpoint: ContextCheckpoint };
 
 export type TurnResult =

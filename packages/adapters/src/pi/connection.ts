@@ -39,7 +39,30 @@ export function validate(connection: PiConnection) {
   return url.href.replace(/\/+$/, '');
 }
 
-export async function connect(config: PiConnection, reserve: () => boolean) {
+// Pi normalizes an omitted cache counter to zero. Keep track of whether it was actually reported.
+function reportsCache(data: unknown): boolean | undefined {
+  if (!data || typeof data !== 'object') return;
+  const chunk = data as { usage?: unknown; choices?: { usage?: unknown }[] };
+  const usage = (chunk.usage ?? chunk.choices?.[0]?.usage) as
+    | {
+        prompt_tokens_details?: { cached_tokens?: unknown } | null;
+        prompt_cache_hit_tokens?: unknown;
+        cached_tokens?: unknown;
+      }
+    | undefined;
+  if (!usage) return;
+  const read =
+    usage.prompt_tokens_details?.cached_tokens ??
+    usage.prompt_cache_hit_tokens ??
+    usage.cached_tokens;
+  return typeof read === 'number' && Number.isSafeInteger(read) && read >= 0;
+}
+
+export async function connect(
+  config: PiConnection,
+  reserve: () => boolean,
+  reportCache?: (usage: { input: number; read: number }) => void,
+) {
   const { baseUrl, model: id, contextWindow, maxTokens, apiKey } = config;
   const provider = 'chordwork';
   const modelRuntime = await ModelRuntime.create({
@@ -83,7 +106,8 @@ export async function connect(config: PiConnection, reserve: () => boolean) {
       },
     ],
     streamSimple(model, context, options) {
-      return streamSimple(
+      let cacheReported = false;
+      const stream = streamSimple(
         {
           ...model,
           api: 'openai-completions',
@@ -102,8 +126,23 @@ export async function connect(config: PiConnection, reserve: () => boolean) {
           maxRetries: 0,
           cacheRetention: 'none',
           maxTokens: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
+          ...(reportCache
+            ? {
+                onProviderStreamEvent: (data, model) => {
+                  cacheReported = reportsCache(data) ?? cacheReported;
+                  return options?.onProviderStreamEvent?.(data, model);
+                },
+              }
+            : {}),
         },
       );
+      if (reportCache)
+        void stream.result().then(({ usage }) => {
+          const input = usage.input + usage.cacheRead + usage.cacheWrite;
+          if (cacheReported && input > 0 && usage.cacheRead <= input)
+            reportCache({ input, read: usage.cacheRead });
+        });
+      return stream;
     },
   });
   await modelRuntime.setRuntimeApiKey(provider, apiKey);

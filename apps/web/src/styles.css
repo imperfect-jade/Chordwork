@@ -106,6 +106,9 @@ header,
   min-width: 0;
   position: relative;
 }
+.app {
+  position: relative;
+}
 aside {
   width: 264px;
   flex: none;
@@ -223,9 +226,21 @@ header {
 header strong {
   font-size: 14px;
   font-weight: 550;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-header .icon:last-child {
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
   margin-left: auto;
+}
+.headerActions button[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--pale);
 }
 .column {
   width: min(746px, calc(100% - 64px));
@@ -435,22 +450,65 @@ th {
   border: 1px solid var(--line);
 }
 small,
-.status,
-.footnote {
+.status {
   display: block;
   font-size: 12px;
   color: var(--muted);
 }
-.footnote {
-  text-align: center;
-  margin: 10px 0 14px;
+.usageStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 3px;
+  min-height: 32px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 5px 3px 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.usageStrip span {
+  white-space: nowrap;
+}
+.usageStrip strong {
+  color: #454657;
+  font-weight: 550;
+}
+.rightPanel {
+  display: flex;
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  background: white;
+  border-left: 1px solid var(--line);
+}
+.panelDivider {
+  z-index: 1;
+  position: absolute;
+  inset: 0 auto 0 -5px;
+  width: 10px;
+  margin: 0;
+  border: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panelDivider:is(:hover, :focus-visible, [data-resizing]) {
+  outline: none;
+  background: linear-gradient(to right, transparent 40%, #a69be7 40% 60%, transparent 60%);
+}
+.app:has(.panelDivider[data-resizing]) :where(*) {
+  cursor: col-resize;
+  user-select: none;
 }
 .details {
-  width: 278px;
-  background: white;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
   border: 0;
-  border-left: 1px solid var(--line);
-  padding: 16px 20px;
+  padding: 0;
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -458,15 +516,62 @@ small,
   font-size: 16px;
   font-weight: 600;
 }
-dt,
-.details p {
+.panelTop {
+  justify-content: space-between;
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+}
+.panelChanges {
+  list-style: none;
+  padding: 9px;
+  margin: 0;
+}
+.panelChanges button {
+  width: 100%;
+  padding: 10px 8px;
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+}
+.panelChanges svg {
+  color: var(--accent);
+}
+.panelChanges button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panelChanges button small {
+  flex: none;
+}
+.panelLoading,
+.panelEmpty,
+.workflowStatus {
+  padding: 16px;
+}
+.panelEmpty,
+.projectSettings dt {
   color: var(--muted);
   font-size: 12px;
-  margin: 22px 0 4px;
 }
-.details p {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+.workflowStatus strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.projectSettings dl {
+  overflow-wrap: anywhere;
+}
+.projectSettings dt {
+  margin: 16px 0 5px;
+}
+.projectSettings dd small {
+  margin-top: 4px;
+}
+.projectSettingActions {
+  margin-top: 20px;
+  flex-wrap: wrap;
 }
 .shade {
   display: none;
@@ -551,14 +656,14 @@ dt,
   font-size: 13px;
   margin: 10px 0;
 }
-@media (max-width: 1060px) {
-  .details {
+@media (max-width: 1000px) {
+  .rightPanel {
     position: absolute;
     right: 0;
     top: 0;
     bottom: 0;
     z-index: 4;
-    box-shadow: -4px 0 28px #2425340d;
+    box-shadow: -6px 0 24px #2425341c;
   }
 }
 @media (max-width: 760px) {
@@ -619,9 +724,6 @@ dt,
   }
   .assistant .mark {
     width: 22px;
-  }
-  .footnote {
-    margin: 7px 0;
   }
   .user {
     max-width: 94%;

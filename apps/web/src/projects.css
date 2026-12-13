@@ -140,15 +140,7 @@
   white-space: nowrap;
 }
 .transfer {
-  margin-left: auto;
   flex: none;
-}
-.transfer + .icon:last-child {
-  margin-left: 0;
-}
-button.recheck {
-  margin-top: 4px;
-  padding-left: 0;
 }
 .folderAlert {
   padding: 4px 14px;

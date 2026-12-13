@@ -38,6 +38,9 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const connection = await connect(
     config,
     () => current?.reserve(budget, compactionBudget) ?? false,
+    sequence === undefined
+      ? undefined
+      : (usage) => current?.emit({ type: 'cache-usage', ...usage }),
   );
   // Keep host paths out of the session. Only scoped tools receive resolved search targets.
   const cwd = '/chordwork';
@@ -190,6 +193,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       if (event.result?.usage) current.usage(event.result.usage, 'compaction');
       current.emit({ type: 'compaction', state: event.result ? 'completed' : 'failed' });
       if (event.result && sequence !== undefined) {
+        current.compactedTokens = event.result.estimatedTokensAfter;
         const checkpoint = captureCheckpoint(sessionManager, userSequences, sequence, event.result);
         current.emit({ type: 'context-checkpoint', checkpoint });
       }
@@ -215,7 +219,18 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         .catch(() => {
           turn.failure ??= 'provider';
         })
-        .then(() => turn.result(sequence !== undefined))
+        .then(() => {
+          if (sequence !== undefined && !turn.cancelled) {
+            const context = session.getContextUsage();
+            if (context)
+              turn.emit({
+                type: 'context-usage',
+                used: context.tokens ?? turn.compactedTokens ?? null,
+                capacity: context.contextWindow,
+              });
+          }
+          return turn.result(sequence !== undefined);
+        })
         .finally(() => {
           session.clearQueue();
           current = undefined;
@@ -266,6 +281,7 @@ class Turn {
   compacting = false;
   compactionFailed = false;
   finishedReply = false;
+  compactedTokens: number | undefined;
   answer: string | undefined;
   failure: Extract<TurnResult, { status: 'failed' }>['reason'] | undefined;
   constructor(readonly emit: (event: RuntimeEvent) => void) {}

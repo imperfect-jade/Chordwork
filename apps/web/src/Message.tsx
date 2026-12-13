@@ -1,4 +1,4 @@
-import type { FileChange, RecoveryTarget, Turn } from '@chordwork/client';
+import type { RecoveryTarget, Turn } from '@chordwork/client';
 import { Check, Copy, FileDiff } from 'lucide-react';
 import { memo, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -27,7 +27,7 @@ const Message = memo(function Message({
   canCheckpoint,
 }: {
   turn: Turn;
-  review: (change: FileChange) => void;
+  review: (turnId: string, path: string) => void;
   openRecovery: ((target: RecoveryTarget) => void) | undefined;
   canCheckpoint: boolean;
 }) {
@@ -92,7 +92,11 @@ const Message = memo(function Message({
           </Markdown>
           {turn.changes?.map((change) => (
             <div key={change.path}>
-              <button type="button" className="reviewFile" onClick={() => review(change)}>
+              <button
+                type="button"
+                className="reviewFile"
+                onClick={() => review(turn.id, change.path)}
+              >
                 <FileDiff />
                 {change.applied?.undone
                   ? '已撤销 · 查看差异'

@@ -55,6 +55,11 @@ export async function modelServer(reply, ids = []) {
       prompt_tokens: input,
       completion_tokens: 4,
       total_tokens: input + 4,
+      ...(response.cached === undefined
+        ? {}
+        : {
+            prompt_tokens_details: { cached_tokens: response.cached },
+          }),
     });
     res.end('data: [DONE]\n\n');
   });

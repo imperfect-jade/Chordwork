@@ -1,6 +1,6 @@
 import type { ChatClient, FileChange, TextFile } from '@chordwork/client';
-import { RefreshCw, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, RefreshCw, X } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { explain } from './useChat.js';
 
 interface Props {
@@ -9,7 +9,28 @@ interface Props {
   bindingVersion: number;
   historical: boolean;
   change: FileChange;
+  back: () => void;
   close: () => void;
+}
+
+function ReviewHeading({
+  title,
+  back,
+  close,
+  children,
+}: Pick<Props, 'back' | 'close'> & { title: string; children?: ReactNode }) {
+  return (
+    <div className="row fileTop">
+      <button type="button" className="icon" aria-label="返回文件变更" onClick={back}>
+        <ArrowLeft />
+      </button>
+      <h2>{title}</h2>
+      {children}
+      <button type="button" className="icon" aria-label="关闭审查" onClick={close}>
+        <X />
+      </button>
+    </div>
+  );
 }
 
 function firstDifference(a: string, b: string) {
@@ -31,12 +52,7 @@ export default function FileReview(props: Props) {
   if (props.historical)
     return (
       <aside className="details fileReview" aria-label="历史文件建议">
-        <div className="row fileTop">
-          <h2>历史文件建议</h2>
-          <button type="button" className="icon" aria-label="关闭审查" onClick={props.close}>
-            <X />
-          </button>
-        </div>
+        <ReviewHeading title="历史文件建议" back={props.back} close={props.close} />
         <div className="comparePath">
           <strong>{change.path}</strong>
           <small>此前的工作文件夹</small>
@@ -51,6 +67,7 @@ function Diff({
   client,
   change,
   turnId,
+  back,
   close,
   bindingVersion,
   historical,
@@ -90,12 +107,7 @@ function Diff({
   }
   return (
     <aside className="details fileReview" aria-label="文件差异">
-      <div className="row fileTop">
-        <h2>文件差异</h2>
-        <button type="button" className="icon" aria-label="关闭审查" onClick={close}>
-          <X />
-        </button>
-      </div>
+      <ReviewHeading title="文件差异" back={back} close={close} />
       <div className="comparePath">
         <strong>{change.path}</strong>
         <small>{change.version === null ? '新增' : '修改'}</small>
@@ -150,6 +162,7 @@ function LegacyReview({
   projectId,
   bindingVersion,
   change,
+  back,
   close,
 }: Omit<Props, 'change'> & { change: Extract<FileChange, { text: string }> }) {
   const [file, setFile] = useState<TextFile | null>();
@@ -213,8 +226,7 @@ function LegacyReview({
   }, [line]);
   return (
     <aside className="details fileReview" aria-label={creating ? '审查新建建议' : '审查修改建议'}>
-      <div className="row fileTop">
-        <h2>{creating ? '审查新建建议' : '审查修改建议'}</h2>
+      <ReviewHeading title={creating ? '审查新建建议' : '审查修改建议'} back={back} close={close}>
         <button
           type="button"
           className="icon"
@@ -224,10 +236,7 @@ function LegacyReview({
         >
           <RefreshCw />
         </button>
-        <button type="button" className="icon" aria-label="关闭审查" onClick={close}>
-          <X />
-        </button>
-      </div>
+      </ReviewHeading>
       <div className="comparePath">
         <strong>{change.path}</strong>
         {file && !same && <small>首处差异在第 {line} 行</small>}

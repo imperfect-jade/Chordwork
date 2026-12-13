@@ -133,6 +133,35 @@ test('web and CLI stream the same turn, restart restores message roles without c
   assert.match(JSON.stringify(messages), /你好，测试多轮.*一二三.*继续/);
 });
 
+test('T62 conversation usage preserves reported cache misses, hits and a missing counter', async (t) => {
+  const mock = await modelServer((_, i) => ({
+    parts: ['reply'],
+    input: 100,
+    cached: [0, 80, undefined][i - 1],
+  }));
+  const { web, cli, close } = await serve();
+  t.after(async () => {
+    mock.close();
+    await close();
+  });
+  const model = await setupModel(web, mock);
+  const chatId = crypto.randomUUID();
+  for (const [version, read] of [0, 80, undefined].entries()) {
+    const input = message(model, chatId, version);
+    const events = await collect(cli, input, () => web.send(input));
+    const turn = events.at(-1);
+    assert.deepEqual(turn.contextUsage, { used: 104, capacity: 32768 });
+    assert.deepEqual(turn.cacheUsage, read === undefined ? undefined : { input: 100, read });
+    assert.equal(turn.usage.input + turn.usage.cacheRead, 100);
+  }
+  const { turns } = await web.history(chatId);
+  assert.deepEqual(
+    turns.map((turn) => turn.cacheUsage?.read),
+    [0, 80, undefined],
+  );
+  assert.equal(mock.requests.length, 3);
+});
+
 test('T60 native compaction resumes with the private summary and recent turns after restart', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cw-compact-'));
   const file = join(root, 'chat.sqlite');
@@ -172,6 +201,8 @@ test('T60 native compaction resumes with the private summary and recent turns af
         usage: { input: 400, output: 4, cacheRead: 0, cacheWrite: 0 },
       });
       assert.equal(turns.at(-1).usage.input, 6900);
+      assert.ok(turns.at(-1).contextUsage.used < 6500);
+      assert.equal(turns.at(-1).contextUsage.capacity, 8192);
     }
   }
   assert.equal(mock.requests.length, 5);

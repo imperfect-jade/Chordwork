@@ -182,11 +182,6 @@
 .fileBottom span {
   font-size: 13px;
 }
-.details.fileReview {
-  width: clamp(360px, 37vw, 720px);
-  max-width: 100vw;
-  padding: 0;
-}
 .fileReview .error {
   padding: 0 16px;
 }
@@ -233,16 +228,11 @@
   font-size: 12px;
   gap: 6px;
 }
-.changeStrip button,
-.changeLink {
+.changeStrip button {
   min-width: 0;
   padding: 4px;
   color: var(--accent);
   gap: 4px;
-}
-.changeLink {
-  text-align: left;
-  overflow-wrap: anywhere;
 }
 .changeStrip span {
   overflow: hidden;
@@ -288,9 +278,6 @@
   .fileBody {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(195px, 37%) minmax(0, 1fr);
-  }
-  .details.fileReview {
-    width: 100%;
   }
   .directories {
     border-right: 0;

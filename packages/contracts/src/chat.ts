@@ -67,6 +67,8 @@ export const turnSchema = z.object({
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
   error: z.string().nullable(),
   usage: usage.nullable(),
+  cacheUsage: z.object({ input: count, read: count }).optional(),
+  contextUsage: z.object({ used: count.nullable(), capacity: z.int().positive() }).optional(),
   compaction: z
     .object({
       state: z.enum(['started', 'completed', 'failed']),

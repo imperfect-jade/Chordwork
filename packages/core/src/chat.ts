@@ -220,6 +220,13 @@ export class Conversations {
           turn.usage = addUsage(event, turn.usage);
           if (event.purpose === 'compaction' && turn.compaction)
             turn.compaction.usage = addUsage(event, turn.compaction.usage);
+        } else if (event.type === 'cache-usage') {
+          turn.cacheUsage = {
+            input: event.input + (turn.cacheUsage?.input ?? 0),
+            read: event.read + (turn.cacheUsage?.read ?? 0),
+          };
+        } else if (event.type === 'context-usage') {
+          turn.contextUsage = { used: event.used, capacity: event.capacity };
         } else if (event.type === 'compaction') {
           turn.compaction ??= { state: event.state, requests: 0, usage: null };
           turn.compaction.state = event.state;
