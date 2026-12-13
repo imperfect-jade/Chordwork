@@ -104,18 +104,19 @@ M0 先用模拟服务验证“讨论 → 保存草稿 → 等待用户 → 跨�
 | --- | --- |
 | GET /v1/conversations、GET /v1/conversations/:id | 读取对话和模型列表、单对话时间线 |
 | GET /v1/projects | 按执行主机、规范化目录和文件系统标识复核项目状态。失联或目录已变更时仍可查询历史和讨论文本 |
-| POST /v1/permissions | 用 projectId 或 chatId 和 mode 更新默认权限或单会话覆盖 |
-| POST /v1/files/diff、POST /v1/files/undo | 按 turnId、path 获取差异，撤销时另传预期写入版本 version |
+| POST /v1/permissions | 用 projectId 或 chatId、mode 和 bindingVersion 更新权限 |
+| POST /v1/files/diff、POST /v1/files/undo | 按 turnId、path 获取差异，撤销时另传预期文件写入版本 version 和项目 bindingVersion |
 | POST /v1/files/recovery/preview、POST /v1/files/recovery/apply | 按会话、锚点回合和模式预览整轮撤销或历史恢复。可限定路径，确认时提交当前预览确认码 |
-| POST /v1/files | [项目文件](files.md)的目录、搜索、读取、新建与版本化保存操作 |
+| POST /v1/files | [项目文件](files.md)的目录、搜索、读取、新建与版本化保存操作，提交当前项目的 bindingVersion |
 | POST /v1/projects | 提交稳定的 id、name、绝对路径 root、createFolder。仅显式选择创建才新建末级目录。可传 chatId，在同一 SQLite 事务内登记项目、变更独立对话归属并记录转入。磁盘目录不受数据库回滚影响 |
+| POST /v1/projects/rebind/preview、POST /v1/projects/rebind/apply | 传项目 ID、绑定版本和目标路径以预览目录变更。确认提交预览凭据。换绑递增绑定版本，跨目录换绑同时重置文件权限与模型上下文起点 |
 | POST /v1/projects/pick-folder | 点选时在 Windows 执行主机打开系统目录选择器。空请求体使用 JSON 对象，返回规范化的 root，取消返回 null。一个服务同时处理一个选择窗口。目录登记仍走项目接口 |
 | POST /v1/projects/transfer | 将 chatId 整段转入 projectId。重复转入相同项目无副作用，已属于其他项目返回 409。转入不增加消息版本 |
 | POST /v1/workflows | 用主会话 id、projectId、name、modelKey 登记讨论中的工作流和空主会话，不派发。项目或归属变化后推送 projects 通知 |
 | GET、POST /v1/services | [模型服务管理](connections.md)提供持久化配置及 actions、catalog、discover、check 子接口。密钥不写入 SQLite |
 | GET /v1/host、POST /v1/host/inspect | 查看执行主机清单，主动检查工具版本和受支持的登录状态 |
 | POST /v1/models | 兼容旧版单模型连接，只注册到本次服务进程。旧临时对话可通过原端点和模型 ID 的临时连接或启动环境恢复 |
-| POST /v1/messages | 提交会话 ID、消息 ID、预期版本、模型连接标识与文本。项目对话每次须携带匹配的 projectId，独立对话省略。第一条消息创建普通会话。重复提交同一消息返回已有回合。归属不符、过期版本、连接不符或并发发送返回 409 |
+| POST /v1/messages | 提交会话 ID、消息 ID、预期版本、模型连接标识与文本。项目对话携带匹配的 projectId 和 bindingVersion，独立对话省略。第一条消息创建普通会话。重复提交同一消息返回已有回合。归属不符、过期版本、连接不符或并发发送返回 409 |
 | GET /v1/events | NDJSON。首条 ready 后可读取快照，后续逐行发送模型列表变动通知或当前回合快照。接收方按回合 ID 更新，重连重新读取历史 |
 | POST /v1/cancel | 同时指定会话 ID 与回合 ID。旧请求不能取消后来发送的消息 |
 

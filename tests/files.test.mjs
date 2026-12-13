@@ -220,6 +220,265 @@ async function runTurn(client, input) {
   }
 }
 
+test('T101 moving the original directory keeps conversation ownership, context and file history', async (t) => {
+  const { web, cli, root, dir, command } = await setup(t);
+  const project = await web.createProject({
+    id: crypto.randomUUID(),
+    name: '移动项目',
+    root: dir,
+    createFolder: false,
+  });
+  const responses = [
+    { tool: 'write', args: { path: 'fixture.txt', content: 'tracked' } },
+    { parts: ['文件已保存'] },
+    { parts: ['同一对话'] },
+  ];
+  const mock = await modelServer((_, n) => responses[n - 1]);
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const input = {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: project.id,
+    bindingVersion: project.bindingVersion,
+    version: 0,
+    modelKey: key,
+    input: '保留原工程的验证规则',
+    permission: 'workspace-write',
+    initialPermission: 'workspace-write',
+  };
+  const turn = await runTurn(web, input);
+  const oldRecovery = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const oldPreview = await cli.previewRecovery(oldRecovery);
+  const moved = join(root, '已移动的 项目');
+  renameSync(dir, moved);
+  assert.equal((await cli.projects()).find((p) => p.id === project.id).status, 'missing');
+  await assert.rejects(web.readFile(project.id, 'fixture.txt'), { status: 409 });
+  const target = { projectId: project.id, root: moved, bindingVersion: 0 };
+  const preview = await web.previewRebind(target);
+  assert.equal(preview.sameDirectory, true);
+  assert.equal(preview.previousRoot, project.root);
+  assert.equal((await cli.projects()).find((p) => p.id === project.id).root, project.root);
+  const args = ['projects', 'rebind', project.id, moved];
+  assert.deepEqual(await command(args), preview);
+  const rebound = await command([...args, '--confirm', preview.confirmation]);
+  assert.equal(rebound.id, project.id);
+  assert.equal(rebound.root, moved);
+  assert.equal(rebound.bindingVersion, 1);
+  assert.equal(rebound.fileHistoryFrom, 0);
+  const { chat, turns } = await web.history(turn.chatId);
+  assert.equal(chat.projectId, project.id);
+  assert.equal(chat.permission, 'workspace-write');
+  assert.equal(chat.contextStart, undefined);
+  assert.equal(turns[0].id, turn.id);
+  const next = {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 1,
+    initialPermission: undefined,
+    input: '继续',
+  };
+  await assert.rejects(web.send(next), { status: 409 });
+  await assert.rejects(web.saveFile(project.id, 'wrong.txt', 'old editor', null), { status: 409 });
+  await assert.rejects(
+    cli.applyRecovery({ ...oldRecovery, bindingVersion: 1 }, oldPreview.confirmation),
+    { status: 409 },
+  );
+  assert.equal(mock.requests.length, 2);
+  await runTurn(cli, { ...next, bindingVersion: 1 });
+  assert.match(JSON.stringify(mock.requests[2].body.messages), /保留原工程的验证规则/);
+  const recovery = { ...oldRecovery, bindingVersion: 1 };
+  const recoveryPreview = await web.previewRecovery(recovery);
+  assert.equal(
+    (await cli.applyRecovery(recovery, recoveryPreview.confirmation)).state,
+    'completed',
+  );
+  assert.equal(existsSync(join(moved, 'fixture.txt')), false);
+  assert.match(await web.diffFile(turn.id, 'fixture.txt'), /tracked/);
+});
+
+test('T101 replacing a directory closes inherited and overridden file access and starts fresh model context', async (t) => {
+  const { web, cli, dir, root } = await setup(t);
+  const project = await web.createProject({
+    id: crypto.randomUUID(),
+    name: '换绑项目',
+    root: dir,
+    createFolder: false,
+  });
+  const responses = [
+    { tool: 'write', args: { path: 'fixture.txt', content: 'identical bytes' } },
+    { parts: ['回答引用旧目录资料'] },
+    { parts: ['兄弟会话'] },
+    { parts: ['不读取文件'] },
+    { tool: 'read', args: { path: 'fixture.txt' } },
+    { parts: ['已核对新文件'] },
+    { parts: ['独立讨论已记录'] },
+    { parts: ['转入后延续原讨论'] },
+  ];
+  const mock = await modelServer((_, n) => responses[n - 1]);
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const input = {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    projectId: project.id,
+    bindingVersion: 0,
+    version: 0,
+    modelKey: key,
+    input: '旧目录专用约束',
+    permission: 'workspace-write',
+    initialPermission: 'workspace-write',
+  };
+  const turn = await runTurn(web, input);
+  const sibling = await runTurn(cli, {
+    ...input,
+    chatId: crypto.randomUUID(),
+    id: crypto.randomUUID(),
+    initialPermission: undefined,
+  });
+  const replacement = join(root, '备份目录');
+  mkdirSync(replacement);
+  writeFileSync(join(replacement, 'fixture.txt'), 'identical bytes');
+  const other = await cli.createProject({
+    id: crypto.randomUUID(),
+    name: '其他项目',
+    root: replacement,
+    createFolder: false,
+  });
+  await assert.rejects(
+    web.previewRebind({ projectId: project.id, root: other.root, bindingVersion: 0 }),
+    { status: 409 },
+  );
+  const copy = join(root, '待采用 目录');
+  mkdirSync(copy);
+  writeFileSync(join(copy, 'fixture.txt'), 'identical bytes');
+  const target = { projectId: project.id, root: copy, bindingVersion: 0 };
+  const preview = await web.previewRebind(target);
+  assert.equal(preview.sameDirectory, false);
+  renameSync(copy, join(root, '上一次预览'));
+  mkdirSync(copy);
+  writeFileSync(join(copy, 'fixture.txt'), 'identical bytes');
+  await assert.rejects(cli.rebindProject(target, preview.confirmation), { status: 409 });
+  const reviewed = await web.previewRebind(target);
+  const rebound = await cli.rebindProject(target, reviewed.confirmation);
+  assert.equal(rebound.defaultPermission, 'none');
+  assert.equal(rebound.fileHistoryFrom, 1);
+  for (const id of [turn.chatId, sibling.chatId]) {
+    const { chat, turns } = await web.history(id);
+    assert.equal(chat.id, id);
+    assert.equal(chat.projectId, project.id);
+    assert.equal(chat.permission, undefined);
+    assert.equal(chat.contextStart, 1);
+    assert.equal(turns.length, 1);
+  }
+  assert.match(await web.diffFile(turn.id, 'fixture.txt'), /identical bytes/);
+  await assert.rejects(cli.undoFile(turn.id, 'fixture.txt', turn.changes[0].applied.version, 1), {
+    status: 409,
+  });
+  await assert.rejects(
+    cli.previewRecovery({
+      chatId: turn.chatId,
+      turnId: turn.id,
+      mode: 'checkpoint',
+      bindingVersion: 1,
+    }),
+    { status: 409 },
+  );
+  await assert.rejects(web.setPermission({ chatId: turn.chatId, mode: 'workspace-write' }), {
+    status: 409,
+  });
+  assert.equal(mock.requests.length, 3);
+  const followUp = {
+    ...input,
+    id: crypto.randomUUID(),
+    bindingVersion: 1,
+    version: 1,
+    input: '讨论新目录',
+    initialPermission: undefined,
+  };
+  await assert.rejects(web.send(followUp), { status: 409 });
+  await runTurn(web, { ...followUp, permission: 'none' });
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests[3].body.messages),
+    /旧目录专用约束|回答引用旧目录资料/,
+  );
+  assert.equal(mock.requests[3].body.tools?.length ?? 0, 0);
+  await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
+  await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
+  assert.equal(mock.requests[5].body.messages.at(-1).content, 'identical bytes');
+  assert.equal(readFileSync(join(copy, 'fixture.txt'), 'utf8'), 'identical bytes');
+  const independent = await runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    version: 0,
+    modelKey: key,
+    input: '独立会话原始约束',
+  });
+  const transferred = await cli.transfer(independent.chatId, project.id);
+  assert.equal(transferred.id, independent.chatId);
+  assert.equal(transferred.contextStart, undefined);
+  await runTurn(cli, {
+    id: crypto.randomUUID(),
+    chatId: independent.chatId,
+    version: 1,
+    modelKey: key,
+    input: '转入后继续',
+    projectId: project.id,
+    bindingVersion: 1,
+    permission: 'none',
+  });
+  assert.match(JSON.stringify(mock.requests[7].body.messages), /独立会话原始约束/);
+});
+
+test('T101 a running project conversation prevents rebinding until it settles', async (t) => {
+  const { web, cli, root, dir } = await setup(t);
+  const opened = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const mock = await modelServer(async () => {
+    opened.resolve();
+    await release.promise;
+    return { parts: ['原回合已完成'] };
+  });
+  t.after(() => mock.close());
+  const { baseUrl, model, apiKey } = mock.config;
+  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const project = await web.createProject({
+    id: crypto.randomUUID(),
+    name: '活动对话',
+    root: dir,
+    createFolder: false,
+  });
+  const alternate = join(root, '另一个目录');
+  mkdirSync(alternate);
+  const target = { projectId: project.id, root: alternate, bindingVersion: 0 };
+  const { confirmation } = await web.previewRebind(target);
+  const running = runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    version: 0,
+    modelKey: key,
+    projectId: project.id,
+    input: '先讨论再换绑',
+  });
+  await opened.promise;
+  try {
+    await assert.rejects(cli.rebindProject(target, confirmation), { status: 409 });
+    assert.equal((await cli.projects()).find((p) => p.id === project.id).bindingVersion, 0);
+  } finally {
+    release.resolve();
+    await running;
+  }
+  const turn = await running;
+  const rebound = await cli.rebindProject(target, confirmation);
+  assert.equal(rebound.bindingVersion, 1);
+  const { chat, turns } = await web.history(turn.chatId);
+  assert.equal(chat.projectId, project.id);
+  assert.equal(chat.contextStart, 1);
+  assert.equal(turns[0].id, turn.id);
+});
+
 for (const mode of ['turn', 'checkpoint']) {
   test(`T126 ${mode} recovers only its own scope and preserves the cross-client conversation`, async (t) => {
     const file = 'src/画质设置.txt';

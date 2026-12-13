@@ -5,20 +5,27 @@ import type {
   ModelInfo,
   PermissionChange,
   Project,
+  RebindTarget,
 } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 export type { Project };
-export interface ProjectRecord extends Omit<Project, 'status'> {
+export interface ProjectRecord
+  extends Omit<Project, 'status' | 'bindingVersion' | 'fileHistoryFrom'> {
   identity: string;
+  bindingVersion?: number;
+  fileHistoryFrom?: number;
   request: CreateProject;
 }
+type FolderBinding = Pick<ProjectRecord, 'root' | 'identity' | 'host'>;
+
+export function requireProjectBinding(project: ProjectRecord, bindingVersion = 0) {
+  if ((project.bindingVersion ?? 0) !== bindingVersion)
+    throw new ChatError(409, '项目工作文件夹已更新，请刷新并核对路径');
+}
+
 export interface ProjectFolders {
-  bind(
-    root: string,
-    create: boolean,
-    reserved: readonly ProjectRecord[],
-  ): Pick<ProjectRecord, 'root' | 'identity' | 'host'>;
+  bind(root: string, create: boolean, reserved: readonly ProjectRecord[]): FolderBinding;
   status(project: ProjectRecord): Project['status'];
 }
 export interface ProjectStore {
@@ -28,6 +35,7 @@ export interface ProjectStore {
   register(project: ProjectRecord | undefined, chat: Chat | undefined): void;
   addDiscussion(chat: Chat): void;
   updateProject(project: ProjectRecord): void;
+  rebindProject(project: ProjectRecord, reset: boolean): void;
   updateChat(chat: Chat): void;
   list(): Chat[];
 }
@@ -47,6 +55,8 @@ export class Projects {
       root,
       host,
       created,
+      bindingVersion: record.bindingVersion ?? 0,
+      fileHistoryFrom: record.fileHistoryFrom ?? 0,
       defaultPermission: record.defaultPermission ?? 'none',
       status: this.folders.status(record),
     };
@@ -63,13 +73,50 @@ export class Projects {
   }
 
   private requireProject(id: string) {
-    if (!this.store.findProject(id)) throw new ChatError(404, '找不到项目');
+    const project = this.store.findProject(id);
+    if (!project) throw new ChatError(404, '找不到项目');
+    return project;
+  }
+
+  inspectRebind(input: RebindTarget) {
+    const project = this.requireProject(input.projectId);
+    requireProjectBinding(project, input.bindingVersion);
+    const others = this.store.projects().filter((record) => record.id !== project.id);
+    const folder = this.folders.bind(input.root, false, others);
+    this.requireUnusedFolder(folder, others);
+    const sameDirectory = folder.host === project.host && folder.identity === project.identity;
+    if (sameDirectory && folder.root === project.root)
+      throw new ChatError(409, '该目录已绑定到当前项目');
+    return { project, folder, sameDirectory };
+  }
+
+  rebind({ project, folder, sameDirectory }: ReturnType<Projects['inspectRebind']>) {
+    if (this.store.list().some((chat) => chat.projectId === project.id && chat.running))
+      throw new ChatError(409, '有项目对话正在运行，请先停止或等待完成');
+    const bindingVersion = (project.bindingVersion ?? 0) + 1;
+    const next: ProjectRecord = {
+      ...project,
+      ...folder,
+      bindingVersion,
+      ...(sameDirectory ? {} : { fileHistoryFrom: bindingVersion, defaultPermission: 'none' }),
+    };
+    this.store.rebindProject(next, !sameDirectory);
+    this.changed();
+    return this.view(next);
+  }
+
+  private requireUnusedFolder(folder: FolderBinding, registered: readonly ProjectRecord[]) {
+    const duplicate = registered.find(
+      (p) => p.host === folder.host && (p.root === folder.root || p.identity === folder.identity),
+    );
+    if (duplicate)
+      throw new ChatError(409, `该文件夹已绑定项目「${duplicate.name}」，请直接打开该项目`);
   }
 
   setPermission(change: PermissionChange) {
     if ('projectId' in change) {
-      const project = this.store.findProject(change.projectId);
-      if (!project) throw new ChatError(404, '找不到项目');
+      const project = this.requireProject(change.projectId);
+      requireProjectBinding(project, change.bindingVersion);
       if (
         this.store
           .list()
@@ -81,6 +128,7 @@ export class Projects {
       const chat = this.source(change.chatId);
       if (!chat.projectId || chat.workflow)
         throw new ChatError(400, '仅普通项目对话可设置文件权限');
+      requireProjectBinding(this.requireProject(chat.projectId), change.bindingVersion);
       if (chat.running) throw new ChatError(409, '请先停止当前对话或等待完成');
       this.store.updateChat({
         ...chat,
@@ -108,11 +156,7 @@ export class Projects {
     if (source?.projectId) throw new ChatError(409, '该对话已属于项目');
     const registered = this.store.projects();
     const folder = this.folders.bind(input.root, input.createFolder, registered);
-    const duplicate = registered.find(
-      (p) => p.host === folder.host && (p.root === folder.root || p.identity === folder.identity),
-    );
-    if (duplicate)
-      throw new ChatError(409, `该文件夹已绑定项目「${duplicate.name}」，请直接打开该项目`);
+    this.requireUnusedFolder(folder, registered);
     const project: ProjectRecord = {
       id: input.id,
       name: input.name,

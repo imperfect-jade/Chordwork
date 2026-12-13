@@ -6,7 +6,7 @@ import type {
   RecoveryPreview,
   RecoveryTarget,
 } from '@chordwork/contracts';
-import { ChatError } from '@chordwork/core';
+import { ChatError, requireProjectBinding } from '@chordwork/core';
 
 type AppliedChange = Extract<FileChange, { applied: object }>;
 interface RestoreFile {
@@ -32,8 +32,20 @@ export class FileRecoveryService {
     return this.plan(target).preview;
   }
 
-  undo(chatId: string, turnId: string, path: string, version: string | undefined) {
-    const { files, steps, preview } = this.plan({ chatId, turnId, mode: 'turn', paths: [path] });
+  undo(
+    chatId: string,
+    turnId: string,
+    path: string,
+    version: string | undefined,
+    bindingVersion?: number,
+  ) {
+    const { files, steps, preview } = this.plan({
+      chatId,
+      turnId,
+      mode: 'turn',
+      paths: [path],
+      bindingVersion,
+    });
     const step = steps[0];
     if (!step || !preview.confirmation)
       throw new ChatError(409, preview.entries[0]?.reason ?? '这次修改已经撤销');
@@ -81,6 +93,11 @@ export class FileRecoveryService {
     const projectId = history?.chat.projectId;
     if (!history || !projectId || history.chat.workflow || index < 0)
       throw new ChatError(404, '找不到可恢复的项目回合');
+    const project = this.store.findProject(projectId);
+    if (!project) throw new ChatError(404, '找不到项目');
+    requireProjectBinding(project, target.bindingVersion);
+    if ((history.turns[index]?.bindingVersion ?? 0) < (project.fileHistoryFrom ?? 0))
+      throw new ChatError(409, '这次修改属于此前的工作文件夹，可查看原差异');
     if (history.chat.running) throw new ChatError(409, '请先等待对话结束');
     const files = this.projectFiles(projectId);
     const selected =
@@ -115,6 +132,7 @@ export class FileRecoveryService {
             .update(
               JSON.stringify([
                 projectId,
+                project.bindingVersion ?? 0,
                 target.chatId,
                 target.turnId,
                 target.mode,

@@ -1,4 +1,5 @@
 import type { ChatClient, RecoveryTarget, Turn } from '@chordwork/client';
+import { getProject } from './projects.js';
 
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
   files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
@@ -31,12 +32,14 @@ export async function fileCommand(
   args: string[],
   json: boolean,
   partial?: () => void,
+  shownBinding?: number,
 ) {
   const [action, id, path, value, flag] = args;
   const output = (data: unknown, text: string) => (json ? JSON.stringify(data) : text);
   if (!id) throw new Error(fileUsage);
+  const binding = async () => shownBinding ?? (await getProject(client, id)).bindingVersion;
   if (action === 'list' && args.length <= 3) {
-    const data = await client.listFiles(id, path);
+    const data = await client.listFiles(id, path, await binding());
     const rows = data.entries.map((e) => e.path + (e.directory ? '/' : ''));
     return output(
       data,
@@ -59,11 +62,15 @@ export async function fileCommand(
         confirmation = value;
       else throw new Error(fileUsage);
     }
+    const { chat } = await client.history(id);
+    if (!chat.projectId) throw new Error('找不到对话所属项目');
+    const project = await getProject(client, chat.projectId);
     const target: RecoveryTarget = {
       chatId: id,
       turnId: path,
       mode: action === 'undo-turn' ? 'turn' : 'checkpoint',
       ...(paths.length && { paths }),
+      bindingVersion: project.bindingVersion,
     };
     if (confirmation) {
       const result = await client.applyRecovery(target, confirmation);
@@ -100,7 +107,7 @@ export async function fileCommand(
     );
   }
   if (action === 'search' && (path === 'text' || path === 'path') && value && args.length === 4) {
-    const data = await client.searchFiles(id, value, path);
+    const data = await client.searchFiles(id, value, path, undefined, await binding());
     const rows = data.hits.map((h) => (h.line ? `${h.path}:${h.line}  ${h.excerpt}` : h.path));
     return output(
       data,
@@ -111,25 +118,27 @@ export async function fileCommand(
     );
   }
   if (action === 'read' && args.length === 3) {
-    const file = await client.readFile(id, path);
+    const file = await client.readFile(id, path, await binding());
     return output(
       file,
       `${file.path} · ${file.version} · ${file.eol}${file.readOnly ? ' · 只读' : ''}\n${file.text}`,
     );
   }
   if (action === 'mkdir' && args.length === 3) {
-    const created = await client.createDirectory(id, path);
+    const created = await client.createDirectory(id, path, await binding());
     return output(created, `${created.path}/`);
   }
   if (
     (action === 'create' && args.length === 4 && value === '--stdin') ||
     (action === 'save' && args.length === 5 && value && flag === '--stdin')
   ) {
+    const bindingVersion = await binding();
     const saved = await client.saveFile(
       id,
       path,
       await stdin(action === 'create'),
       action === 'create' ? null : value,
+      bindingVersion,
     );
     return output(saved, `已保存 ${saved.path} · ${saved.version}`);
   }
@@ -145,7 +154,8 @@ export async function fileCommand(
     if (!chat.projectId || !change) throw new Error('此回合没有对应的文件建议');
     if (change.applied) {
       if (action === 'undo') {
-        await client.undoFile(turnId, value, change.applied.version);
+        const project = await getProject(client, chat.projectId);
+        await client.undoFile(turnId, value, change.applied.version, project.bindingVersion);
         return output({ path: value, undone: true }, `已撤销 ${value}`);
       }
       if (action !== 'review') throw new Error('本次修改已写入工作区');
@@ -154,8 +164,13 @@ export async function fileCommand(
     }
     if (action === 'undo' || turn?.status !== 'completed')
       throw new Error('此回合没有可撤销的直接写入');
+    const project = await getProject(client, chat.projectId);
+    if ((turn.bindingVersion ?? 0) < project.fileHistoryFrom) {
+      if (action !== 'review') throw new Error('这份建议属于此前的工作文件夹');
+      return output({ change, historical: true }, `${value} · 历史建议\n${change.text}`);
+    }
     if (action === 'review') {
-      const current = await client.reviewFile(chat.projectId, change);
+      const current = await client.reviewFile(chat.projectId, change, project.bindingVersion);
       const status =
         current === null
           ? '建议新建'
@@ -169,7 +184,13 @@ export async function fileCommand(
         `${value} · ${status}\n---- 磁盘 ----\n${current?.text ?? '（尚未创建）'}\n---- 建议 ----\n${change.text}`,
       );
     }
-    const saved = await client.saveFile(chat.projectId, value, change.text, change.version);
+    const saved = await client.saveFile(
+      chat.projectId,
+      value,
+      change.text,
+      change.version,
+      project.bindingVersion,
+    );
     return output(saved, `已采用 ${saved.path} · ${saved.version}`);
   }
   throw new Error(fileUsage);

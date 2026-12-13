@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { fileChangeSchema, fileRecoverySchema, toolRecordSchema } from './files.js';
 
-import { permissionSchema } from './projects.js';
+import { bindingVersionSchema, permissionSchema } from './projects.js';
 
 // Avoid dynamic evaluation when these schemas run under the local UI's CSP.
 z.config({ jitless: true });
@@ -26,6 +26,7 @@ export const sendSchema = z.strictObject({
   id,
   chatId: id,
   projectId: id.optional(),
+  bindingVersion: bindingVersionSchema.optional(),
   version: count,
   modelKey: key,
   permission: permissionSchema.optional(),
@@ -40,6 +41,7 @@ export const chatSchema = z.object({
   id,
   projectId: id.optional(),
   permission: permissionSchema.optional(),
+  contextStart: count.optional(),
   workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
   model: modelSchema,
@@ -53,6 +55,7 @@ export const turnSchema = z.object({
   input: z.string(),
   answer: z.string(),
   created: count,
+  bindingVersion: bindingVersionSchema.optional(),
   omitted: count,
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),

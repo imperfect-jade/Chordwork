@@ -24,7 +24,10 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [modelKey, setModel] = useState('');
-  const [initialPermission, setInitialPermission] = useState<Permission>();
+  const [initialPermission, setInitialPermission] = useState<{
+    mode: Permission;
+    fileHistoryFrom: number;
+  }>();
   const [setting, setSetting] = useState(false);
   const [limit, setLimit] = useState(10);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -35,7 +38,11 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const projectId = id ? chat?.projectId : draftProject || undefined;
   const project = projects.find((p) => p.id === projectId);
-  const override = id ? chat?.permission : initialPermission;
+  const override = id
+    ? chat?.permission
+    : initialPermission && initialPermission.fileHistoryFrom === project?.fileHistoryFrom
+      ? initialPermission.mode
+      : undefined;
   const permission =
     project?.status === 'ready' && !chat?.workflow
       ? (override ?? project.defaultPermission)
@@ -154,14 +161,22 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   async function changePermission(scope: 'project' | 'chat', mode: Permission | 'inherit') {
     if (!project || setting || sending || running) return;
     if (scope === 'chat' && !id) {
-      setInitialPermission(mode === 'inherit' ? undefined : mode);
+      setInitialPermission(
+        mode === 'inherit' ? undefined : { mode, fileHistoryFrom: project.fileHistoryFrom },
+      );
       return;
     }
     setSetting(true);
     setNotice('');
     try {
-      if (scope === 'chat') await client.setPermission({ chatId: id, mode });
-      else if (mode !== 'inherit') await client.setPermission({ projectId: project.id, mode });
+      if (scope === 'chat')
+        await client.setPermission({ chatId: id, mode, bindingVersion: project.bindingVersion });
+      else if (mode !== 'inherit')
+        await client.setPermission({
+          projectId: project.id,
+          mode,
+          bindingVersion: project.bindingVersion,
+        });
       setRefresh((n) => n + 1);
     } catch (e) {
       setNotice(explain(e));
@@ -191,9 +206,10 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         id: crypto.randomUUID(),
         chatId: target,
         projectId,
+        bindingVersion: project?.bindingVersion,
         input: draft,
         permission,
-        initialPermission: !id && permission ? initialPermission : undefined,
+        initialPermission: !id && permission ? override : undefined,
         maxRequests: permission && permission !== 'none' ? limit : undefined,
         modelKey: model.key,
         version: chat?.version ?? 0,

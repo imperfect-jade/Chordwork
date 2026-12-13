@@ -20,7 +20,9 @@ import {
   pairingSchema,
   projectSchema,
   projectsSchema,
+  type RebindTarget,
   type RecoveryTarget,
+  rebindPreviewSchema,
   recoveryPreviewSchema,
   reportSchema,
   type SaveService,
@@ -52,6 +54,8 @@ export type {
   Permission,
   PermissionChange,
   Project,
+  RebindPreview,
+  RebindTarget,
   RecoveryPreview,
   RecoveryTarget,
   SaveService,
@@ -148,6 +152,16 @@ export class ChatClient {
   async projects() {
     return projectsSchema.parse(await (await this.request('projects')).json());
   }
+  async previewRebind(target: RebindTarget) {
+    return rebindPreviewSchema.parse(
+      await (await this.request('projects/rebind/preview', target)).json(),
+    );
+  }
+  async rebindProject(target: RebindTarget, confirmation: string) {
+    return projectSchema.parse(
+      await (await this.request('projects/rebind/apply', { ...target, confirmation })).json(),
+    );
+  }
   async pickProjectFolder(signal?: AbortSignal) {
     return folderSelectionSchema.parse(
       await (
@@ -158,17 +172,21 @@ export class ChatClient {
   private async files(request: FileRequest, signal?: AbortSignal) {
     return (await this.request('files', request, signal)).json();
   }
-  async listFiles(projectId: string, path = '') {
-    return listingSchema.parse(await this.files({ action: 'list', projectId, path }));
+  async listFiles(projectId: string, path = '', bindingVersion?: number) {
+    return listingSchema.parse(
+      await this.files({ action: 'list', projectId, path, bindingVersion }),
+    );
   }
-  async readFile(projectId: string, path: string) {
-    return textFileSchema.parse(await this.files({ action: 'read', projectId, path }));
+  async readFile(projectId: string, path: string, bindingVersion?: number) {
+    return textFileSchema.parse(
+      await this.files({ action: 'read', projectId, path, bindingVersion }),
+    );
   }
   async diffFile(turnId: string, path: string): Promise<string> {
     return (await this.request('files/diff', { turnId, path })).json();
   }
-  async undoFile(turnId: string, path: string, version: string) {
-    await this.request('files/undo', { turnId, path, version });
+  async undoFile(turnId: string, path: string, version: string, bindingVersion?: number) {
+    await this.request('files/undo', { turnId, path, version, bindingVersion });
   }
   async previewRecovery(target: RecoveryTarget, signal?: AbortSignal) {
     return recoveryPreviewSchema.parse(
@@ -186,27 +204,41 @@ export class ChatClient {
       ).json(),
     );
   }
-  async reviewFile(projectId: string, change: FileChange) {
+  async reviewFile(projectId: string, change: FileChange, bindingVersion?: number) {
     try {
-      return await this.readFile(projectId, change.path);
+      return await this.readFile(projectId, change.path, bindingVersion);
     } catch (error) {
       if (change.version === null && error instanceof ServiceError && error.status === 404)
         return null;
       throw error;
     }
   }
-  async searchFiles(projectId: string, query: string, kind: 'path' | 'text', signal?: AbortSignal) {
+  async searchFiles(
+    projectId: string,
+    query: string,
+    kind: 'path' | 'text',
+    signal?: AbortSignal,
+    bindingVersion?: number,
+  ) {
     return searchResultSchema.parse(
-      await this.files({ action: 'search', projectId, query, kind }, signal),
+      await this.files({ action: 'search', projectId, query, kind, bindingVersion }, signal),
     );
   }
-  async saveFile(projectId: string, path: string, text: string, version: string | null) {
+  async saveFile(
+    projectId: string,
+    path: string,
+    text: string,
+    version: string | null,
+    bindingVersion?: number,
+  ) {
     return textFileSchema.parse(
-      await this.files({ action: 'save', projectId, path, text, version }),
+      await this.files({ action: 'save', projectId, path, text, version, bindingVersion }),
     );
   }
-  async createDirectory(projectId: string, path: string) {
-    return fileEntrySchema.parse(await this.files({ action: 'mkdir', projectId, path }));
+  async createDirectory(projectId: string, path: string, bindingVersion?: number) {
+    return fileEntrySchema.parse(
+      await this.files({ action: 'mkdir', projectId, path, bindingVersion }),
+    );
   }
   async createProject(input: CreateProject) {
     return projectSchema.parse(await (await this.request('projects', input)).json());

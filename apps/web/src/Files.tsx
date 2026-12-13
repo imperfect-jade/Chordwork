@@ -21,7 +21,7 @@ interface Props {
 }
 
 export default function Files({ client, project, close }: Props) {
-  const id = project.id;
+  const { id, bindingVersion } = project;
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [folder, setFolder] = useState('');
@@ -50,11 +50,11 @@ export default function Files({ client, project, close }: Props) {
   useEffect(() => {
     dialog.current?.showModal();
     void client
-      .listFiles(id)
+      .listFiles(id, '', bindingVersion)
       .then(setListing)
       .catch((e) => setError(explain(e)))
       .finally(() => setBusy(false));
-  }, [client, id]);
+  }, [client, id, bindingVersion]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -76,7 +76,7 @@ export default function Files({ client, project, close }: Props) {
     }
   }
   async function showFolder(path: string) {
-    setListing(await client.listFiles(id, path));
+    setListing(await client.listFiles(id, path, bindingVersion));
     setFolder(path);
     setResults(undefined);
     setQuery('');
@@ -98,7 +98,8 @@ export default function Files({ client, project, close }: Props) {
     });
   }
   function open(path: string, line?: number) {
-    if (confirmLeave()) void run(async () => display(await client.readFile(id, path), line));
+    if (confirmLeave())
+      void run(async () => display(await client.readFile(id, path, bindingVersion), line));
   }
   function add() {
     if (!creating || !name.trim() || (creating === '文件' && !confirmLeave())) return;
@@ -108,8 +109,8 @@ export default function Files({ client, project, close }: Props) {
     }
     const path = folder ? `${folder}/${name}` : name;
     void run(async () => {
-      if (creating === '文件夹') await client.createDirectory(id, path);
-      else display(await client.saveFile(id, path, '', null));
+      if (creating === '文件夹') await client.createDirectory(id, path, bindingVersion);
+      else display(await client.saveFile(id, path, '', null, bindingVersion));
       create(undefined);
       await showFolder(folder);
     });
@@ -117,7 +118,7 @@ export default function Files({ client, project, close }: Props) {
   function save() {
     if (!file || !dirty || readOnly) return;
     void run(async () => {
-      const next = await client.saveFile(id, file.path, draft, file.version);
+      const next = await client.saveFile(id, file.path, draft, file.version, bindingVersion);
       setFile(next);
       setDraft(next.text);
       setSaved(true);
@@ -162,7 +163,7 @@ export default function Files({ client, project, close }: Props) {
               e.preventDefault();
               void run(async () => {
                 if (!query.trim()) return showFolder(folder);
-                setResults(await client.searchFiles(id, query, kind));
+                setResults(await client.searchFiles(id, query, kind, undefined, bindingVersion));
                 create(undefined);
               });
             }}

@@ -1,4 +1,4 @@
-import { ChatClient, type FileChange, type RecoveryTarget } from '@chordwork/client';
+import { ChatClient, type FileChange, type Project, type RecoveryTarget } from '@chordwork/client';
 import {
   ArrowUp,
   ChevronDown,
@@ -82,7 +82,7 @@ const ideas = [
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
   const [action, setAction] = useState<ProjectAction>();
-  const [fileView, viewFiles] = useState(false);
+  const [fileView, viewFiles] = useState<Project>();
   const { project } = c;
   const discussion = c.chat?.workflow;
   const [models, setModels] = useState<'pick' | 'api'>();
@@ -91,14 +91,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [details, setDetails] = useState<boolean | FileChange>(false);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
   const changes = c.turns.at(-1)?.changes;
-  const latestRestorable = c.turns.findLastIndex((turn) =>
-    turn.changes?.some((change) => change.applied && !change.applied.undone),
+  const latestRestorable = c.turns.findLastIndex(
+    (turn) =>
+      (turn.bindingVersion ?? 0) >= (project?.fileHistoryFrom ?? 0) &&
+      turn.changes?.some((change) => change.applied && !change.applied.undone),
   );
+  const reviewedTurn =
+    typeof details === 'object'
+      ? c.turns.find((turn) =>
+          details.applied ? turn.id === details.applied.turnId : turn.changes?.includes(details),
+        )
+      : undefined;
   const reviewedChange =
-    typeof details === 'object' && details.applied
-      ? (c.turns
-          .find((turn) => turn.id === details.applied?.turnId)
-          ?.changes?.find((change) => change.path === details.path) ?? details)
+    typeof details === 'object'
+      ? (reviewedTurn?.changes?.find((change) => change.path === details.path) ?? details)
       : details;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -118,6 +124,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     c.choose(id, projectId);
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
+    viewFiles(undefined);
   };
   const inputReady = c.online && !c.loading && !c.sending && !c.setting;
   const submit = () => {
@@ -236,7 +243,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               aria-label="项目文件"
               title="项目文件"
               disabled={project.status !== 'ready' || !inputReady}
-              onClick={() => viewFiles(true)}
+              onClick={() => viewFiles(project)}
             >
               <FolderTree />
               <span>项目文件</span>
@@ -273,6 +280,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             <button type="button" onClick={c.reload}>
               重新检查
             </button>
+            <button
+              type="button"
+              disabled={!inputReady || !!c.running}
+              onClick={() => setAction({ kind: 'rebind', project })}
+            >
+              重新绑定工作文件夹
+            </button>
           </div>
         )}
         {c.id ? (
@@ -302,7 +316,14 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     turn={t}
                     review={setDetails}
                     openRecovery={
-                      project && !discussion && !c.running && c.online ? setRecovery : undefined
+                      project?.status === 'ready' &&
+                      (t.bindingVersion ?? 0) >= project.fileHistoryFrom &&
+                      !discussion &&
+                      !c.running &&
+                      c.online
+                        ? (target) =>
+                            setRecovery({ ...target, bindingVersion: project.bindingVersion })
+                        : undefined
                     }
                     canCheckpoint={index <= latestRestorable}
                   />
@@ -475,6 +496,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           <FileReview
             key={reviewedChange.path + (reviewedChange.applied?.turnId ?? '')}
             projectId={project.id}
+            bindingVersion={project.bindingVersion}
+            historical={(reviewedTurn?.bindingVersion ?? 0) < project.fileHistoryFrom}
             client={client}
             change={reviewedChange}
             close={() => setDetails(false)}
@@ -551,6 +574,14 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 <button type="button" className="linkButton recheck" onClick={c.reload}>
                   重新检查目录
                 </button>
+                <button
+                  type="button"
+                  className="linkButton recheck"
+                  disabled={!inputReady || !!c.running}
+                  onClick={() => setAction({ kind: 'rebind', project })}
+                >
+                  重新绑定工作文件夹
+                </button>
                 {discussion && (
                   <>
                     <dt>工作流阶段</dt>
@@ -582,9 +613,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </p>
         </aside>
       )}
-      {project && fileView && (
+      {project?.id === fileView?.id && fileView && (
         <Suspense fallback={<span role="status">正在打开文件…</span>}>
-          <Files client={client} project={project} close={() => viewFiles(false)} />
+          <Files client={client} project={fileView} close={() => viewFiles(undefined)} />
         </Suspense>
       )}
       {action && (
@@ -597,8 +628,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             action={action}
             close={() => setAction(undefined)}
             complete={(id, projectId) => {
-              search('');
-              if (action.kind !== 'move') choose(id, projectId);
+              if (action.kind === 'rebind') c.reload();
+              else {
+                search('');
+                if (action.kind !== 'move') choose(id, projectId);
+              }
               setAction(undefined);
             }}
           />

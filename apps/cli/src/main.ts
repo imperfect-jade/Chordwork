@@ -14,6 +14,7 @@ const usage = `Chordwork
   projects permission <项目 ID> none|read-only|workspace-write
   permission <对话 ID> inherit|none|read-only|workspace-write
   projects move <独立对话 ID> <项目 ID>
+  projects rebind <项目 ID> <工作文件夹绝对路径> [--confirm 预览确认码]
   projects discuss <项目 ID> <工作流名称> [--model 连接ID]
   services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes

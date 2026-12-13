@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
@@ -23,6 +23,8 @@ import {
   pairingSchema,
   permissionChangeSchema,
   profileRef,
+  rebindApplySchema,
+  rebindPreviewRequestSchema,
   recoveryApplyRequestSchema,
   recoveryPreviewRequestSchema,
   saveServiceSchema,
@@ -30,7 +32,7 @@ import {
   serviceActionSchema,
   transferSchema,
 } from '@chordwork/contracts';
-import { ChatError, Conversations, Projects } from '@chordwork/core';
+import { ChatError, Conversations, Projects, requireProjectBinding } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 import { FileRecoveryService } from './file-recovery.js';
 import { type FolderPicker, folderPicker } from './folder-picker.js';
@@ -122,9 +124,10 @@ export class ChatApi {
     });
   }
 
-  private files(projectId: string) {
+  private files(projectId: string, requestedBinding?: { bindingVersion?: number | undefined }) {
     const project = this.store.findProject(projectId);
     if (!project) throw new ChatError(404, '找不到项目');
+    if (requestedBinding) requireProjectBinding(project, requestedBinding.bindingVersion);
     return new ProjectFiles(project, this.path);
   }
   issueCode() {
@@ -161,7 +164,7 @@ export class ChatApi {
         const input = parse(fileRequestSchema, await body(req, 7 * 1024 * 1024));
         const controller = new AbortController();
         res.once('close', () => controller.abort());
-        const result = await this.files(input.projectId).execute(input, controller.signal);
+        const result = await this.files(input.projectId, input).execute(input, controller.signal);
         return reply(res, result);
       }
       const data = await body(req);
@@ -185,7 +188,7 @@ export class ChatApi {
         if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
         if (path === '/v1/files/diff')
           return reply(res, generateUnifiedPatch(ref.path, edit.before ?? '', edit.after));
-        this.recovery.undo(turn.chatId, turn.id, ref.path, ref.version);
+        this.recovery.undo(turn.chatId, turn.id, ref.path, ref.version, ref.bindingVersion);
         this.broadcast({
           type: 'edit-undone',
           chatId: turn.chatId,
@@ -196,6 +199,30 @@ export class ChatApi {
       }
       if (path === '/v1/projects')
         return reply(res, this.projects.create(parse(createProjectSchema, data)));
+      if (path === '/v1/projects/rebind/preview' || path === '/v1/projects/rebind/apply') {
+        const apply = path === '/v1/projects/rebind/apply';
+        const request = apply
+          ? parse(rebindApplySchema, data)
+          : parse(rebindPreviewRequestSchema, data);
+        const candidate = this.projects.inspectRebind(request);
+        const { project, folder, sameDirectory } = candidate;
+        new ProjectFiles({ ...project, ...folder }, this.path).checkAvailable();
+        const confirmation = createHash('sha256')
+          .update(JSON.stringify([project.id, request.bindingVersion, folder]))
+          .digest('hex');
+        if ('confirmation' in request) {
+          if (request.confirmation !== confirmation)
+            throw new ChatError(409, '目标目录已变化，请重新预览');
+          return reply(res, this.projects.rebind(candidate));
+        }
+        return reply(res, {
+          previousRoot: project.root,
+          root: folder.root,
+          host: folder.host,
+          sameDirectory,
+          confirmation,
+        });
+      }
       if (path === '/v1/projects/pick-folder') {
         if (typeof data !== 'object' || !data || Array.isArray(data) || Object.keys(data).length)
           throw new ChatError(400, '选择文件夹无需提交参数');

@@ -4,9 +4,18 @@ export function parsePermission(value: string): Permission {
   if (value === 'none' || value === 'read-only' || value === 'workspace-write') return value;
   throw new Error('请选择 none、read-only 或 workspace-write');
 }
-export async function chatPermission(client: ChatClient, chatId: string, value: string) {
+export async function chatPermission(
+  client: ChatClient,
+  chatId: string,
+  value: string,
+  bindingVersion?: number,
+) {
   const mode = value === 'inherit' ? 'inherit' : parsePermission(value);
-  await client.setPermission({ chatId, mode });
+  if (bindingVersion === undefined) {
+    const chat = (await client.index()).chats.find((c) => c.id === chatId);
+    if (chat?.projectId) bindingVersion = (await getProject(client, chat.projectId)).bindingVersion;
+  }
+  await client.setPermission({ chatId, mode, bindingVersion });
   return { chatId, mode };
 }
 
@@ -69,7 +78,8 @@ export async function projectCommand(client: ChatClient, args: string[], json: b
   if (first && second) {
     if (action === 'permission' && !rest.length) {
       const mode = parsePermission(second);
-      await client.setPermission({ projectId: first, mode });
+      const { bindingVersion } = await getProject(client, first);
+      await client.setPermission({ projectId: first, mode, bindingVersion });
       return result({ projectId: first, mode }, `项目默认权限 · ${mode}`);
     }
     if (action === 'add') {
@@ -87,6 +97,27 @@ export async function projectCommand(client: ChatClient, args: string[], json: b
     if (action === 'move' && !rest.length) {
       const chat = await client.transfer(first, second);
       return result(chat, `已转入项目 ${chat.projectId} · ${chat.title}`);
+    }
+    if (action === 'rebind') {
+      const { bindingVersion } = await getProject(client, first);
+      const target = { projectId: first, root: second, bindingVersion };
+      const confirmation = flags(rest, ['--confirm']).get('--confirm');
+      if (confirmation) {
+        const project = await client.rebindProject(target, confirmation);
+        return result(project, describe(project));
+      }
+      const preview = await client.previewRebind(target);
+      return result(
+        preview,
+        [
+          `原工作文件夹 · ${preview.previousRoot}`,
+          `目标 · ${preview.host} · ${preview.root}`,
+          preview.sameDirectory
+            ? '同一目录，沿用权限、模型上下文和撤销记录。'
+            : '保留历史，关闭文件访问，清除会话权限覆盖，并从新目录开始模型上下文。',
+          `核对后在同一命令追加 --confirm ${preview.confirmation}`,
+        ].join('\n'),
+      );
     }
     if (action === 'discuss') {
       const chat = await discuss(client, first, second, flags(rest, ['--model']).get('--model'));

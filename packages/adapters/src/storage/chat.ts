@@ -78,6 +78,16 @@ export class ChatStore implements ConversationStore, ProjectStore {
       .prepare('UPDATE projects SET data=? WHERE id=?')
       .run(JSON.stringify(project), project.id);
   }
+  rebindProject(project: ProjectRecord, reset: boolean) {
+    this.transaction(() => {
+      this.updateProject(project);
+      if (!reset) return;
+      for (const chat of this.list()) {
+        if (chat.projectId === project.id)
+          this.updateChat({ ...chat, permission: undefined, contextStart: chat.version });
+      }
+    });
+  }
   updateChat(chat: Chat) {
     this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), chat.id);
   }

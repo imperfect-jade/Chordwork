@@ -14,9 +14,18 @@ const root = z
   .regex(/^[^\p{Cc}]+$/u);
 
 export const permissionSchema = z.enum(['none', 'read-only', 'workspace-write']);
+export const bindingVersionSchema = z.int().nonnegative();
 export const permissionChangeSchema = z.union([
-  z.strictObject({ projectId: z.uuid(), mode: permissionSchema }),
-  z.strictObject({ chatId: z.uuid(), mode: permissionSchema.or(z.literal('inherit')) }),
+  z.strictObject({
+    projectId: z.uuid(),
+    mode: permissionSchema,
+    bindingVersion: bindingVersionSchema.optional(),
+  }),
+  z.strictObject({
+    chatId: z.uuid(),
+    mode: permissionSchema.or(z.literal('inherit')),
+    bindingVersion: bindingVersionSchema.optional(),
+  }),
 ]);
 export type Permission = z.infer<typeof permissionSchema>;
 export type PermissionChange = z.infer<typeof permissionChangeSchema>;
@@ -36,8 +45,29 @@ export const projectSchema = z.object({
   defaultPermission: permissionSchema,
   host: z.string(),
   created: z.int().nonnegative(),
+  bindingVersion: bindingVersionSchema.default(0),
+  fileHistoryFrom: bindingVersionSchema.default(0),
   status: z.enum(['ready', 'missing', 'changed']),
 });
+const rebindTarget = {
+  projectId: z.uuid(),
+  root,
+  bindingVersion: bindingVersionSchema,
+};
+export const rebindPreviewRequestSchema = z.strictObject(rebindTarget);
+export const rebindApplySchema = z.strictObject({
+  ...rebindTarget,
+  confirmation: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const rebindPreviewSchema = z.object({
+  previousRoot: z.string(),
+  root: z.string(),
+  host: z.string(),
+  sameDirectory: z.boolean(),
+  confirmation: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type RebindTarget = z.infer<typeof rebindPreviewRequestSchema>;
+export type RebindPreview = z.infer<typeof rebindPreviewSchema>;
 export const projectsSchema = z.array(projectSchema);
 export const folderSelectionSchema = z.object({ root: root.nullable() });
 export const transferSchema = z.strictObject({ chatId: z.uuid(), projectId: z.uuid() });

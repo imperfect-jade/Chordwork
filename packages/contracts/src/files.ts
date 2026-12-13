@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { bindingVersionSchema } from './projects.js';
 
 const path = z.string().min(1).max(4096);
 const projectId = z.uuid();
+const projectBinding = { projectId, bindingVersion: bindingVersionSchema.optional() };
 export const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
 // Legacy proposals contain text. Direct edits reference their durable before/after images.
 const changeBase = z.object({ path, version: fileVersion.nullable() });
@@ -16,6 +18,7 @@ export const editRefSchema = z.strictObject({
   turnId: z.uuid(),
   path,
   version: fileVersion.optional(),
+  bindingVersion: bindingVersionSchema.optional(),
 });
 const recoveryMode = z.enum(['turn', 'checkpoint']);
 const recoveryTarget = {
@@ -23,6 +26,7 @@ const recoveryTarget = {
   turnId: z.uuid(),
   mode: recoveryMode,
   paths: z.array(path).min(1).optional(),
+  bindingVersion: bindingVersionSchema.optional(),
 };
 export const recoveryPreviewRequestSchema = z.strictObject(recoveryTarget);
 export const recoveryApplyRequestSchema = z.strictObject({
@@ -58,18 +62,18 @@ export const toolRecordSchema = z.object({
 export type FileChange = z.infer<typeof fileChangeSchema>;
 const kind = z.enum(['path', 'text']);
 export const fileRequestSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('list'), projectId, path: z.string().max(4096) }),
+  z.strictObject({ action: z.literal('list'), ...projectBinding, path: z.string().max(4096) }),
   z.strictObject({
     action: z.literal('search'),
-    projectId,
+    ...projectBinding,
     query: z.string().trim().min(1).max(256),
     kind,
   }),
-  z.strictObject({ action: z.literal('read'), projectId, path }),
-  z.strictObject({ action: z.literal('mkdir'), projectId, path }),
+  z.strictObject({ action: z.literal('read'), ...projectBinding, path }),
+  z.strictObject({ action: z.literal('mkdir'), ...projectBinding, path }),
   z.strictObject({
     action: z.literal('save'),
-    projectId,
+    ...projectBinding,
     path,
     text: z.string(),
     version: fileVersion.nullable(),

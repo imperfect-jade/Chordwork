@@ -1,4 +1,11 @@
-import type { Chat, ChatClient, ModelInfo, Permission, Project } from '@chordwork/client';
+import type {
+  Chat,
+  ChatClient,
+  ModelInfo,
+  Permission,
+  Project,
+  RebindPreview,
+} from '@chordwork/client';
 import { ArrowLeft, ChevronRight, Folder, FolderOpen, FolderPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import PermissionSelect from './PermissionSelect.js';
@@ -6,7 +13,10 @@ import { folderState } from './ProjectTree.js';
 import { explain } from './useChat.js';
 
 export type ProjectAction =
-  { kind: 'new' } | { kind: 'move'; chat: Chat } | { kind: 'discuss'; project: Project };
+  | { kind: 'new' }
+  | { kind: 'move'; chat: Chat }
+  | { kind: 'discuss'; project: Project }
+  | { kind: 'rebind'; project: Project };
 type Props = {
   client: ChatClient;
   projects: Project[];
@@ -37,6 +47,7 @@ export default function ProjectDialog({
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [root, setRoot] = useState('');
+  const [preview, setPreview] = useState<RebindPreview>();
   const [defaultPermission, setDefaultPermission] = useState<Permission>('workspace-write');
   const [createFolder, setCreateFolder] = useState(false);
   const [model, setModel] = useState(
@@ -44,13 +55,16 @@ export default function ProjectDialog({
   );
   const move = action.kind === 'move' ? action.chat : undefined;
   const discussion = action.kind === 'discuss' ? action.project : undefined;
-  const title = discussion
-    ? '新建工作流'
-    : !form
-      ? '转入项目'
-      : move
-        ? '新建项目并转入'
-        : '创建项目';
+  const rebind = action.kind === 'rebind' ? action.project : undefined;
+  const title = rebind
+    ? '重新绑定工作文件夹'
+    : discussion
+      ? '新建工作流'
+      : !form
+        ? '转入项目'
+        : move
+          ? '新建项目并转入'
+          : '创建项目';
   useEffect(() => {
     dialog.current?.showModal();
     void client
@@ -73,6 +87,7 @@ export default function ProjectDialog({
       const selected = await client.pickProjectFolder(controller.signal);
       if (selected && !controller.signal.aborted) {
         setRoot(selected);
+        setPreview(undefined);
         setCreateFolder(false);
       }
     } catch (e) {
@@ -94,6 +109,14 @@ export default function ProjectDialog({
       } else if (discussion) {
         const chat = await client.discuss({ id, name, projectId: discussion.id, modelKey: model });
         complete(chat.id, discussion.id);
+      } else if (rebind) {
+        const target = { projectId: rebind.id, root, bindingVersion: rebind.bindingVersion };
+        if (preview) {
+          const project = await client.rebindProject(target, preview.confirmation);
+          complete('', project.id);
+        } else {
+          setPreview(await client.previewRebind(target));
+        }
       } else {
         const project = await client.createProject({
           id,
@@ -107,6 +130,8 @@ export default function ProjectDialog({
       }
     } catch (e) {
       setError(explain(e));
+      if (rebind) setPreview(undefined);
+    } finally {
       setBusy(false);
     }
   }
@@ -179,18 +204,24 @@ export default function ProjectDialog({
           }}
         >
           {discussion && <p>在「{discussion.name}」中创建主会话，先讨论需求。</p>}
-          <label className={discussion ? undefined : 'projectName'}>
-            {discussion && '工作流名称'}
-            <input
-              name="name"
-              aria-label={discussion ? '工作流名称' : '项目名称'}
-              placeholder={discussion ? '如 游戏开发' : '项目名称'}
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </label>
+          {rebind ? (
+            <p>
+              「{rebind.name}」的原工作文件夹 · {rebind.root}
+            </p>
+          ) : (
+            <label className={discussion ? undefined : 'projectName'}>
+              {discussion && '工作流名称'}
+              <input
+                name="name"
+                aria-label={discussion ? '工作流名称' : '项目名称'}
+                placeholder={discussion ? '如 游戏开发' : '项目名称'}
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </label>
+          )}
           {discussion ? (
             <label>
               主模型
@@ -214,7 +245,7 @@ export default function ProjectDialog({
           ) : (
             <>
               <fieldset className="projectSource">
-                <legend>源文件夹</legend>
+                <legend>{rebind ? '目标文件夹' : '源文件夹'}</legend>
                 <div className="projectSourceCard">
                   <FolderOpen className="projectSourceIcon" aria-hidden="true" />
                   <div className="projectSourceInfo">
@@ -237,7 +268,13 @@ export default function ProjectDialog({
                   className="projectOptions"
                   open={host && !canPickFolder ? true : undefined}
                 >
-                  <summary>{canPickFolder ? '手动输入路径与权限' : '输入路径与权限'}</summary>
+                  <summary>
+                    {rebind
+                      ? '手动输入路径'
+                      : canPickFolder
+                        ? '手动输入路径与权限'
+                        : '输入路径与权限'}
+                  </summary>
                   <label htmlFor="projectRoot">
                     工作文件夹
                     <input
@@ -247,34 +284,53 @@ export default function ProjectDialog({
                       maxLength={4096}
                       disabled={busy || picking}
                       value={root}
-                      onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
-                    />
-                  </label>
-                  <label className="createDirectory">
-                    <input
-                      type="checkbox"
-                      name="createFolder"
-                      checked={createFolder}
-                      disabled={busy || picking}
-                      onChange={(e) => setCreateFolder(e.target.checked)}
-                    />
-                    创建新文件夹
-                  </label>
-                  {createFolder && <small>请确保上级目录已存在，只创建最后一级。</small>}
-                  <label htmlFor="newProjectPermission">
-                    项目默认权限
-                    <PermissionSelect
-                      id="newProjectPermission"
-                      value={defaultPermission}
-                      disabled={busy}
-                      change={(mode) => {
-                        if (mode !== 'inherit') setDefaultPermission(mode);
+                      onChange={(e) => {
+                        setRoot(e.target.value.replace(/^"(.+)"$/, '$1'));
+                        setPreview(undefined);
                       }}
                     />
                   </label>
+                  {!rebind && (
+                    <>
+                      <label className="createDirectory">
+                        <input
+                          type="checkbox"
+                          name="createFolder"
+                          checked={createFolder}
+                          disabled={busy || picking}
+                          onChange={(e) => setCreateFolder(e.target.checked)}
+                        />
+                        创建新文件夹
+                      </label>
+                      {createFolder && <small>请确保上级目录已存在，只创建最后一级。</small>}
+                      <label htmlFor="newProjectPermission">
+                        项目默认权限
+                        <PermissionSelect
+                          id="newProjectPermission"
+                          value={defaultPermission}
+                          disabled={busy}
+                          change={(mode) => {
+                            if (mode !== 'inherit') setDefaultPermission(mode);
+                          }}
+                        />
+                      </label>
+                    </>
+                  )}
                 </details>
               </fieldset>
               {picking && <small role="status">请在执行主机弹出的系统窗口中选择文件夹。</small>}
+              {preview && (
+                <section aria-label="绑定预览">
+                  <p>
+                    目标 · {preview.host} · {preview.root}
+                  </p>
+                  <p>
+                    {preview.sameDirectory
+                      ? '已识别为原目录。会话、文件权限和撤销记录继续可用。'
+                      : '将关闭项目文件访问，清除会话权限覆盖，并从新目录开始模型上下文。原对话和文件差异仍可查看。'}
+                  </p>
+                </section>
+              )}
             </>
           )}
           <footer>
@@ -285,10 +341,23 @@ export default function ProjectDialog({
               type="submit"
               className="solid"
               disabled={
-                busy || picking || !name.trim() || (discussion ? !model : !root.trim() || !host)
+                busy ||
+                picking ||
+                (!rebind && !name.trim()) ||
+                (discussion ? !model : !root.trim() || !host)
               }
             >
-              {busy ? '正在保存…' : discussion ? '开始讨论' : move ? '创建并转入' : '创建项目'}
+              {busy
+                ? '处理中…'
+                : rebind
+                  ? preview
+                    ? '确认绑定'
+                    : '预览绑定'
+                  : discussion
+                    ? '开始讨论'
+                    : move
+                      ? '创建并转入'
+                      : '创建项目'}
             </button>
           </footer>
         </form>

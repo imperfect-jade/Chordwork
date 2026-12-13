@@ -1,7 +1,7 @@
 import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles } from './files.js';
-import type { ProjectRecord } from './projects.js';
+import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import type { AgentSession } from './runtime.js';
 import type { FileEdit, ProjectSource } from './workspace.js';
 
@@ -30,8 +30,8 @@ interface Job {
   done?: Promise<void>;
 }
 
-function selectContext(turns: Turn[]) {
-  const completed = turns.filter((t) => t.status === 'completed');
+function selectContext(turns: Turn[], contextStart = 0) {
+  const completed = turns.slice(contextStart).filter((t) => t.status === 'completed');
   let remaining = 16000;
   let start = completed.length;
   while (start > 0) {
@@ -41,7 +41,11 @@ function selectContext(turns: Turn[]) {
     if (remaining < 0) break;
     start--;
   }
-  return { history: completed.slice(start), omitted: start };
+  return {
+    history: completed.slice(start),
+    omitted:
+      start + turns.slice(0, contextStart).filter((turn) => turn.status === 'completed').length,
+  };
 }
 
 const reasons = {
@@ -90,6 +94,7 @@ export class Conversations {
       throw new ChatError(409, '对话归属已更新，请刷新后再发送');
     const project = input.projectId ? this.store.findProject(input.projectId) : undefined;
     if (input.projectId && !project) throw new ChatError(404, '找不到项目');
+    if (project) requireProjectBinding(project, input.bindingVersion);
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
@@ -107,13 +112,14 @@ export class Conversations {
     const useFiles = !!input.permission && input.permission !== 'none';
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
-    const { history, omitted } = selectContext(saved?.turns ?? []);
+    const { history, omitted } = selectContext(saved?.turns ?? [], saved?.chat.contextStart);
     const created = Date.now();
     const chat: Chat = {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
       permission,
+      contextStart: saved?.chat.contextStart,
       title:
         saved?.chat.title ?? Array.from(input.input.replace(/\s+/gu, ' ')).slice(0, 36).join(''),
       model,
@@ -125,6 +131,7 @@ export class Conversations {
       id,
       chatId,
       created,
+      bindingVersion: project?.bindingVersion,
       omitted,
       input: input.input,
       permission: input.permission,

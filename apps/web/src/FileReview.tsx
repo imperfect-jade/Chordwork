@@ -6,6 +6,8 @@ import { explain } from './useChat.js';
 interface Props {
   client: ChatClient;
   projectId: string;
+  bindingVersion: number;
+  historical: boolean;
   change: FileChange;
   close: () => void;
 }
@@ -26,10 +28,33 @@ export default function FileReview(props: Props) {
         turnId={change.applied.turnId}
       />
     );
+  if (props.historical)
+    return (
+      <aside className="details fileReview" aria-label="历史文件建议">
+        <div className="row fileTop">
+          <h2>历史文件建议</h2>
+          <button type="button" className="icon" aria-label="关闭审查" onClick={props.close}>
+            <X />
+          </button>
+        </div>
+        <div className="comparePath">
+          <strong>{change.path}</strong>
+          <small>此前的工作文件夹</small>
+        </div>
+        <pre className="filePatch">{change.text}</pre>
+      </aside>
+    );
   return <LegacyReview {...props} change={change} />;
 }
 
-function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
+function Diff({
+  client,
+  change,
+  turnId,
+  close,
+  bindingVersion,
+  historical,
+}: Props & { turnId: string }) {
   const [patch, setPatch] = useState<string>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,7 +80,7 @@ function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
       return;
     setBusy(true);
     try {
-      await client.undoFile(turnId, change.path, change.applied.version);
+      await client.undoFile(turnId, change.path, change.applied.version, bindingVersion);
       setUndone(true);
     } catch (e) {
       setError(explain(e));
@@ -100,11 +125,17 @@ function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
         ))}
       </pre>
       <div className="fileBottom">
-        <span role="status">{undone ? '已撤销' : '本轮写入记录 · 撤销前将核对磁盘版本'}</span>
+        <span role="status">
+          {undone
+            ? '已撤销'
+            : historical
+              ? '此前的工作文件夹'
+              : '本轮写入记录 · 撤销前将核对磁盘版本'}
+        </span>
         <button
           type="button"
           className="outline"
-          disabled={patch === undefined || busy || undone}
+          disabled={patch === undefined || busy || undone || historical}
           onClick={undo}
         >
           {change.version === null ? '撤销新建' : '撤销本次修改'}
@@ -117,6 +148,7 @@ function Diff({ client, change, turnId, close }: Props & { turnId: string }) {
 function LegacyReview({
   client,
   projectId,
+  bindingVersion,
   change,
   close,
 }: Omit<Props, 'change'> & { change: Extract<FileChange, { text: string }> }) {
@@ -146,7 +178,7 @@ function LegacyReview({
     setError('');
     setFile(undefined);
     void client
-      .reviewFile(projectId, change)
+      .reviewFile(projectId, change, bindingVersion)
       .then((next) => {
         if (active) setFile(next);
       })
@@ -159,11 +191,13 @@ function LegacyReview({
     return () => {
       active = false;
     };
-  }, [client, projectId, change, refresh]);
+  }, [client, projectId, change, bindingVersion, refresh]);
   async function apply() {
     setBusy(true);
     try {
-      setFile(await client.saveFile(projectId, change.path, change.text, change.version));
+      setFile(
+        await client.saveFile(projectId, change.path, change.text, change.version, bindingVersion),
+      );
     } catch (e) {
       setError(explain(e));
     } finally {

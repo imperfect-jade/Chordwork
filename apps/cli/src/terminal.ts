@@ -53,6 +53,7 @@ export async function exchange(
   preset?: string,
   requests?: string,
   shownMode?: string,
+  shownBinding?: number,
 ): Promise<Turn> {
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
@@ -64,15 +65,18 @@ export async function exchange(
   if (!modelKey || !index.models.some((m) => m.key === modelKey))
     throw new Error('请先使用 models 查看可用连接，选择模型或恢复原连接');
   const chatId = chat?.id ?? crypto.randomUUID();
-  const project = chat?.projectId ?? projectId ?? undefined;
+  const projectKey = chat?.projectId ?? projectId ?? undefined;
+  const project = projectKey ? await getProject(client, projectKey) : undefined;
+  if (shownBinding !== undefined && shownBinding !== project?.bindingVersion)
+    throw new Error('工作文件夹已变化，请用 /history 或 /project 刷新后发送');
   if (preset && (chat || !project))
     throw new Error('--permission 仅用于新项目会话，已有会话请用 permission 命令');
+  if (preset && project?.status !== 'ready')
+    throw new Error('当前工作文件夹不可访问，仍可发送纯文本消息');
   const initialPermission = preset ? parsePermission(preset) : undefined;
   const permission =
-    project && !chat?.workflow
-      ? (initialPermission ??
-        chat?.permission ??
-        (await getProject(client, project)).defaultPermission)
+    project?.status === 'ready' && !chat?.workflow
+      ? (initialPermission ?? chat?.permission ?? project.defaultPermission)
       : undefined;
   if (shownMode && shownMode !== permission)
     throw new Error('权限已从其他入口变更，请用 /history 或 /project 刷新后发送');
@@ -82,7 +86,8 @@ export async function exchange(
     chatId,
     input,
     modelKey,
-    projectId: project,
+    projectId: projectKey,
+    bindingVersion: project?.bindingVersion,
     permission,
     initialPermission,
     maxRequests: requests ? Number(requests) : undefined,
@@ -181,11 +186,15 @@ export async function interactive(client: ChatClient, initial: string) {
             continue;
           }
           if (cmd === '/project-permission') {
-            await client.setPermission({ projectId: project.id, mode: parsePermission(value) });
+            await client.setPermission({
+              projectId: project.id,
+              mode: parsePermission(value),
+              bindingVersion: project.bindingVersion,
+            });
             project = await getProject(client, project.id);
           } else {
             const next = value === 'inherit' ? undefined : parsePermission(value);
-            if (id !== 'new') await chatPermission(client, id, value);
+            if (id !== 'new') await chatPermission(client, id, value, project.bindingVersion);
             override = next;
           }
         } else if (line === '/services' || line === '/services --refresh') {
@@ -205,7 +214,9 @@ export async function interactive(client: ChatClient, initial: string) {
             command === '/find'
               ? ['search', project.id, 'text', value]
               : [command === '/files' ? 'list' : 'read', project.id, value];
-          console.log(clean(await fileCommand(client, args, false)));
+          console.log(
+            clean(await fileCommand(client, args, false, undefined, project.bindingVersion)),
+          );
         } else if (line === '/projects') {
           console.log(clean(await projectCommand(client, [], false)));
         } else if (line.startsWith('/project ')) {
@@ -266,7 +277,10 @@ export async function interactive(client: ChatClient, initial: string) {
             project?.id ?? null,
             id === 'new' ? override : undefined,
             undefined,
-            project && !workflow ? (override ?? project.defaultPermission) : undefined,
+            project?.status === 'ready' && !workflow
+              ? (override ?? project.defaultPermission)
+              : undefined,
+            project?.bindingVersion,
           );
           id = turn.chatId;
         }
