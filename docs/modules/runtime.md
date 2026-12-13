@@ -109,6 +109,7 @@ M0 先用模拟服务验证“讨论 → 保存草稿 → 等待用户 → 跨�
 | POST /v1/files/recovery/preview、POST /v1/files/recovery/apply | 按会话、锚点回合和模式预览整轮撤销或历史恢复。可限定路径，确认时提交当前预览确认码 |
 | POST /v1/files | [项目文件](files.md)的目录、搜索、读取、新建与版本化保存操作 |
 | POST /v1/projects | 提交稳定的 id、name、绝对路径 root、createFolder。仅显式选择创建才新建末级目录。可传 chatId，在同一 SQLite 事务内登记项目、变更独立对话归属并记录转入。磁盘目录不受数据库回滚影响 |
+| POST /v1/projects/pick-folder | 点选时在 Windows 执行主机打开系统目录选择器。空请求体使用 JSON 对象，返回规范化的 root，取消返回 null。一个服务同时处理一个选择窗口。目录登记仍走项目接口 |
 | POST /v1/projects/transfer | 将 chatId 整段转入 projectId。重复转入相同项目无副作用，已属于其他项目返回 409。转入不增加消息版本 |
 | POST /v1/workflows | 用主会话 id、projectId、name、modelKey 登记讨论中的工作流和空主会话，不派发。项目或归属变化后推送 projects 通知 |
 | GET、POST /v1/services | [模型服务管理](connections.md)提供持久化配置及 actions、catalog、discover、check 子接口。密钥不写入 SQLite |

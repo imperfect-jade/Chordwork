@@ -19,6 +19,7 @@ import {
   discussionSchema,
   editRefSchema,
   fileRequestSchema,
+  folderSelectionSchema,
   pairingSchema,
   permissionChangeSchema,
   profileRef,
@@ -32,6 +33,7 @@ import {
 import { ChatError, Conversations, Projects } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 import { FileRecoveryService } from './file-recovery.js';
+import { type FolderPicker, folderPicker } from './folder-picker.js';
 import { Services } from './services.js';
 
 function reply(res: ServerResponse, data: unknown, status = 200) {
@@ -79,12 +81,14 @@ export class ChatApi {
   private engine: Conversations;
   private projects: Projects;
   private recovery: FileRecoveryService;
+  private folderSelection: AbortController | undefined;
 
   constructor(
     private readonly path: string,
     initial?: ConnectionInput,
     demo = false,
     vault?: typeof systemCredentials,
+    private readonly picker: FolderPicker = folderPicker,
   ) {
     this.store = new ChatStore(path);
     this.recovery = new FileRecoveryService(this.store, (projectId) => this.files(projectId));
@@ -192,6 +196,27 @@ export class ChatApi {
       }
       if (path === '/v1/projects')
         return reply(res, this.projects.create(parse(createProjectSchema, data)));
+      if (path === '/v1/projects/pick-folder') {
+        if (typeof data !== 'object' || !data || Array.isArray(data) || Object.keys(data).length)
+          throw new ChatError(400, '选择文件夹无需提交参数');
+        if (res.destroyed) return;
+        if (this.folderSelection) throw new ChatError(409, '请先关闭已打开的文件夹选择窗口');
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        this.folderSelection = controller;
+        res.once('close', cancel);
+        try {
+          const selected = await this.picker.pick(controller.signal);
+          if (!res.destroyed) {
+            const root = selected ? localFolders.bind(selected, false, []).root : null;
+            return reply(res, parse(folderSelectionSchema, { root }));
+          }
+          return;
+        } finally {
+          res.off('close', cancel);
+          this.folderSelection = undefined;
+        }
+      }
       if (path === '/v1/projects/transfer') {
         const { chatId, projectId } = parse(transferSchema, data);
         return reply(res, this.projects.transfer(chatId, projectId));
@@ -210,7 +235,7 @@ export class ChatApi {
             this.checking = false;
           });
         }
-        return reply(res, await this.host);
+        return reply(res, { ...(await this.host), folderPicker: this.picker.available });
       }
       if (path === '/v1/pairing-code' && cli) return reply(res, { code: this.issueCode() });
       if (path === '/v1/services/catalog')
@@ -246,7 +271,8 @@ export class ChatApi {
       }
     } else if (req.method === 'GET') {
       if (path === '/v1/projects') return reply(res, this.projects.list());
-      if (path === '/v1/host') return reply(res, await this.host);
+      if (path === '/v1/host')
+        return reply(res, { ...(await this.host), folderPicker: this.picker.available });
       if (path === '/v1/services') return reply(res, this.services.list());
       if (path === '/v1/conversations')
         return reply(res, {
@@ -281,6 +307,7 @@ export class ChatApi {
   }
 
   async close() {
+    this.folderSelection?.abort();
     for (const stream of this.streams) stream.end();
     await this.engine.close();
     this.store.close();

@@ -164,6 +164,25 @@ button.recheck {
 .projectDialog h2 {
   flex: 1;
 }
+.projectDialog label[for="projectRoot"] {
+  margin-bottom: 0;
+}
+.projectFolderPath {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.projectFolderPath input {
+  min-width: 0;
+}
+.projectFolderPath button {
+  flex: none;
+  white-space: nowrap;
+}
+.projectFolderPath + small {
+  display: block;
+  margin-top: 4px;
+}
 .projectDialog select {
   display: block;
   width: 100%;

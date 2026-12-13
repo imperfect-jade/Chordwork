@@ -70,6 +70,7 @@ export type CheckReport = z.infer<typeof reportSchema>;
 export const hostSchema = z.object({
   host: z.string(),
   platform: z.string(),
+  folderPicker: z.boolean().optional(),
   checkedAt: z.int().nullable(),
   harnesses: z.array(
     z.object({

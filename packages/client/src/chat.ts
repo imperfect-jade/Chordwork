@@ -10,6 +10,7 @@ import {
   type FileRequest,
   fileEntrySchema,
   fileRecoverySchema,
+  folderSelectionSchema,
   historySchema,
   hostSchema,
   indexSchema,
@@ -147,6 +148,13 @@ export class ChatClient {
   }
   async projects() {
     return projectsSchema.parse(await (await this.request('projects')).json());
+  }
+  async pickProjectFolder(signal?: AbortSignal) {
+    return folderSelectionSchema.parse(
+      await (
+        await this.request('projects/pick-folder', {}, signal ?? AbortSignal.timeout(310_000))
+      ).json(),
+    ).root;
   }
   private async files(request: FileRequest, signal?: AbortSignal) {
     return (await this.request('files', request, signal)).json();

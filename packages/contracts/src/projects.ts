@@ -39,6 +39,7 @@ export const projectSchema = z.object({
   status: z.enum(['ready', 'missing', 'changed']),
 });
 export const projectsSchema = z.array(projectSchema);
+export const folderSelectionSchema = z.object({ root: root.nullable() });
 export const transferSchema = z.strictObject({ chatId: z.uuid(), projectId: z.uuid() });
 export const discussionSchema = z.strictObject({
   id: z.uuid(),

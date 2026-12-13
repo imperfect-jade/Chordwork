@@ -69,7 +69,7 @@ test('T115 upgrading a pre-project database preserves prior chats and rolls back
   assert.deepEqual(await client.history(chat.id), { chat, turns: [turn] });
 });
 
-async function setup(t, reply = () => ({ parts: ['回答'] })) {
+async function setup(t, reply = () => ({ parts: ['回答'] }), picker) {
   const root = mkdtempSync(join(tmpdir(), 'cw-projects-'));
   const mock = await modelServer(reply);
   const { baseUrl, model, apiKey } = mock.config;
@@ -81,7 +81,13 @@ async function setup(t, reply = () => ({ parts: ['回答'] })) {
   });
   async function start() {
     await stop?.();
-    const api = new ChatApi(join(root, 'app.sqlite'), { baseUrl, model, apiKey });
+    const api = new ChatApi(
+      join(root, 'app.sqlite'),
+      { baseUrl, model, apiKey },
+      false,
+      undefined,
+      picker,
+    );
     const server = createLocalServer(api);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -114,6 +120,79 @@ async function complete(client, input) {
   }
   assert.fail('no completion');
 }
+
+test('host folder selection requires pairing, preserves cancellation and only fills the project path', async (t) => {
+  const opened = Promise.withResolvers();
+  const dismiss = Promise.withResolvers();
+  let next = null;
+  let count = 0;
+  const picker = {
+    available: true,
+    async pick() {
+      count++;
+      if (count === 1) {
+        opened.resolve();
+        await dismiss.promise;
+      }
+      return next;
+    },
+  };
+  const { guest, web, cli, project, message, mock } = await setup(t, undefined, picker);
+  assert.equal((await web.host()).folderPicker, true);
+  await assert.rejects(guest.pickProjectFolder(), { status: 401 });
+  assert.equal(count, 0);
+  const pending = web.pickProjectFolder();
+  await opened.promise;
+  try {
+    await assert.rejects(cli.pickProjectFolder(), { status: 409 });
+  } finally {
+    dismiss.resolve();
+  }
+  assert.equal(await pending, null);
+  assert.deepEqual(await cli.projects(), []);
+
+  const conversation = await complete(web, message());
+  const target = project();
+  mkdirSync(target.root);
+  next = `${target.root}/.`;
+  const selected = await web.pickProjectFolder();
+  assert.deepEqual(await cli.projects(), []);
+  assert.equal((await cli.history(conversation.chatId)).chat.projectId, undefined);
+  assert.equal(mock.requests.length, 1);
+  const saved = await web.createProject({
+    ...target,
+    root: selected,
+    createFolder: false,
+    chatId: conversation.chatId,
+  });
+  assert.equal((await cli.history(conversation.chatId)).chat.projectId, saved.id);
+  assert.equal(saved.root, selected);
+  assert.deepEqual(readdirSync(target.root), []);
+});
+
+test('closing the folder selection request releases the native picker', async (t) => {
+  const started = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let count = 0;
+  const picker = {
+    available: true,
+    async pick(signal) {
+      if (++count > 1) return null;
+      started.resolve();
+      await once(signal, 'abort');
+      closed.resolve();
+      return null;
+    },
+  };
+  const { web } = await setup(t, undefined, picker);
+  const abort = new AbortController();
+  const selection = web.pickProjectFolder(abort.signal);
+  await started.promise;
+  abort.abort();
+  await assert.rejects(selection, { name: 'AbortError' });
+  await closed.promise;
+  assert.equal(await web.pickProjectFolder(), null);
+});
 
 test('T101 project roots are explicit, checked for collisions and revalidated across restarts', async (t) => {
   const { guest, web, cli, project, restart, mock, root } = await setup(t);

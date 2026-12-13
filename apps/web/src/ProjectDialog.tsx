@@ -27,9 +27,12 @@ export default function ProjectDialog({
   complete,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const selection = useRef<AbortController>(null);
   const [id] = useState(() => crypto.randomUUID());
   const [form, setForm] = useState(action.kind !== 'move');
   const [host, setHost] = useState('');
+  const [canPickFolder, setCanPickFolder] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
@@ -52,12 +55,36 @@ export default function ProjectDialog({
     dialog.current?.showModal();
     void client
       .host()
-      .then((info) => setHost(info.host))
+      .then((info) => {
+        setHost(info.host);
+        setCanPickFolder(info.folderPicker === true);
+      })
       .catch((e) => setError(explain(e)));
+    return () => selection.current?.abort();
   }, [client]);
 
+  async function pickFolder() {
+    if (selection.current || busy) return;
+    const controller = new AbortController();
+    selection.current = controller;
+    setPicking(true);
+    setError('');
+    try {
+      const selected = await client.pickProjectFolder(controller.signal);
+      if (selected && !controller.signal.aborted) {
+        setRoot(selected);
+        setCreateFolder(false);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) setError(explain(e));
+    } finally {
+      selection.current = null;
+      if (!controller.signal.aborted) setPicking(false);
+    }
+  }
+
   async function submit(target?: Project) {
-    if (busy) return;
+    if (busy || selection.current) return;
     setBusy(true);
     setError('');
     try {
@@ -98,7 +125,7 @@ export default function ProjectDialog({
         {form && move && (
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || picking}
             aria-label="返回"
             onClick={() => {
               setError('');
@@ -189,17 +216,33 @@ export default function ProjectDialog({
             </label>
           ) : (
             <>
-              <label>
-                工作文件夹
+              <label htmlFor="projectRoot">工作文件夹</label>
+              <div className="projectFolderPath">
                 <input
+                  id="projectRoot"
                   name="root"
-                  placeholder="输入或粘贴本机绝对路径"
+                  placeholder={
+                    canPickFolder ? '选择文件夹或粘贴绝对路径' : '输入执行主机上的绝对路径'
+                  }
                   maxLength={4096}
+                  disabled={busy || picking}
                   value={root}
                   onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
                   required
                 />
-              </label>
+                {canPickFolder && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || picking}
+                    onClick={() => void pickFolder()}
+                  >
+                    <Folder />
+                    {picking ? '正在选择…' : '选择文件夹'}
+                  </button>
+                )}
+              </div>
+              {picking && <small role="status">请在执行主机弹出的系统窗口中选择文件夹。</small>}
               <label htmlFor="newProjectPermission">
                 项目默认权限
                 <PermissionSelect
@@ -220,14 +263,13 @@ export default function ProjectDialog({
                   type="checkbox"
                   name="createFolder"
                   checked={createFolder}
+                  disabled={busy || picking}
                   onChange={(e) => setCreateFolder(e.target.checked)}
                 />
                 创建新文件夹
               </label>
               <small>
-                {createFolder
-                  ? '请确保上级目录已存在，只创建最后一级。'
-                  : '请填写已有文件夹的路径。'}
+                {createFolder ? '请确保上级目录已存在，只创建最后一级。' : ''}
                 创建项目时不会读取或上传文件内容。
               </small>
             </>
@@ -239,7 +281,9 @@ export default function ProjectDialog({
             <button
               type="submit"
               className="solid"
-              disabled={busy || !name.trim() || (discussion ? !model : !root.trim() || !host)}
+              disabled={
+                busy || picking || !name.trim() || (discussion ? !model : !root.trim() || !host)
+              }
             >
               {busy ? '正在保存…' : discussion ? '开始讨论' : move ? '创建并转入' : '创建项目'}
             </button>
