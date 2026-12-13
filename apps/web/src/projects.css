@@ -173,10 +173,14 @@ button.recheck {
   gap: 8px;
 }
 .projectFolderPath input {
+  flex: 1;
   min-width: 0;
+  margin: 0;
 }
 .projectFolderPath button {
   flex: none;
+  width: auto;
+  margin: 0;
   white-space: nowrap;
 }
 .projectFolderPath + small {

@@ -144,7 +144,7 @@ export default function Files({ client, project, access, select, close, writable
     setError('');
     select({ entries, maxRequests: access?.maxRequests ?? 6 });
   }
-  function explore(editable: boolean) {
+  function selectDirectory(editable: boolean) {
     if (!select || !listing || dirty || busy) return;
     if (access?.entries.length && !window.confirm('改为授权当前目录，移除本轮逐文件选择？')) return;
     select({
@@ -429,15 +429,7 @@ export default function Files({ client, project, access, select, close, writable
           <div className="fileEmpty">
             <FileText />
             <h2>选择文件开始阅读或编辑</h2>
-            <p>
-              在本机打开 UTF-8 文本，单个文件最多 1 MiB。
-              {select && (
-                <>
-                  <br />
-                  可逐个选择文件，也可在下方授权 Pi 自己查找。
-                </>
-              )}
-            </p>
+            <p>在本机打开 UTF-8 文本，单个文件最多 1 MiB。</p>
           </div>
         )}
       </div>
@@ -446,7 +438,7 @@ export default function Files({ client, project, access, select, close, writable
           <div>
             <strong>
               <FolderSearch />
-              本轮探索范围 <span title={folder || project.name}>{folder || '项目根目录'}</span>
+              本轮目录权限 <span title={folder || project.name}>{folder || '项目根目录'}</span>
             </strong>
             <small>
               {dirty
@@ -460,17 +452,17 @@ export default function Files({ client, project, access, select, close, writable
             className="outline"
             type="button"
             disabled={busy || dirty || !listing}
-            onClick={() => explore(false)}
+            onClick={() => selectDirectory(false)}
           >
-            只读探索
+            目录只读
           </button>
           <button
             className="solid"
             type="button"
             disabled={!writable || busy || dirty || !listing || listing.readOnly}
-            onClick={() => explore(true)}
+            onClick={() => selectDirectory(true)}
           >
-            允许读写
+            目录可写
           </button>
         </div>
       )}

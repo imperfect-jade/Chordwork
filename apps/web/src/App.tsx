@@ -374,7 +374,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       onClick={() => c.setFiles(undefined)}
                     >
                       <FolderSearch />
-                      {c.files.directory.editable ? '可写目录' : '只读探索'}
+                      {c.files.directory.editable ? '可写目录' : '只读目录'}
                       <span>{c.files.directory.path || '项目根目录'}</span>
                       <X />
                     </button>
@@ -467,19 +467,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   disabled={!inputReady || !!c.running}
                   change={(value) => void c.changePermission('chat', value)}
                 />
-              )}
-              {c.permission && c.permission !== 'none' && (
-                <button
-                  type="button"
-                  aria-label="探索目录"
-                  title="只允许 Pi 本轮访问指定目录或文件"
-                  className="exploreButton"
-                  disabled={!inputReady}
-                  onClick={() => viewFiles(true)}
-                >
-                  <FolderSearch />
-                  <span>限定范围</span>
-                </button>
               )}
               {c.running ? (
                 <button

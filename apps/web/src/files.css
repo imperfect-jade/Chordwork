@@ -223,19 +223,15 @@
   gap: 7px;
   padding-bottom: 12px;
 }
-.exploreButton {
-  flex: none;
-  margin-right: auto;
-  font-size: 13px;
-  padding: 6px;
-  color: #535664;
-  gap: 6px;
+.composer > .row {
+  justify-content: flex-start;
 }
 .composer .picker {
   min-width: 0;
 }
 .composer .send {
   flex: none;
+  margin-left: auto;
 }
 .directoryGrant {
   display: flex;
@@ -349,10 +345,6 @@
   .directoryGrant button {
     flex: 1;
   }
-  .exploreButton {
-    font-size: 12px;
-    gap: 4px;
-  }
   .sheet.fileDialog {
     width: 100vw;
     height: 100dvh;
@@ -456,9 +448,6 @@
   background: #f5f5fa;
 }
 @media (max-width: 760px) {
-  .exploreButton span {
-    display: none;
-  }
   .composer .permissionPicker {
     max-width: 48%;
     font-size: 12px;
