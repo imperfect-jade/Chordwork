@@ -370,6 +370,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     key={t.id}
                     turn={t}
                     review={reviewFile}
+                    decideCommand={c.online ? c.decideCommand : undefined}
                     openRecovery={
                       project?.status === 'ready' &&
                       (t.bindingVersion ?? 0) >= project.fileHistoryFrom &&

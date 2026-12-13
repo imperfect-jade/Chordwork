@@ -1,0 +1,85 @@
+import { ChatError, type TaskWorkspace } from '@chordwork/core';
+import {
+  createPowerShellToolDefinition,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  defineTool,
+  type ToolDefinition,
+  truncateTail,
+} from '@earendil-works/pi-coding-agent';
+import { Type } from 'typebox';
+
+export function foregroundTool(
+  cwd: string,
+  run: NonNullable<TaskWorkspace['command']>,
+  active: () => boolean,
+): ToolDefinition {
+  const definition = createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
+  return defineTool({
+    ...definition,
+    description: 'Run a Windows PowerShell command in the project after one-time user approval.',
+    promptSnippet: 'Run approved PowerShell commands in the project with network blocked.',
+    parameters: Type.Object({
+      command: Type.String({ minLength: 1, maxLength: 8000 }),
+      outputDirectory: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 4096,
+          description:
+            'Optional writable project-relative directory for generated files. Use / separators. Its parent must exist.',
+        }),
+      ),
+      timeout: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          maximum: 60,
+          description: 'Execution timeout in seconds. Default is 30.',
+        }),
+      ),
+    }),
+    async execute(id, args, signal, onUpdate, ctx) {
+      if (!signal || !active()) throw new Error('Inactive tool');
+      const tool = createPowerShellToolDefinition(cwd, {
+        exposeSessionEnvironment: false,
+        operations: {
+          async exec(command, _cwd, options) {
+            let output = '';
+            let omitted = false;
+            const result = await run(
+              { ...args, command },
+              {
+                signal,
+                onData(text) {
+                  const next = output + text;
+                  output = next.slice(-16000);
+                  omitted ||= next.length > output.length;
+                },
+              },
+            ).catch((error: unknown) => {
+              if (signal.aborted) throw new Error('aborted');
+              throw new Error(
+                error instanceof ChatError ? error.message : 'Sandbox execution failed',
+              );
+            });
+            // Pi receives the same bounded tail as the client without spilling raw logs to a host file.
+            const tail = truncateTail(output, {
+              maxBytes: DEFAULT_MAX_BYTES - 100,
+              maxLines: DEFAULT_MAX_LINES - 3,
+            });
+            if (tail.content || omitted || tail.truncated)
+              options.onData(
+                Buffer.from(
+                  `${omitted || tail.truncated ? '[Earlier output omitted]\n' : ''}${tail.content}`,
+                ),
+              );
+            if (result.state === 'exited') return { exitCode: result.exitCode };
+            throw new Error(
+              result.state === 'cancelled' ? 'aborted' : `timeout:${args.timeout ?? 30}`,
+            );
+          },
+        },
+      });
+      return tool.execute(id, args, signal, onUpdate, ctx);
+    },
+  });
+}

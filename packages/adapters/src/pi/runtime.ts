@@ -15,6 +15,7 @@ import {
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 import { connect, type PiConnection, validate } from './connection.js';
+import { foregroundTool } from './foreground-tool.js';
 import { resources } from './resources.js';
 import { workspaceTools } from './tools.js';
 
@@ -44,14 +45,12 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   );
   // Keep host paths out of the session. Only scoped tools receive resolved search targets.
   const cwd = '/chordwork';
+  const active = () => !!current && !current.cancelled && !current.failure;
   const customTools = options.workspace
-    ? workspaceTools(
-        cwd,
-        options.workspace,
-        (event) => current?.emit(event),
-        () => !!current && !current.cancelled && !current.failure,
-      )
+    ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
+  if (options.workspace?.command)
+    customTools.push(foregroundTool(cwd, options.workspace.command, active));
   const sessionManager = SessionManager.inMemory(cwd);
   const userSequences = new Map<string, number>();
   let firstUserId: string | undefined;

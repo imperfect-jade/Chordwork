@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { inspectMxc, mxcBackend, offlineMxcRequest } from './mxc.js';
+import { configureContainerUi, inspectMxc, mxcBackend, offlineMxcRequest } from './mxc.js';
 
 const parentMarker = 'CHORDWORK_MXC_PROBE_PARENT';
 
@@ -123,20 +123,7 @@ export async function verifySandbox(containerUi = false) {
             : {}),
         },
       );
-      if (containerUi) {
-        request.ui = { disable: false, clipboard: 'none', allowInputInjection: false };
-        request.containment = {
-          type: 'processcontainer',
-          config: {
-            ui: {
-              isolation: 'container',
-              desktopSystemControl: false,
-              systemSettings: 'none',
-              ime: false,
-            },
-          },
-        };
-      }
+      if (containerUi) configureContainerUi(request);
       const preflight = await inspectMxc(backend, request);
       if (preflight.status !== 'detected') return preflight;
 

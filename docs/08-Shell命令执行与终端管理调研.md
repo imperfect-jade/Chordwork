@@ -1,6 +1,6 @@
 # Shell 命令执行与终端管理调研
 
-单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。MXC 已有[独立诊断入口](06-沙箱实现调研.md#5-验证阶段)。会话 Shell、后台任务和跨端提问尚未实现。
+单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。Windows 前台 PowerShell 已接入 Pi 与 MXC。后台任务、Linux Bash、进程输入和跨端提问仍在规划中。
 
 [运行时](modules/runtime.md) · [权限与审批](modules/policy.md) · [沙箱选型](06-沙箱实现调研.md) · [文件恢复现状](modules/files.md#按轮恢复与历史检查点)
 
@@ -58,7 +58,7 @@
 
 ### 启动之前
 
-- [当前 Pi 运行时](../packages/adapters/src/pi/runtime.ts)使用虚拟目录 `/chordwork`，仅注册宿主选择的工具。[文件适配器](../packages/adapters/src/pi/tools.ts)尚未注册通用 Shell。`cw_check` 仅供固定检查。服务端应从当前项目绑定解析实际目录，审批与启动之间若项目换绑，旧请求失效。
+- [Pi 运行时](../packages/adapters/src/pi/runtime.ts)使用虚拟目录 `/chordwork`，仅注册宿主选择的工具。`cw_check` 供固定检查，`powershell` 在满足运行环境条件的 Windows 普通项目对话中使用。服务端从当前项目绑定解析实际目录，在启动前核对项目和输出目录身份。
 - 现有文件写权限不自动授予执行命令权限。按[审批规则](modules/policy.md#智能审批范围)核对实际解释器、命令、目录、可写范围和联网需求。沙箱无法实现已要求的限制时说明缺失能力，不在宿主自动重试。Pi 的搜索子进程仍须按[沙箱调研](06-沙箱实现调研.md)单独验证。
 - 命令环境由服务端按已获准的开发环境构造。保留必要的工具路径和运行目录，不整体复制服务环境。验证 Node、Python 虚拟环境、Conda、编译器和 Git 能否找到。不能假定用户在另一个终端里执行的激活或切换目录会在服务进程中生效。
 
@@ -83,6 +83,22 @@
 先验证前台命令，再接入可查看和停止的后台任务。以启动开发服务器后能继续测试为验收场景。首版不内置完整交互式终端。联网例外遵循[命令联网授权范围](modules/policy.md#命令联网授权范围)。命令写入和进程停止的详细规则随对应阶段确认。见[验收用例](modules/acceptance.md) T128。
 
 后台服务运行、测试进程连接该服务、宿主浏览器预览分别验收。MXC 的 Linux Bubblewrap 后端未提供宿主到沙箱的端口转发。各平台的限制和验证方案见[网络访问与信息检索调研](09-网络访问与信息检索调研.md)。
+
+### Windows 前台命令验收
+
+Windows 实时管道使用 MXC SDK `spawn`。Windows 服务需运行在支持该接口的 Node 24.21+ 或 26.8+。当前使用内置 Windows PowerShell 5.1，提供 System32 和隔离临时目录，第三方 Node、Python、Conda、编译器等工具链仍需单独接入与验收。
+
+在仓库根目录执行以下 PowerShell 命令。测试使用合成项目和本地模拟模型，Windows MXC 运行时可能产生微软要求的执行诊断。
+
+```powershell
+node --version
+npm run sandbox:probe -- --live --container-ui
+npm run build
+$env:PI_OFFLINE = '1'
+$env:CHORDWORK_TEST_MXC = '1'
+node --test tests/sandbox-command.test.mjs
+Remove-Item Env:CHORDWORK_TEST_MXC, Env:PI_OFFLINE
+```
 
 ## 8. 用户提问与进程输入
 

@@ -16,7 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
   ChatError,
@@ -34,6 +34,11 @@ import { localFolders } from './folders.js';
 
 const maxBytes = 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function contains(root: string, path: string) {
+  const rel = relative(root, path);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
 
 function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
   return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
@@ -108,9 +113,76 @@ export class ProjectFiles {
   }
 
   private protectedPath(full: string) {
-    if (!this.privateRoot) return false;
-    const rel = relative(this.privateRoot, full);
-    return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    return !!this.privateRoot && contains(this.privateRoot, full);
+  }
+
+  commandScope(output?: string) {
+    const cwd = this.locate('', 'directory');
+    if (output === undefined)
+      return {
+        cwd,
+        deniedPaths: (signal: AbortSignal) => this.commandDeniedPaths(cwd, signal),
+        verify: () => {
+          this.locate('', 'directory');
+        },
+      };
+    const parts = output.split('/');
+    for (const part of parts) {
+      validate(part);
+      requireWritablePath(part);
+    }
+    const parent = this.locate(parts.slice(0, -1).join('/'), 'directory');
+    const target = join(cwd, ...parts);
+    if (this.protectedPath(target) || (this.privateRoot && contains(target, this.privateRoot)))
+      throw new ChatError(403, '输出目录不能包含应用数据');
+    const parentIdentity = identity(lstatSync(parent, { bigint: true }));
+    const initial = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    if (initial) this.locate(output, 'directory');
+    return {
+      cwd,
+      outputDirectory: target,
+      deniedPaths: (signal: AbortSignal) => this.commandDeniedPaths(cwd, signal, target),
+      verify: () => {
+        const currentParent = this.locate(parts.slice(0, -1).join('/'), 'directory');
+        const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+        if (
+          parentIdentity !== identity(lstatSync(currentParent, { bigint: true })) ||
+          (initial ? !current || identity(initial) !== identity(current) : current)
+        )
+          throw new ChatError(409, '输出目录在审批期间发生变化');
+        if (!current) mkdirSync(this.locate(output, 'new'));
+        this.locate(output, 'directory');
+      },
+    };
+  }
+
+  private async commandDeniedPaths(cwd: string, signal: AbortSignal, output?: string) {
+    this.locate('', 'directory');
+    const denied = this.privateRoot ? [this.privateRoot] : [];
+    const directories = [cwd];
+    try {
+      while (directories.length) {
+        signal.throwIfAborted();
+        const directory = directories.pop();
+        if (!directory || !(await lstat(directory)).isDirectory()) continue;
+        const writable = !!output && contains(output, directory);
+        for (const name of await readdir(directory)) {
+          signal.throwIfAborted();
+          const child = join(directory, name);
+          if (this.protectedPath(child)) continue;
+          if (writable) requireWritablePath(name);
+          const stat = await lstat(child);
+          if (stat.isDirectory()) directories.push(child);
+          else if (stat.isFile() && stat.nlink > 1) denied.push(child);
+          else if (writable && !stat.isFile())
+            throw new ChatError(403, '输出目录含目录联接、符号链接或特殊文件');
+        }
+      }
+    } catch (error) {
+      if (error instanceof ChatError || signal.aborted) throw error;
+      ioError(error);
+    }
+    return denied;
   }
 
   private locate(path: string, kind: 'file' | 'directory' | 'new' | 'search') {

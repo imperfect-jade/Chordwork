@@ -18,11 +18,19 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ProjectFiles } from '@chordwork/adapters';
+import { ProjectFiles, windowsForegroundAvailable } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
+
+const readOnlyTools = [
+  'find',
+  'grep',
+  'ls',
+  ...(windowsForegroundAvailable() ? ['powershell'] : []),
+  'read',
+];
 
 async function setup(t) {
   const home = mkdtempSync(join(tmpdir(), 'cw-disk-'));
@@ -742,12 +750,7 @@ test('read-only permission and a one-request limit cannot yield a write', async 
   assert.equal(turn.status, 'failed');
   assert.match(turn.error, /上限/);
   assert.equal(mock.requests.length, 1);
-  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
-    'find',
-    'grep',
-    'ls',
-    'read',
-  ]);
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), readOnlyTools);
   assert.ok(!turn.changes?.length);
 });
 
@@ -1379,12 +1382,7 @@ test('read-only directories expose neither edit nor write', async (t) => {
   ];
   const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
   const turn = await run();
-  assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
-    'find',
-    'grep',
-    'ls',
-    'read',
-  ]);
+  assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), readOnlyTools);
   assert.deepEqual(turn.changes, []);
   assert.deepEqual(readdirSync(dir), []);
 });

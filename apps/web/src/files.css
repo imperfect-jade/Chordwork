@@ -254,6 +254,33 @@
 .fileTrace summary {
   cursor: pointer;
 }
+.commandCard {
+  margin: 8px 0 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.commandCard dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 8px 0;
+  font-size: 0.875em;
+}
+.commandCard dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.commandCard pre {
+  max-height: 220px;
+  overflow: auto;
+}
+.commandActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .fileTrace div {
   white-space: pre-wrap;
   padding: 2px 12px;

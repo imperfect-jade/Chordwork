@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { localFolders, ProjectFiles, prepareWindowsCommand } from '@chordwork/adapters';
+import { ChatClient } from '@chordwork/client';
+import { ChatApi } from '../apps/server/dist/chat-api.js';
+import { createLocalServer } from '../apps/server/dist/server.js';
+import { modelServer } from './support/model.mjs';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'cw-command-'));
+  const project = join(root, 'test project');
+  const privateRoot = join(project, 'app data');
+  mkdirSync(privateRoot, { recursive: true });
+  const files = new ProjectFiles(
+    localFolders.bind(project, false, []),
+    join(privateRoot, 'chat.sqlite'),
+  );
+  return { root, project, privateRoot, files };
+}
+
+test('command scopes reject project-root writes, private paths, and stale directory approvals', async (t) => {
+  const { root, project, privateRoot, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const outside = join(root, 'outside.txt');
+  const alias = join(project, 'hardlink.txt');
+  writeFileSync(outside, 'synthetic');
+  linkSync(outside, alias);
+  for (const invalid of ['', '..', 'z:/tmp', '.git/build', 'app data/output', 'missing/leaf'])
+    assert.throws(() => files.commandScope(invalid));
+  assert.deepEqual(await files.commandScope().deniedPaths(AbortSignal.timeout(3000)), [
+    privateRoot,
+    alias,
+  ]);
+  const future = files.commandScope('build');
+  assert.equal(existsSync(future.outputDirectory), false);
+  future.verify();
+  const existing = files.commandScope('build');
+  renameSync(existing.outputDirectory, join(project, 'moved'));
+  mkdirSync(existing.outputDirectory);
+  assert.throws(() => existing.verify(), { status: 409 });
+});
+
+const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
+const runCli = promisify(execFile);
+
+test('T143 Windows Pi commands share one-time approvals and isolated output across Web and CLI', {
+  skip: !live,
+  timeout: 45000,
+}, async (t) => {
+  const { root, project, privateRoot } = fixture();
+  let shutdown;
+  t.after(async () => {
+    await shutdown?.();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const source = join(project, 'source.txt');
+  const outside = join(root, 'outside.txt');
+  const output = join(project, 'build');
+  mkdirSync(output);
+  writeFileSync(source, 'original');
+  writeFileSync(outside, 'outside-content');
+  writeFileSync(join(privateRoot, 'private.txt'), 'app-contents');
+  linkSync(outside, join(project, 'hardlink.txt'));
+  linkSync(outside, join(output, 'hardlink.txt'));
+  const command = [
+    "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
+    'Start-Sleep -Milliseconds 1000',
+    'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
+    "try { Set-Content -LiteralPath source.txt -Value changed -ErrorAction Stop } catch { Write-Output 'source-blocked' }",
+    "try { Get-Content -LiteralPath hardlink.txt -ErrorAction Stop } catch { Write-Output 'hardlink-blocked' }",
+    "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
+    "try { Get-Content -LiteralPath 'app data/private.txt' -ErrorAction Stop } catch { Write-Output 'app-data-blocked' }",
+    "[Console]::Error.WriteLine('stderr-marker')",
+    'exit 7',
+  ].join('; ');
+  const mock = await modelServer((body) =>
+    body.messages.at(-1).role === 'tool'
+      ? { parts: ['已查看命令结果'] }
+      : { tool: 'powershell', args: { command, outputDirectory: 'build' } },
+  );
+  const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
+  const server = createLocalServer(api);
+  server.listen(0, '127.0.0.1');
+  shutdown = async () => {
+    mock.close();
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+  };
+  await once(server, 'listening');
+  const port = String(server.address().port);
+  const origin = `http://127.0.0.1:${port}`;
+  writeFileSync(join(root, `cli-${port}.token`), api.cliToken);
+  const cli = new ChatClient(origin, api.cliToken);
+  const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
+  const { baseUrl, model: modelName, apiKey } = mock.config;
+  const model = await web.configure({ baseUrl, model: modelName, apiKey });
+  const bound = await web.createProject({
+    id: crypto.randomUUID(),
+    name: 'test',
+    root: project,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  const artifact = join(output, 'result.txt');
+  async function execute(allow) {
+    const chatId = crypto.randomUUID();
+    const turnId = crypto.randomUUID();
+    let approved = false;
+    let streamed = false;
+    for await (const event of cli.events(AbortSignal.timeout(20000))) {
+      if (event.type === 'ready')
+        await web.send({
+          chatId,
+          id: turnId,
+          projectId: bound.id,
+          modelKey: model.key,
+          input: 'Run the fixture',
+          permission: 'read-only',
+          bindingVersion: 0,
+          version: 0,
+        });
+      if (event.type !== 'turn' || event.turn.id !== turnId) continue;
+      const entry = event.turn.commands?.[0];
+      if (entry?.state === 'waiting' && !approved) {
+        approved = true;
+        assert.equal(existsSync(artifact), false);
+        assert.equal(entry.outputDirectory, output);
+        assert.equal(entry.command, command);
+        assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
+        const decision = { chatId, turnId, id: entry.id, allow };
+        await assert.rejects(cli.decideCommand({ ...decision, turnId: crypto.randomUUID() }), {
+          status: 409,
+        });
+        if (allow) {
+          const entrypoint = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
+          const result = await runCli(
+            process.execPath,
+            [entrypoint, 'command', chatId, turnId, entry.id, 'allow', '--json'],
+            { env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root } },
+          );
+          assert.deepEqual(JSON.parse(result.stdout), { ok: true });
+        } else {
+          await web.decideCommand(decision);
+        }
+        await assert.rejects(web.decideCommand(decision), { status: 409 });
+      }
+      if (entry?.state === 'running' && entry.output.includes('开始 original')) streamed = true;
+      if (event.turn.status !== 'running') {
+        assert.equal(event.turn.status, 'completed');
+        assert.ok(approved);
+        return { entry, streamed };
+      }
+    }
+    assert.fail('Missing final turn');
+  }
+  const denied = await execute(false);
+  assert.equal(denied.entry.state, 'denied');
+  assert.equal(existsSync(artifact), false);
+  const approved = await execute(true);
+  assert.ok(approved.streamed);
+  assert.equal(approved.entry.state, 'failed');
+  assert.equal(approved.entry.exitCode, 7);
+  assert.match(approved.entry.output, /source-blocked/);
+  assert.match(approved.entry.output, /hardlink-blocked/);
+  assert.match(approved.entry.output, /write-alias-blocked/);
+  assert.match(approved.entry.output, /app-data-blocked/);
+  assert.match(approved.entry.output, /stderr-marker/);
+  assert.doesNotMatch(approved.entry.output, /outside-content|app-contents/);
+  assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
+  assert.equal(readFileSync(source, 'utf8'), 'original');
+  assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
+});
+
+test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline', {
+  skip: !live,
+  timeout: 40000,
+}, async (t) => {
+  const { files, project, root } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const signal = new AbortController();
+  const command =
+    'Write-Output started; Start-Sleep -Seconds 12; Set-Content -LiteralPath build/late.txt -Value late';
+  const cancelled = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
+    signal: signal.signal,
+    onData(text) {
+      if (text.includes('started')) signal.abort();
+    },
+  });
+  assert.equal(cancelled.state, 'cancelled');
+  const timedOut = await prepareWindowsCommand(files, {
+    command,
+    outputDirectory: 'build',
+    timeout: 3,
+  }).run({
+    signal: new AbortController().signal,
+    onData() {},
+  });
+  assert.equal(timedOut.state, 'timed-out');
+  assert.equal(existsSync(join(project, 'build', 'late.txt')), false);
+});

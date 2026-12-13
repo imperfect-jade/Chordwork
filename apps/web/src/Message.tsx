@@ -1,4 +1,4 @@
-import type { RecoveryTarget, Turn } from '@chordwork/client';
+import type { CommandRecord, RecoveryTarget, Turn } from '@chordwork/client';
 import { Check, Copy, FileDiff } from 'lucide-react';
 import { memo, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -20,14 +20,94 @@ const results = {
   failed: '失败',
   cancelled: '已取消',
 };
+const commandStates: Record<CommandRecord['state'], string> = {
+  waiting: '等待批准',
+  running: '正在运行',
+  completed: '已完成',
+  failed: '执行失败',
+  denied: '已拒绝',
+  cancelled: '已取消',
+  'timed-out': '运行超时',
+  interrupted: '服务中断',
+};
+
+function CommandCard({
+  command,
+  decide,
+}: {
+  command: CommandRecord;
+  decide?: ((allow: boolean) => Promise<void>) | undefined;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  async function submit(allow: boolean) {
+    if (!decide) return;
+    setSubmitting(true);
+    try {
+      await decide(allow);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  return (
+    <section className="commandCard" aria-label="PowerShell 命令">
+      <strong>
+        PowerShell · {commandStates[command.state]}
+        {command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}
+      </strong>
+      <pre>{command.command}</pre>
+      <dl>
+        <dt>工作目录</dt>
+        <dd>{command.cwd}</dd>
+        <dt>可写目录</dt>
+        <dd>{command.outputDirectory ?? '项目只读'}</dd>
+        <dt>运行限制</dt>
+        <dd>网络已禁用 · {command.timeout} 秒</dd>
+      </dl>
+      {command.state === 'waiting' && decide && (
+        <div className="commandActions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={submitting}
+            onClick={() => void submit(false)}
+          >
+            拒绝
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={submitting}
+            onClick={() => void submit(true)}
+          >
+            批准一次
+          </button>
+        </div>
+      )}
+      {command.error && <div role="status">{command.error}</div>}
+      {command.output && (
+        <details open={command.state === 'running' || undefined}>
+          <summary>命令输出</summary>
+          <pre>
+            {command.outputStart > 0 && '［已省略较早的输出］\n'}
+            {command.output}
+          </pre>
+        </details>
+      )}
+    </section>
+  );
+}
 const Message = memo(function Message({
   turn,
   review,
+  decideCommand,
   openRecovery,
   canCheckpoint,
 }: {
   turn: Turn;
   review: (turnId: string, path: string) => void;
+  decideCommand:
+    | ((chatId: string, turnId: string, id: string, allow: boolean) => Promise<void>)
+    | undefined;
   openRecovery: ((target: RecoveryTarget) => void) | undefined;
   canCheckpoint: boolean;
 }) {
@@ -72,6 +152,17 @@ const Message = memo(function Message({
               </div>
             </details>
           ) : null}
+          {turn.commands?.map((command) => (
+            <CommandCard
+              key={command.id}
+              command={command}
+              decide={
+                turn.status === 'running' && decideCommand
+                  ? (allow) => decideCommand(turn.chatId, turn.id, command.id, allow)
+                  : undefined
+              }
+            />
+          ))}
           {turn.omitted > 0 && <small>本轮有 {turn.omitted} 轮历史未纳入模型上下文</small>}
           <Markdown
             remarkPlugins={[gfm]}

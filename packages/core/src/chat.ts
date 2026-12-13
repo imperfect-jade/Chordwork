@@ -1,9 +1,24 @@
-import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chordwork/contracts';
+import type {
+  Chat,
+  ChatEvent,
+  CommandDecision,
+  CommandRecord,
+  History,
+  ModelInfo,
+  SendInput,
+  Turn,
+} from '@chordwork/contracts';
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import type { AgentSession, ContextCheckpoint, ContextTurn } from './runtime.js';
-import type { FileEdit, ProjectSource } from './workspace.js';
+import type {
+  CommandOptions,
+  CommandRequest,
+  FileEdit,
+  PreparedCommand,
+  ProjectSource,
+} from './workspace.js';
 
 export type { Chat, History, Turn };
 
@@ -35,6 +50,8 @@ interface Job {
   flush?: ReturnType<typeof setTimeout>;
   stopped?: 'cancelled' | 'timeout';
   done?: Promise<void>;
+  commandActive?: boolean;
+  commandApproval?: { id: string; resolve: (allow: boolean) => void };
 }
 
 function selectContext(
@@ -76,6 +93,7 @@ export class Conversations {
     private open: Open,
     private emit: (event: ChatEvent) => void,
     private source?: (projectId: string) => ProjectSource,
+    private prepareCommand?: (project: ProjectRecord, request: CommandRequest) => PreparedCommand,
   ) {}
 
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
@@ -179,6 +197,8 @@ export class Conversations {
           this.store.save(chat, turn, edit);
         },
       );
+      if (this.prepareCommand)
+        workspace.command = (request, options) => this.runCommand(job, project, request, options);
       task = { workspace, maxRequests: input.maxRequests ?? 10 };
     }
     this.store.save(chat, turn);
@@ -191,6 +211,99 @@ export class Conversations {
   private publish(job: Job, context?: SavedContext) {
     this.store.save(job.chat, job.turn, undefined, context);
     this.emit({ type: 'turn', chat: job.chat, turn: job.turn });
+  }
+
+  private queuePublish(job: Job) {
+    job.flush ??= setTimeout(() => {
+      delete job.flush;
+      try {
+        this.publish(job);
+      } catch {
+        this.stop(job, 'cancelled');
+      }
+    }, 60);
+  }
+
+  decideCommand({ chatId, turnId, id, allow }: CommandDecision) {
+    const job = this.jobs.get(chatId);
+    const pending = job?.commandApproval;
+    if (!job || job.turn.id !== turnId || pending?.id !== id || job.stopped)
+      throw new ChatError(409, '命令审批已结束或失效');
+    delete job.commandApproval;
+    pending.resolve(allow);
+  }
+
+  private async runCommand(
+    job: Job,
+    project: ProjectRecord,
+    request: CommandRequest,
+    options: CommandOptions,
+  ) {
+    if (!this.prepareCommand || job.commandActive || job.stopped)
+      throw new ChatError(409, '当前无法发起另一条前台命令');
+    options.signal.throwIfAborted();
+    const prepared = this.prepareCommand(project, request);
+    const entry: CommandRecord = {
+      id: crypto.randomUUID(),
+      command: request.command,
+      cwd: prepared.cwd,
+      outputDirectory: prepared.outputDirectory,
+      state: 'waiting',
+      output: '',
+      outputStart: 0,
+      timeout: request.timeout ?? 30,
+    };
+    const approval = new Promise<boolean>((resolve) => {
+      job.commandApproval = { id: entry.id, resolve };
+    });
+    const abort = () => {
+      const pending = job.commandApproval;
+      if (pending?.id !== entry.id) return;
+      delete job.commandApproval;
+      pending.resolve(false);
+    };
+    job.commandActive = true;
+    job.turn.commands ??= [];
+    job.turn.commands.push(entry);
+    options.signal.addEventListener('abort', abort, { once: true });
+    try {
+      this.publish(job);
+      const approved = await approval;
+      if (job.stopped || options.signal.aborted) return { state: 'cancelled' } as const;
+      if (!approved) {
+        entry.state = 'denied';
+        throw new ChatError(403, '用户拒绝运行这条命令');
+      }
+      entry.state = 'running';
+      this.publish(job);
+      const result = await prepared.run({
+        signal: options.signal,
+        onData: (text) => {
+          const output = entry.output + text;
+          entry.output = output.slice(-16000);
+          entry.outputStart += output.length - entry.output.length;
+          this.queuePublish(job);
+          options.onData(text);
+        },
+      });
+      entry.state =
+        result.state === 'exited' ? (result.exitCode === 0 ? 'completed' : 'failed') : result.state;
+      if (result.state === 'exited') entry.exitCode = result.exitCode;
+      return result;
+    } catch (error) {
+      if (entry.state !== 'denied') {
+        entry.state = options.signal.aborted ? 'cancelled' : 'failed';
+        if (!options.signal.aborted)
+          entry.error = error instanceof ChatError ? error.message : '沙箱执行失败';
+      }
+      throw error;
+    } finally {
+      if (entry.state === 'waiting') entry.state = 'cancelled';
+      options.signal.removeEventListener('abort', abort);
+      delete job.commandApproval;
+      delete job.commandActive;
+      this.queuePublish(job);
+    }
   }
 
   private async execute(
@@ -236,15 +349,7 @@ export class Conversations {
           turn.tools ??= [];
           turn.tools.push({ action: event.action, state: event.state, file: event.file });
         } else return;
-        if (!job.flush)
-          job.flush = setTimeout(() => {
-            delete job.flush;
-            try {
-              this.publish(job);
-            } catch {
-              this.stop(job, 'cancelled');
-            }
-          }, 60);
+        this.queuePublish(job);
       });
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;
@@ -279,6 +384,7 @@ export class Conversations {
   private stop(job: Job, reason: 'timeout' | 'cancelled') {
     if (job.stopped) return;
     job.stopped = reason;
+    job.commandApproval?.resolve(false);
     void job.session?.cancel();
   }
 

@@ -1,6 +1,13 @@
 import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
-import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
+import type {
+  ChatClient,
+  ChatIndex,
+  CommandRecord,
+  History,
+  Project,
+  Turn,
+} from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
   chatPermission,
@@ -27,12 +34,27 @@ function contextStatus(turn: Turn) {
   return lines;
 }
 
+function commandSummary(command: CommandRecord) {
+  return [
+    `PowerShell · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    command.command,
+    `工作目录 ${command.cwd}`,
+    `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
+  ].join('\n');
+}
+
 export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
     console.log(clean(`\n你  ${turn.input}\nPi  ${turn.answer}`));
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
+    for (const command of turn.commands ?? []) {
+      console.log(clean(commandSummary(command)));
+      if (command.outputStart > 0) console.log('［已省略较早的输出］');
+      if (command.output) console.log(clean(command.output));
+      if (command.error) console.log(clean(command.error));
+    }
     if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
     for (const line of contextStatus(turn)) console.log(line);
   }
@@ -105,6 +127,7 @@ export async function exchange(
     version: chat?.version ?? 0,
   };
   let printed = '';
+  const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
   const stop = () => {
     void client.cancel(chatId, message.id).catch(() => {});
   };
@@ -122,6 +145,38 @@ export async function exchange(
       }
       if (event.type !== 'turn' || event.turn.id !== message.id) continue;
       const { turn } = event;
+      for (const command of turn.commands ?? []) {
+        const previous = commandUpdates.get(command.id);
+        if (command.state === 'waiting' && !previous) {
+          console.error(
+            clean(
+              `\n${commandSummary(command)}\n在另一个终端运行 npm run cli -- command ${chatId} ${turn.id} ${command.id} allow 或 deny`,
+            ),
+          );
+        }
+        if (!json) {
+          const offset = previous?.offset ?? 0;
+          if (offset < command.outputStart) console.error('［已省略较早的输出］');
+          const delta = command.output.slice(Math.max(0, offset - command.outputStart));
+          if (delta) process.stderr.write(clean(delta));
+          if (
+            previous?.state !== command.state &&
+            command.state !== 'waiting' &&
+            command.state !== 'running'
+          ) {
+            const exitCode = command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`;
+            console.error(
+              clean(
+                `\nPowerShell · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
+              ),
+            );
+          }
+        }
+        commandUpdates.set(command.id, {
+          offset: command.outputStart + command.output.length,
+          state: command.state,
+        });
+      }
       if (!json) {
         const answer = clean(turn.answer);
         process.stdout.write(

@@ -6,7 +6,9 @@ import {
   inspectHost,
   localFolders,
   ProjectFiles,
+  prepareWindowsCommand,
   type systemCredentials,
+  windowsForegroundAvailable,
 } from '@chordwork/adapters';
 import {
   type ChatEvent,
@@ -14,6 +16,7 @@ import {
   cancelSchema,
   catalogSchema,
   checkServiceSchema,
+  commandDecisionSchema,
   connectionSchema,
   createProjectSchema,
   discussionSchema,
@@ -118,6 +121,9 @@ export class ChatApi {
       },
       (e) => this.broadcast(e),
       (projectId) => this.files(projectId),
+      windowsForegroundAvailable()
+        ? (project, request) => prepareWindowsCommand(this.files(project.id, project), request)
+        : undefined,
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);
@@ -297,6 +303,10 @@ export class ChatApi {
       if (path === '/v1/cancel') {
         const { chatId, id } = parse(cancelSchema, data);
         return reply(res, await this.engine.cancel(chatId, id));
+      }
+      if (path === '/v1/commands/decision') {
+        this.engine.decideCommand(parse(commandDecisionSchema, data));
+        return reply(res, { ok: true });
       }
     } else if (req.method === 'GET') {
       if (path === '/v1/projects') return reply(res, this.projects.list());

@@ -20,6 +20,7 @@ const usage = `Chordwork
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
+  command <对话 ID> <回合 ID> <命令 ID> allow|deny
   send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--requests 上限]
 ${fileUsage}
   chat [对话 ID]   交互对话
@@ -50,6 +51,7 @@ async function main() {
   }
   const valid =
     (command === 'permission' && args.length === 3) ||
+    (command === 'command' && args.length === 5 && ['allow', 'deny'].includes(rest[1] ?? '')) ||
     command === 'files' ||
     command === 'services' ||
     command === 'projects' ||
@@ -79,6 +81,12 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'command' && id && input && rest[0]) {
+    const allow = rest[1] === 'allow';
+    await client.decideCommand({ chatId: id, turnId: input, id: rest[0], allow });
+    console.log(json ? JSON.stringify({ ok: true }) : allow ? '已批准本次执行' : '已拒绝本次执行');
+    return;
+  }
   if (command === 'permission' && id && input) {
     const result = await chatPermission(client, id, input);
     console.log(json ? JSON.stringify(result) : `对话权限 · ${result.mode}`);

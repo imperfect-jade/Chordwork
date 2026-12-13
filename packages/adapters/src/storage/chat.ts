@@ -39,6 +39,9 @@ export class ChatStore implements ConversationStore, ProjectStore {
           `SELECT data FROM turns WHERE EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.recoveries')
             WHERE json_extract(value,'$.state')='running'
+          ) OR EXISTS (
+            SELECT 1 FROM json_each(turns.data,'$.commands')
+            WHERE json_extract(value,'$.state') IN ('waiting','running')
           )`,
         )
         .all();
@@ -49,6 +52,10 @@ export class ChatStore implements ConversationStore, ProjectStore {
             recovery.state = 'interrupted';
             recovery.error = '服务在恢复过程中中断，请核对剩余文件的实际状态';
           }
+        }
+        for (const command of turn.commands ?? []) {
+          if (command.state === 'waiting' || command.state === 'running')
+            command.state = 'interrupted';
         }
         this.updateTurn(turn);
       }

@@ -36,6 +36,35 @@ export const sendSchema = z.strictObject({
   input: z.string().trim().min(1).max(8000),
 });
 export const cancelSchema = z.strictObject({ chatId: id, id });
+export const commandDecisionSchema = z.strictObject({
+  chatId: id,
+  turnId: id,
+  id,
+  allow: z.boolean(),
+});
+const commandSchema = z.object({
+  id,
+  command: z.string(),
+  cwd: z.string(),
+  outputDirectory: z.string().optional(),
+  state: z.enum([
+    'waiting',
+    'running',
+    'completed',
+    'failed',
+    'denied',
+    'cancelled',
+    'timed-out',
+    'interrupted',
+  ]),
+  output: z.string(),
+  outputStart: count,
+  timeout: z.int().min(1).max(60),
+  exitCode: z.int().optional(),
+  error: z.string().optional(),
+});
+export type CommandDecision = z.infer<typeof commandDecisionSchema>;
+export type CommandRecord = z.infer<typeof commandSchema>;
 export const pairingSchema = z.strictObject({ code: z.string().trim().length(12) });
 export const tokenSchema = z.object({ token: z.string().min(32) });
 export const chatSchema = z.object({
@@ -62,6 +91,7 @@ export const turnSchema = z.object({
   initialPermission: permissionSchema.optional(),
   maxRequests: maxRequests.optional(),
   tools: z.array(toolRecordSchema).optional(),
+  commands: z.array(commandSchema).optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),

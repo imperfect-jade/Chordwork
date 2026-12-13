@@ -1,5 +1,6 @@
 import {
   type ChatEvent,
+  type CommandDecision,
   type ConnectionInput,
   type CreateProject,
   chatSchema,
@@ -41,6 +42,8 @@ export type {
   ChatEvent,
   ChatIndex,
   CheckReport,
+  CommandDecision,
+  CommandRecord,
   ConnectionInput,
   CreateProject,
   Discussion,
@@ -261,6 +264,9 @@ export class ChatClient {
   }
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
+  }
+  async decideCommand(decision: CommandDecision) {
+    await this.request('commands/decision', decision);
   }
   async *events(signal: AbortSignal): AsyncGenerator<ChatEvent> {
     const response = await this.request('events', undefined, signal);

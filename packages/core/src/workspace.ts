@@ -53,6 +53,27 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
+  command?(request: CommandRequest, options: CommandOptions): Promise<CommandResult>;
+}
+
+export interface CommandRequest {
+  command: string;
+  outputDirectory?: string | undefined;
+  timeout?: number | undefined;
+}
+
+export interface CommandOptions {
+  signal: AbortSignal;
+  onData(text: string): void;
+}
+
+export type CommandResult =
+  { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out' };
+
+export interface PreparedCommand {
+  cwd: string;
+  outputDirectory?: string | undefined;
+  run(options: CommandOptions): Promise<CommandResult>;
 }
 
 export type ToolEvent = {

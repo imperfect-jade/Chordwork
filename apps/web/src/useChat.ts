@@ -7,7 +7,7 @@ import {
   ServiceError,
   type Turn,
 } from '@chordwork/client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export function explain(error: unknown) {
   return error instanceof ServiceError ? error.message : '未能连接本地服务，请检查服务是否正在运行';
@@ -233,6 +233,16 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setNotice(explain(error));
     }
   }
+  const decideCommand = useCallback(
+    async (chatId: string, turnId: string, id: string, allow: boolean) => {
+      try {
+        await client.decideCommand({ chatId, turnId, id, allow });
+      } catch (error) {
+        setNotice(explain(error));
+      }
+    },
+    [client],
+  );
   return {
     id,
     choose,
@@ -260,6 +270,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
+    decideCommand,
     loading: (!!id && !data) || (!!projectId && !project),
   };
 }

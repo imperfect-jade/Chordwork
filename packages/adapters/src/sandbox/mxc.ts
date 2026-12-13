@@ -8,6 +8,21 @@ export function mxcBackend(platform = process.platform) {
 
 type Backend = NonNullable<ReturnType<typeof mxcBackend>>;
 
+export function configureContainerUi(request: ContainerRequest) {
+  request.ui = { disable: false, clipboard: 'none', allowInputInjection: false };
+  request.containment = {
+    type: 'processcontainer',
+    config: {
+      ui: {
+        isolation: 'container',
+        desktopSystemControl: false,
+        systemSettings: 'none',
+        ime: false,
+      },
+    },
+  };
+}
+
 export function offlineMxcRequest(
   backend: Backend,
   command: string,

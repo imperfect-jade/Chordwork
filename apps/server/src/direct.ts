@@ -40,6 +40,11 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
               : 'This directory is read-only.',
           ]
         : []),
+      ...(options.workspace?.command
+        ? [
+            'PowerShell runs only after the user approves the exact command. The project is read-only for PowerShell. Ask for an optional project-relative outputDirectory only for generated files, such as build or dist. Its parent must already exist. Network access is unavailable.',
+          ]
+        : []),
       'If a change is denied or verification fails, report that explicitly.',
       ...(options.workspace
         ? [
