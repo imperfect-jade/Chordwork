@@ -1,5 +1,5 @@
 import type { Chat, ChatClient, ModelInfo, Permission, Project } from '@chordwork/client';
-import { ArrowLeft, ChevronRight, Folder, FolderPlus, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Folder, FolderOpen, FolderPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import PermissionSelect from './PermissionSelect.js';
 import { folderState } from './ProjectTree.js';
@@ -50,7 +50,7 @@ export default function ProjectDialog({
       ? '转入项目'
       : move
         ? '新建项目并转入'
-        : '新建项目';
+        : '创建项目';
   useEffect(() => {
     dialog.current?.showModal();
     void client
@@ -178,16 +178,13 @@ export default function ProjectDialog({
             void submit();
           }}
         >
-          <p>
-            {discussion
-              ? `在「${discussion.name}」中创建主会话。先讨论需求，不会启动任务。`
-              : `执行主机 · ${host || '正在获取…'}`}
-          </p>
-          <label>
-            {discussion ? '工作流名称' : '项目名称'}
+          {discussion && <p>在「{discussion.name}」中创建主会话，先讨论需求。</p>}
+          <label className={discussion ? undefined : 'projectName'}>
+            {discussion && '工作流名称'}
             <input
               name="name"
-              placeholder={discussion ? '如 游戏开发' : '如 图形学大作业'}
+              aria-label={discussion ? '工作流名称' : '项目名称'}
+              placeholder={discussion ? '如 游戏开发' : '项目名称'}
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -216,62 +213,68 @@ export default function ProjectDialog({
             </label>
           ) : (
             <>
-              <label htmlFor="projectRoot">工作文件夹</label>
-              <div className="projectFolderPath">
-                <input
-                  id="projectRoot"
-                  name="root"
-                  placeholder={
-                    canPickFolder ? '选择文件夹或粘贴绝对路径' : '输入执行主机上的绝对路径'
-                  }
-                  maxLength={4096}
-                  disabled={busy || picking}
-                  value={root}
-                  onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
-                  required
-                />
-                {canPickFolder && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy || picking}
-                    onClick={() => void pickFolder()}
-                  >
-                    <Folder />
-                    {picking ? '正在选择…' : '选择文件夹'}
-                  </button>
-                )}
-              </div>
+              <fieldset className="projectSource">
+                <legend>源文件夹</legend>
+                <div className="projectSourceCard">
+                  <FolderOpen className="projectSourceIcon" aria-hidden="true" />
+                  <div className="projectSourceInfo">
+                    <strong>{root || '添加工作文件夹'}</strong>
+                    <small>{host ? `执行主机 · ${host}` : '正在连接执行主机…'}</small>
+                  </div>
+                  {canPickFolder && (
+                    <button
+                      type="button"
+                      className="outline"
+                      disabled={busy || picking}
+                      onClick={() => void pickFolder()}
+                    >
+                      <FolderPlus />
+                      {picking ? '正在选择…' : root ? '更换' : '添加文件夹'}
+                    </button>
+                  )}
+                </div>
+                <details
+                  className="projectOptions"
+                  open={host && !canPickFolder ? true : undefined}
+                >
+                  <summary>{canPickFolder ? '手动输入路径与权限' : '输入路径与权限'}</summary>
+                  <label htmlFor="projectRoot">
+                    工作文件夹
+                    <input
+                      id="projectRoot"
+                      name="root"
+                      placeholder="输入执行主机上的绝对路径"
+                      maxLength={4096}
+                      disabled={busy || picking}
+                      value={root}
+                      onChange={(e) => setRoot(e.target.value.replace(/^"(.+)"$/, '$1'))}
+                    />
+                  </label>
+                  <label className="createDirectory">
+                    <input
+                      type="checkbox"
+                      name="createFolder"
+                      checked={createFolder}
+                      disabled={busy || picking}
+                      onChange={(e) => setCreateFolder(e.target.checked)}
+                    />
+                    创建新文件夹
+                  </label>
+                  {createFolder && <small>请确保上级目录已存在，只创建最后一级。</small>}
+                  <label htmlFor="newProjectPermission">
+                    项目默认权限
+                    <PermissionSelect
+                      id="newProjectPermission"
+                      value={defaultPermission}
+                      disabled={busy}
+                      change={(mode) => {
+                        if (mode !== 'inherit') setDefaultPermission(mode);
+                      }}
+                    />
+                  </label>
+                </details>
+              </fieldset>
               {picking && <small role="status">请在执行主机弹出的系统窗口中选择文件夹。</small>}
-              <label htmlFor="newProjectPermission">
-                项目默认权限
-                <PermissionSelect
-                  id="newProjectPermission"
-                  value={defaultPermission}
-                  disabled={busy}
-                  change={(mode) => {
-                    if (mode !== 'inherit') setDefaultPermission(mode);
-                  }}
-                />
-                <small>
-                  普通对话可单独调整。授权读取后，模型可搜索 .env
-                  等隐藏文件，也能按路径读取忽略项。可写时直接修改文件，工具调用可能多次计费。
-                </small>
-              </label>
-              <label className="createDirectory">
-                <input
-                  type="checkbox"
-                  name="createFolder"
-                  checked={createFolder}
-                  disabled={busy || picking}
-                  onChange={(e) => setCreateFolder(e.target.checked)}
-                />
-                创建新文件夹
-              </label>
-              <small>
-                {createFolder ? '请确保上级目录已存在，只创建最后一级。' : ''}
-                创建项目时不会读取或上传文件内容。
-              </small>
             </>
           )}
           <footer>

@@ -164,28 +164,60 @@ button.recheck {
 .projectDialog h2 {
   flex: 1;
 }
-.projectDialog label[for="projectRoot"] {
-  margin-bottom: 0;
+.projectDialog .projectName {
+  margin: 12px 0 18px;
 }
-.projectFolderPath {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.projectName input {
+  margin: 0;
 }
-.projectFolderPath input {
-  flex: 1;
+.projectSource {
+  border: 0;
+  padding: 0;
+  margin: 0;
   min-width: 0;
-  margin: 0;
 }
-.projectFolderPath button {
+.projectSource legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.projectSourceCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 92px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--pale);
+  padding: 14px;
+}
+.projectSourceIcon {
   flex: none;
-  width: auto;
-  margin: 0;
-  white-space: nowrap;
+  color: var(--accent);
 }
-.projectFolderPath + small {
-  display: block;
-  margin-top: 4px;
+.projectSourceInfo {
+  flex: 1 1 120px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.projectSourceInfo small {
+  color: var(--muted);
+}
+.projectSourceCard button {
+  background: white;
+}
+.projectOptions {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.projectOptions summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted);
 }
 .projectDialog select {
   display: block;
