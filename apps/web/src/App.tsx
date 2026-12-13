@@ -4,7 +4,6 @@ import {
   ChevronDown,
   CodeXml,
   FileText,
-  FolderInput,
   FolderOpen,
   FolderPlus,
   FolderTree,
@@ -20,10 +19,11 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
+import { useConversationDrag } from './conversation-drag.js';
 import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
-import { useChat } from './useChat.js';
+import { explain, useChat } from './useChat.js';
 
 const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
@@ -90,6 +90,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState<boolean | FileChange>(false);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
+  const [moveNotice, setMoveNotice] = useState('');
+  const [moving, setMoving] = useState(false);
+  const moveInFlight = useRef(false);
   const changes = c.turns.at(-1)?.changes;
   const latestRestorable = c.turns.findLastIndex(
     (turn) =>
@@ -125,8 +128,34 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
     viewFiles(undefined);
+    setMoveNotice('');
   };
   const inputReady = c.online && !c.loading && !c.sending && !c.setting;
+  const drag = useConversationDrag(
+    c.online && !c.sending && !action && !moving,
+    async (chatId, target) => {
+      const chat = c.index.chats.find((entry) => entry.id === chatId);
+      if (!chat || chat.projectId || moveInFlight.current) return false;
+      setMoveNotice('');
+      if (!target) {
+        setAction({ kind: 'move', chat, create: true });
+        return false;
+      }
+      moveInFlight.current = true;
+      setMoving(true);
+      try {
+        await client.transfer(chatId, target);
+        return true;
+      } catch (error) {
+        setMoveNotice(explain(error));
+        c.reload();
+        return false;
+      } finally {
+        moveInFlight.current = false;
+        setMoving(false);
+      }
+    },
+  );
   const submit = () => {
     if (!inputReady) return;
     if (!c.connected) {
@@ -174,6 +203,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <button
                 type="button"
                 className="newProject"
+                {...drag.target()}
                 onClick={() => setAction({ kind: 'new' })}
                 disabled={c.sending}
               >
@@ -198,6 +228,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               query={query}
               choose={choose}
               discuss={(p) => setAction({ kind: 'discuss', project: p })}
+              drag={drag}
+              openMove={(chat) => {
+                setMoveNotice('');
+                setAction({ kind: 'move', chat });
+              }}
             />
             <button type="button" className="settings" onClick={() => setModels('api')}>
               <Settings2 />
@@ -247,21 +282,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             >
               <FolderTree />
               <span>项目文件</span>
-            </button>
-          )}
-          {c.chat && !c.projectId && (
-            <button
-              type="button"
-              title="转入项目"
-              aria-label="转入项目"
-              className="transfer"
-              disabled={c.sending}
-              onClick={() => {
-                if (c.chat) setAction({ kind: 'move', chat: c.chat });
-              }}
-            >
-              <FolderInput />
-              <span>转入项目</span>
             </button>
           )}
           <button
@@ -374,6 +394,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {c.notice && (
             <p role="alert" className="error">
               {c.notice}
+            </p>
+          )}
+          {moveNotice && (
+            <p role="alert" className="error">
+              {moveNotice}
             </p>
           )}
           {c.id && !c.connected && c.online && !c.loading && (

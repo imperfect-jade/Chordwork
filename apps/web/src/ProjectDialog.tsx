@@ -14,7 +14,7 @@ import { explain } from './useChat.js';
 
 export type ProjectAction =
   | { kind: 'new' }
-  | { kind: 'move'; chat: Chat }
+  | { kind: 'move'; chat: Chat; create?: boolean }
   | { kind: 'discuss'; project: Project }
   | { kind: 'rebind'; project: Project };
 type Props = {
@@ -39,7 +39,7 @@ export default function ProjectDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const selection = useRef<AbortController>(null);
   const [id] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState(action.kind !== 'move');
+  const [form, setForm] = useState(action.kind !== 'move' || action.create === true);
   const [host, setHost] = useState('');
   const [canPickFolder, setCanPickFolder] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -147,7 +147,7 @@ export default function ProjectDialog({
       aria-label={title}
     >
       <div className="row">
-        {form && move && (
+        {form && action.kind === 'move' && !action.create && (
           <button
             type="button"
             disabled={busy || picking}
