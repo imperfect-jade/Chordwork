@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -8,6 +10,7 @@ import {
   mxcBackend,
   offlineMxcRequest,
 } from '../packages/adapters/dist/sandbox/mxc.js';
+import { confirmHostLoopback } from '../packages/adapters/dist/sandbox/verify.js';
 
 test('MXC selection stays on the documented backend and rejects a weaker Windows policy', async () => {
   assert.equal(mxcBackend('win32'), 'processcontainer');
@@ -58,6 +61,28 @@ test('MXC selection stays on the documented backend and rejects a weaker Windows
   });
   sdk.probe = () => ({ tier: 'base-container', probes: { baseContainerSupportsDenyPaths: true } });
   assert.deepEqual(await inspectMxc(backend, request, sdk), { status: 'detected', backend });
+
+  const uiRequest = {
+    ...request,
+    ui: { disable: false, clipboard: 'none', allowInputInjection: false },
+  };
+  const uiCapabilities = {
+    canBlockClipboardRead: true,
+    canBlockClipboardWrite: true,
+    canBlockInputInjection: true,
+    canBlockExternalUiObjects: true,
+    canBlockGlobalUiNamespace: false,
+  };
+  sdk.probe = () => ({
+    tier: 'base-container',
+    probes: { baseContainerSupportsDenyPaths: true, uiCapabilities },
+  });
+  assert.deepEqual(await inspectMxc(backend, uiRequest, sdk), {
+    status: 'policy-unavailable',
+    backend,
+  });
+  uiCapabilities.canBlockGlobalUiNamespace = true;
+  assert.deepEqual(await inspectMxc(backend, uiRequest, sdk), { status: 'detected', backend });
 });
 
 test('sandbox diagnostics reject arbitrary executable and project parameters', async () => {
@@ -66,4 +91,21 @@ test('sandbox diagnostics reject arbitrary executable and project parameters', a
     promisify(execFile)(process.execPath, [entry, '--live', 'node -v'], { timeout: 6000 }),
     (error) => error.code === 1 && error.stdout === '' && error.stderr.includes('sandbox:probe'),
   );
+});
+
+test('the host loopback control waits for the listener to reply', async (t) => {
+  const connected = Promise.withResolvers();
+  const server = createServer((socket) => connected.resolve(socket));
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+
+  const result = confirmHostLoopback(port);
+  const client = await connected.promise;
+  await new Promise(setImmediate);
+  const beforeReply = await Promise.race([result, Promise.resolve('still waiting')]);
+  client.end('1');
+  assert.equal(beforeReply, 'still waiting');
+  assert.equal(await result, true);
 });

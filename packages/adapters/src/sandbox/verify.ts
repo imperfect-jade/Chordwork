@@ -52,10 +52,32 @@ export async function inspectSandbox() {
   };
 }
 
+export async function confirmHostLoopback(port: number) {
+  const control = createConnection(port, '127.0.0.1');
+  let reply = '';
+  control.setEncoding('utf8');
+  control.on('data', (chunk) => {
+    reply += chunk;
+  });
+  try {
+    // The client may connect before Windows runs the server's connection callback.
+    await once(control, 'end', { signal: AbortSignal.timeout(1500) });
+    return reply === '1';
+  } catch {
+    return false;
+  } finally {
+    control.destroy();
+  }
+}
+
 // This entry point is only called from the standalone diagnostic process.
-export async function verifySandbox() {
+export async function verifySandbox(containerUi = false) {
   const backend = mxcBackend();
-  if (!backend) return { status: 'unsupported-platform' } as const;
+  if (!backend || (containerUi && backend !== 'processcontainer'))
+    return { status: 'unsupported-platform' } as const;
+  const systemRoot = process.env.SYSTEMROOT;
+  if (backend === 'processcontainer' && !systemRoot)
+    return { status: 'fixture-failed', backend, reason: 'missing-system-root' } as const;
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, 'chordwork 沙箱-'));
   try {
@@ -76,14 +98,14 @@ export async function verifySandbox() {
     let accepted = 0;
     const server = createServer((socket) => {
       accepted++;
-      socket.destroy();
+      socket.end('1');
     });
     try {
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
       const address = server.address();
       if (!address || typeof address === 'string')
-        return { status: 'fixture-failed', backend } as const;
+        return { status: 'fixture-failed', backend, reason: 'loopback-address' } as const;
       const command = [executable, script, output, denied, outside].map(quotePath).join(' ');
       const request = offlineMxcRequest(
         backend,
@@ -94,31 +116,50 @@ export async function verifySandbox() {
           readwritePaths: [output],
           deniedPaths: [denied],
         },
-        { CHORDWORK_MXC_PROBE_VISIBLE: 'yes' },
+        {
+          CHORDWORK_MXC_PROBE_VISIBLE: 'yes',
+          ...(backend === 'processcontainer'
+            ? { SYSTEMROOT: systemRoot, LOCALAPPDATA: output }
+            : {}),
+        },
       );
+      if (containerUi) {
+        request.ui = { disable: false, clipboard: 'none', allowInputInjection: false };
+        request.containment = {
+          type: 'processcontainer',
+          config: {
+            ui: {
+              isolation: 'container',
+              desktopSystemControl: false,
+              systemSettings: 'none',
+              ime: false,
+            },
+          },
+        };
+      }
       const preflight = await inspectMxc(backend, request);
       if (preflight.status !== 'detected') return preflight;
 
-      const control = createConnection(address.port, '127.0.0.1');
-      try {
-        await once(control, 'connect', { signal: AbortSignal.timeout(1500) });
-      } finally {
-        control.destroy();
-      }
-      if (accepted !== 1) return { status: 'fixture-failed', backend } as const;
+      if (!(await confirmHostLoopback(address.port)) || accepted !== 1)
+        return { status: 'fixture-failed', backend, reason: 'loopback-control' } as const;
 
       const { MxcError, run } = await import('@microsoft/mxc-sdk/v1');
       const oldMarker = process.env[parentMarker];
       process.env[parentMarker] = 'synthetic host environment';
       try {
         const result = await run(request);
-        if (result.timedOut || result.exitCode !== 0)
+        if (result.timedOut || result.exitCode !== 0) {
+          const unsignedExitCode = result.exitCode >>> 0;
+          const dllInitializationFailed =
+            backend === 'processcontainer' && unsignedExitCode === 0xc0000142;
           return {
             status: 'execution-failed',
             backend,
             timedOut: result.timedOut,
             exitCode: result.exitCode,
+            ...(dllInitializationFailed ? { reason: 'windows-dll-initialization' } : {}),
           } as const;
+        }
         const measured = JSON.parse(result.stdout);
         const checks = {
           projectRead: measured.projectRead === true,

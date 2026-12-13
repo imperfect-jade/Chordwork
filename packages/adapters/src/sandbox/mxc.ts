@@ -43,6 +43,17 @@ export async function inspectMxc(
       const { tier, probes } = probe(request);
       if (tier !== 'base-container' || !probes.baseContainerSupportsDenyPaths)
         return { status: 'policy-unavailable', backend } as const;
+      if (request?.ui?.disable === false) {
+        const ui = probes.uiCapabilities;
+        if (
+          !ui.canBlockClipboardRead ||
+          !ui.canBlockClipboardWrite ||
+          !ui.canBlockInputInjection ||
+          !ui.canBlockExternalUiObjects ||
+          !ui.canBlockGlobalUiNamespace
+        )
+          return { status: 'policy-unavailable', backend } as const;
+      }
     }
     return { status: 'detected', backend } as const;
   } catch {
