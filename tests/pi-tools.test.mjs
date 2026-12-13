@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createPiRuntime } from '@chordwork/adapters';
-import { RequestBudget } from '@chordwork/core';
+import { ChatError, RequestBudget } from '@chordwork/core';
 import { modelServer } from './support/model.mjs';
 
 const name = '游戏设置.json';
@@ -16,6 +16,22 @@ const edit = (from, to) => ({
 const read = { tool: 'read', args: { path: name } };
 const check = { tool: 'cw_check', args: {} };
 
+function projectWorkspace(file, editable = true) {
+  return {
+    editable,
+    async list() {
+      return { entries: [{ path: name, directory: false }], skipped: 0 };
+    },
+    searchTarget() {
+      throw new Error('Search not used in this fixture');
+    },
+    open(path) {
+      if (path !== name) throw new ChatError(403, 'Access denied');
+      return file;
+    },
+  };
+}
+
 async function game(t, replies, { allow = true, limit = replies.length } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'chordwork-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -26,22 +42,17 @@ async function game(t, replies, { allow = true, limit = replies.length } = {}) {
   const load = async () => readFile(settings, 'utf8');
   const writes = [];
   const workspace = {
-    files: new Map([
-      [
-        name,
-        {
-          read: load,
-          async replace({ before, after }, signal) {
-            if (!allow) return 'denied';
-            if ((await load()) !== before) return 'conflict';
-            signal.throwIfAborted();
-            await writeFile(settings, after);
-            writes.push(after);
-            return 'applied';
-          },
-        },
-      ],
-    ]),
+    ...projectWorkspace({
+      read: load,
+      async replace({ before, after }, signal) {
+        if (!allow) return 'denied';
+        if ((await load()) !== before) return 'conflict';
+        signal.throwIfAborted();
+        await writeFile(settings, after);
+        writes.push(after);
+        return 'applied';
+      },
+    }),
     async check() {
       const loadGame = async (saved = {}) => ({ ...JSON.parse(await load()), ...saved });
       const existing = JSON.parse(await readFile(save, 'utf8'));
@@ -79,6 +90,8 @@ test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the
   assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), [
     'cw_check',
     'edit',
+    'find',
+    'grep',
     'ls',
     'read',
     'write',
@@ -129,7 +142,7 @@ test('obsolete edits are rejected, errors are sanitized and tool returns require
     [edit(60, 50), read, { parts: ['检查失败'] }],
     { limit: 3 },
   );
-  const file = workspace.files.get(name);
+  const file = workspace.open(name);
   const load = file.read;
   let reads = 0;
   file.read = async () => {
@@ -159,12 +172,17 @@ test('T26 read-only sessions cannot invoke editing tools even if the model reque
   const session = await createPiRuntime(mock.config).open({
     instructions: '只读',
     budget: new RequestBudget(2),
-    workspace: { files: new Map([[name, { read: async () => defaults(80) }]]) },
+    workspace: projectWorkspace({ read: async () => defaults(80) }, false),
   });
   t.after(() => session.close());
   const events = [];
   await session.run('尝试修改', (e) => events.push(e));
-  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), ['ls', 'read']);
+  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), [
+    'find',
+    'grep',
+    'ls',
+    'read',
+  ]);
   assert.ok(!events.some((e) => e.action === 'edit'));
   assert.match(mock.requests[1].body.messages.at(-1).content, /not found|unknown|not available/i);
 });
@@ -188,20 +206,13 @@ test('T60 compression after a tool call does not replay a write', async (t) => {
   }).open({
     instructions: '修改',
     budget: new RequestBudget(5),
-    workspace: {
-      files: new Map([
-        [
-          name,
-          {
-            read: async () => defaults(80),
-            replace: async () => {
-              applied++;
-              return 'applied';
-            },
-          },
-        ],
-      ]),
-    },
+    workspace: projectWorkspace({
+      read: async () => defaults(80),
+      replace: async () => {
+        applied++;
+        return 'applied';
+      },
+    }),
   });
   t.after(() => session.close());
   const events = [];

@@ -7,7 +7,6 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
-  FolderSearch,
   FolderTree,
   Lightbulb,
   PanelLeft,
@@ -362,62 +361,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             </p>
           )}
           <div className="composer">
-            {c.files && (
-              <div className="fileScope">
-                <div>
-                  {c.files.directory && (
-                    <button
-                      type="button"
-                      disabled={c.sending}
-                      title={c.files.directory.path || '项目根目录'}
-                      aria-label="移除目录授权"
-                      onClick={() => c.setFiles(undefined)}
-                    >
-                      <FolderSearch />
-                      {c.files.directory.editable ? '可写目录' : '只读目录'}
-                      <span>{c.files.directory.path || '项目根目录'}</span>
-                      <X />
-                    </button>
-                  )}
-                  {c.files.entries.map((entry) => (
-                    <button
-                      type="button"
-                      key={entry.path}
-                      title={entry.path}
-                      aria-label={`移除 ${entry.path}`}
-                      disabled={c.sending}
-                      onClick={() => {
-                        if (!c.files) return;
-                        const entries = c.files.entries.filter((f) => f.path !== entry.path);
-                        c.setFiles(entries.length ? { ...c.files, entries } : undefined);
-                      }}
-                    >
-                      {entry.editable ? '可写' : '只读'} <span>{entry.path}</span>
-                      <X />
-                    </button>
-                  ))}
-                </div>
-                <label>
-                  {c.files.directory
-                    ? '本轮模型可按需读取目录及子目录'
-                    : '仅本轮向所选模型提供文件'}{' '}
-                  · 最多
-                  <select
-                    aria-label="本轮模型请求上限"
-                    disabled={c.sending}
-                    value={c.files.maxRequests}
-                    onChange={(e) =>
-                      c.files && c.setFiles({ ...c.files, maxRequests: Number(e.target.value) })
-                    }
-                  >
-                    {Array.from({ length: 12 }, (_, i) => i + 1).map((count) => (
-                      <option key={count}>{count}</option>
-                    ))}
-                  </select>
-                  次请求，可能多次计费
-                </label>
-              </div>
-            )}
             <textarea
               aria-label="输入消息"
               rows={3}
@@ -641,14 +584,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       )}
       {project && fileView && (
         <Suspense fallback={<span role="status">正在打开文件…</span>}>
-          <Files
-            client={client}
-            project={project}
-            close={() => viewFiles(false)}
-            access={c.files}
-            writable={c.permission === 'workspace-write'}
-            select={c.permission && c.permission !== 'none' ? c.setFiles : undefined}
-          />
+          <Files client={client} project={project} close={() => viewFiles(false)} />
         </Suspense>
       )}
       {action && (

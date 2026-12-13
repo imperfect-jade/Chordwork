@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
-import { fileCommand, fileUsage, sendOptions } from './files.js';
-import { chatPermission, projectCommand } from './projects.js';
+import { fileCommand, fileUsage } from './files.js';
+import { chatPermission, flags, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
@@ -19,7 +19,7 @@ const usage = `Chordwork
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--requests 上限]
 ${fileUsage}
   chat [对话 ID]   交互对话
 
@@ -113,7 +113,7 @@ async function main() {
     const result = await client.cancel(id, turn.id);
     console.log(json ? JSON.stringify(result) : result.status);
   } else if (command === 'send' && id && input) {
-    const { options, access } = sendOptions(rest);
+    const options = flags(rest, ['--model', '--project', '--permission', '--requests']);
     const turn = await exchange(
       client,
       id,
@@ -122,7 +122,6 @@ async function main() {
       json,
       undefined,
       options.get('--project'),
-      access,
       options.get('--permission'),
       options.get('--requests'),
     );

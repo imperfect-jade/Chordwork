@@ -1,7 +1,6 @@
 import {
   type ChatClient,
   type ChatIndex,
-  type FileAccess,
   type History,
   type Permission,
   type Project,
@@ -28,7 +27,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [initialPermission, setInitialPermission] = useState<Permission>();
   const [setting, setSetting] = useState(false);
   const [limit, setLimit] = useState(10);
-  const [files, setFiles] = useState<FileAccess>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = id || `new:${draftProject}`;
   const draft = drafts[draftKey] ?? '';
@@ -147,7 +145,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   function choose(next: string, scope = '') {
     if (sending || setting) return;
     setInitialPermission(undefined);
-    setFiles(undefined);
     setNotice('');
     if (next !== id) setHistory(undefined);
     setDraftProject(next ? '' : scope);
@@ -158,7 +155,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     if (!project || setting || sending || running) return;
     if (scope === 'chat' && !id) {
       setInitialPermission(mode === 'inherit' ? undefined : mode);
-      setFiles(undefined);
       return;
     }
     setSetting(true);
@@ -166,7 +162,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     try {
       if (scope === 'chat') await client.setPermission({ chatId: id, mode });
       else if (mode !== 'inherit') await client.setPermission({ projectId: project.id, mode });
-      setFiles(undefined);
       setRefresh((n) => n + 1);
     } catch (e) {
       setNotice(explain(e));
@@ -199,19 +194,11 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         input: draft,
         permission,
         initialPermission: !id && permission ? initialPermission : undefined,
-        files:
-          permission && permission !== 'none'
-            ? (files ?? {
-                entries: [],
-                directory: { path: '', editable: permission === 'workspace-write' },
-                maxRequests: limit,
-              })
-            : undefined,
+        maxRequests: permission && permission !== 'none' ? limit : undefined,
         modelKey: model.key,
         version: chat?.version ?? 0,
       });
       setDraft('');
-      setFiles(undefined);
       setInitialPermission(undefined);
       setDraftProject('');
       select(target);
@@ -241,18 +228,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     chat,
     model,
     connected,
-    setModel: (key: string) => {
-      if (model && model.key !== key) setFiles(undefined);
-      setModel(key);
-    },
+    setModel,
     permission,
     override,
     changePermission,
     setting,
     limit,
     setLimit,
-    files,
-    setFiles,
     turns: data?.turns ?? [],
     draft,
     setDraft,

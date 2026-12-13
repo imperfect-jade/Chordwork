@@ -20,7 +20,6 @@ import { readdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
   ChatError,
-  type DirectorySource,
   type FileEntry,
   type FileRequest,
   isWorkspaceMetadata,
@@ -296,54 +295,20 @@ export class ProjectFiles {
     }
   }
 
-  forAgent(path: string): DirectorySource {
-    const root = this.locate(path, 'directory');
-    const identity = lstatSync(root, { bigint: true });
-    const check = (name: string) => {
-      if (path && name !== path && !name.startsWith(`${path}/`))
-        throw new ChatError(403, '超出本轮授权目录');
-      const current = lstatSync(this.locate(path, 'directory'), { bigint: true });
-      if (
-        current.dev !== identity.dev ||
-        current.ino !== identity.ino ||
-        current.birthtimeNs !== identity.birthtimeNs
-      )
-        throw new ChatError(409, '授权目录已被替换');
-    };
-    return {
-      path,
-      save: (name, text, version) => {
-        check(name);
-        return this.save(name, text, version);
-      },
-      checkNew: (name) => {
-        check(name);
-        this.locate(name, 'new');
-      },
-      read: (name) => {
-        check(name);
-        return this.read(name);
-      },
-      list: async (name) => {
-        check(name);
-        const listing = await this.list(name);
-        check(name);
-        return listing;
-      },
-      searchTarget: (name, allowFile) => {
-        check(name);
-        return this.searchTarget(name, allowFile, () => check(name));
-      },
-    };
+  checkAvailable() {
+    this.locate('', 'directory');
   }
 
-  private searchTarget(path: string, allowFile: boolean, verify?: () => void): SearchTarget {
+  checkNew(path: string) {
+    this.locate(path, 'new');
+  }
+
+  searchTarget(path: string, allowFile: boolean): SearchTarget {
     const root = this.locate(path, allowFile ? 'search' : 'directory');
     const file = allowFile && lstatSync(root).isFile();
     return {
       root,
       allows: (relative, directory) => {
-        verify?.();
         const name = file ? path : path ? `${path}/${relative}` : relative;
         try {
           this.locate(name, directory ? 'directory' : 'file');

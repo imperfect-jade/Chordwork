@@ -59,19 +59,9 @@ const Message = memo(function Message({
       <div className="assistant">
         <Mark />
         <div className="markdown">
-          {turn.files && (
+          {turn.tools?.length ? (
             <details className="fileTrace">
-              <summary>
-                {turn.files.directory
-                  ? `${turn.files.directory.editable ? '可写目录' : '只读目录'} · ${turn.files.directory.path || '项目根目录'}`
-                  : `${turn.files.entries.length} 个文件`}{' '}
-                · {turn.tools?.length ?? 0} 次工具操作
-              </summary>
-              {turn.files.entries.map((f) => (
-                <div key={f.path}>
-                  {f.editable ? '可写' : '只读'} · {f.path}
-                </div>
-              ))}
+              <summary>{turn.tools.length} 次工具操作</summary>
               <div>
                 {turn.tools
                   ?.map(
@@ -81,7 +71,7 @@ const Message = memo(function Message({
                   .join('\n')}
               </div>
             </details>
-          )}
+          ) : null}
           {turn.omitted > 0 && <small>本轮省略了较早的 {turn.omitted} 轮历史</small>}
           <Markdown
             remarkPlugins={[gfm]}

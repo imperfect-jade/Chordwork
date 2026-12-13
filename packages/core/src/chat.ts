@@ -71,22 +71,13 @@ export class Conversations {
   send(input: SendInput, model: ModelInfo | undefined): Turn {
     if (this.closing) throw new ChatError(503, '服务正在关闭');
     const { chatId, id, version, modelKey } = input;
-    const files =
-      input.files ??
-      (input.permission && input.permission !== 'none'
-        ? {
-            entries: [],
-            directory: { path: '', editable: input.permission === 'workspace-write' },
-            maxRequests: 10,
-          }
-        : undefined);
     const previous = this.store.findTurn(id);
     const saved = this.store.history(chatId);
     if (previous) {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
-        JSON.stringify(previous.files) !== JSON.stringify(files) ||
+        previous.maxRequests !== input.maxRequests ||
         previous.permission !== input.permission ||
         previous.initialPermission !== input.initialPermission ||
         saved?.chat.model.key !== modelKey ||
@@ -107,19 +98,15 @@ export class Conversations {
     if (input.initialPermission && (saved || !input.permission))
       throw new ChatError(400, '仅新对话可指定初始权限');
     const permission = saved?.chat.permission ?? input.initialPermission;
-    if (input.permission || files) {
-      if (!project || saved?.chat.workflow || !input.permission)
+    if (input.permission) {
+      if (!project || saved?.chat.workflow)
         throw new ChatError(400, '请在普通项目对话中确认当前工作区权限');
       if (input.permission !== (permission ?? project.defaultPermission))
         throw new ChatError(409, '权限已变化，请刷新并核对后发送');
-      if (
-        files &&
-        (input.permission === 'none' ||
-          (input.permission !== 'workspace-write' &&
-            (files.directory?.editable || files.entries.some((e) => e.editable))))
-      )
-        throw new ChatError(403, '文件授权超出当前会话权限');
     }
+    const useFiles = !!input.permission && input.permission !== 'none';
+    if (!useFiles && input.maxRequests !== undefined)
+      throw new ChatError(400, '请先开启项目文件权限');
     const { history, omitted } = selectContext(saved?.turns ?? []);
     const created = Date.now();
     const chat: Chat = {
@@ -142,7 +129,7 @@ export class Conversations {
       input: input.input,
       permission: input.permission,
       initialPermission: input.initialPermission,
-      files,
+      maxRequests: input.maxRequests,
       answer: '',
       status: 'running',
       error: null,
@@ -150,13 +137,19 @@ export class Conversations {
     };
     const job: Job = { chat, turn };
     let task: FileTask | undefined;
-    if (files) {
+    if (useFiles) {
       if (!this.source || !project) throw new ChatError(400, '无法打开项目文件');
       turn.changes = [];
-      task = prepareFiles(this.source(project.id), files, id, (changes, edit) => {
-        turn.changes = changes;
-        this.store.save(chat, turn, edit);
-      });
+      const workspace = prepareFiles(
+        this.source(project.id),
+        input.permission === 'workspace-write',
+        id,
+        (changes, edit) => {
+          turn.changes = changes;
+          this.store.save(chat, turn, edit);
+        },
+      );
+      task = { workspace, maxRequests: input.maxRequests ?? 10 };
     }
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);

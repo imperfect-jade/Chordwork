@@ -1,19 +1,10 @@
-import type {
-  ChatClient,
-  FileAccess,
-  Listing,
-  Project,
-  SearchResult,
-  TextFile,
-} from '@chordwork/client';
+import type { ChatClient, Listing, Project, SearchResult, TextFile } from '@chordwork/client';
 import {
   ArrowUp,
-  Check,
   FilePlus2,
   FileText,
   Folder,
   FolderPlus,
-  FolderSearch,
   FolderTree,
   RefreshCw,
   Save,
@@ -26,13 +17,10 @@ import { explain } from './useChat.js';
 interface Props {
   client: ChatClient;
   project: Project;
-  writable: boolean;
-  access: FileAccess | undefined;
-  select: ((files: FileAccess) => void) | undefined;
   close: () => void;
 }
 
-export default function Files({ client, project, access, select, close, writable }: Props) {
+export default function Files({ client, project, close }: Props) {
   const id = project.id;
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -54,7 +42,6 @@ export default function Files({ client, project, access, select, close, writable
     : file?.eol === 'mixed'
       ? '混合换行 · 只读'
       : undefined;
-  const selected = access?.entries.find((e) => e.path === file?.path);
   const confirmLeave = () => !dirty || window.confirm('放弃尚未保存的编辑？');
   function dismiss() {
     if (!busy && confirmLeave()) close();
@@ -136,24 +123,6 @@ export default function Files({ client, project, access, select, close, writable
       setSaved(true);
     });
   }
-  function attach(editable: boolean) {
-    if (!file || !select || dirty) return;
-    if (access?.directory && !window.confirm('改为只授权当前文件，移除本轮目录授权？')) return;
-    const entries = access?.entries.filter((e) => e.path !== file.path) ?? [];
-    entries.push({ path: file.path, version: file.version, editable });
-    setError('');
-    select({ entries, maxRequests: access?.maxRequests ?? 6 });
-  }
-  function selectDirectory(editable: boolean) {
-    if (!select || !listing || dirty || busy) return;
-    if (access?.entries.length && !window.confirm('改为授权当前目录，移除本轮逐文件选择？')) return;
-    select({
-      entries: [],
-      directory: { path: folder, editable },
-      maxRequests: access?.maxRequests ?? 10,
-    });
-    close();
-  }
   return (
     <dialog
       ref={dialog}
@@ -170,11 +139,6 @@ export default function Files({ client, project, access, select, close, writable
           项目文件 <span> / {project.name}</span>
         </h2>
         {busy && <small role="status">处理中…</small>}
-        {access && (
-          <button type="button" className="linkButton" onClick={dismiss}>
-            返回对话 · {access.directory ? '已选目录' : `已选 ${access.entries.length}`}
-          </button>
-        )}
         <button
           type="button"
           aria-label="关闭文件"
@@ -339,7 +303,6 @@ export default function Files({ client, project, access, select, close, writable
                   >
                     {entry.directory ? <Folder /> : <FileText />}
                     <span>{entry.path.split('/').at(-1)}</span>
-                    {access?.entries.some((e) => e.path === entry.path) && <Check />}
                   </button>
                 ))}
             {!busy && (results?.hits ?? listing?.entries)?.length === 0 && (
@@ -396,33 +359,7 @@ export default function Files({ client, project, access, select, close, writable
             <div className="fileBottom">
               <small>
                 UTF-8{file.bom ? ' BOM' : ''} · {file.bytes.toLocaleString()} B
-                {selected &&
-                  (selected.version === file.version
-                    ? selected.editable
-                      ? ' · 已选可写'
-                      : ' · 已选只读'
-                    : ' · 版本已变，请重新选择')}
               </small>
-              {select && (
-                <>
-                  <button
-                    className="outline"
-                    type="button"
-                    disabled={busy || dirty}
-                    onClick={() => attach(false)}
-                  >
-                    本轮只读
-                  </button>
-                  <button
-                    className="outline"
-                    type="button"
-                    disabled={!writable || busy || dirty || !!readOnly}
-                    onClick={() => attach(true)}
-                  >
-                    本轮可写
-                  </button>
-                </>
-              )}
             </div>
           </div>
         ) : (
@@ -433,39 +370,6 @@ export default function Files({ client, project, access, select, close, writable
           </div>
         )}
       </div>
-      {select && !results && (
-        <div className="directoryGrant">
-          <div>
-            <strong>
-              <FolderSearch />
-              本轮目录权限 <span title={folder || project.name}>{folder || '项目根目录'}</span>
-            </strong>
-            <small>
-              {dirty
-                ? '请先保存或放弃当前编辑。'
-                : listing?.readOnly
-                  ? '此目录包含工作区元数据，仅支持读取。'
-                  : '本轮限于此目录及其子目录。模型可按路径读取隐藏文件和忽略项。'}
-            </small>
-          </div>
-          <button
-            className="outline"
-            type="button"
-            disabled={busy || dirty || !listing}
-            onClick={() => selectDirectory(false)}
-          >
-            目录只读
-          </button>
-          <button
-            className="solid"
-            type="button"
-            disabled={!writable || busy || dirty || !listing || listing.readOnly}
-            onClick={() => selectDirectory(true)}
-          >
-            目录可写
-          </button>
-        </div>
-      )}
     </dialog>
   );
 }

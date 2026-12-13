@@ -1,5 +1,4 @@
-import type { ChatClient, FileAccess, RecoveryTarget, Turn } from '@chordwork/client';
-import { flags } from './projects.js';
+import type { ChatClient, RecoveryTarget, Turn } from '@chordwork/client';
 
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
   files search <项目ID> path|text <关键词> | files mkdir <项目ID> <目录>
@@ -7,8 +6,6 @@ export const fileUsage = `  files list <项目ID> [目录] | files read <项目I
   files review <对话ID> <回合ID> <路径> | files undo <对话ID> <回合ID> <路径> --yes
   files undo-turn|restore <对话ID> <回合ID> [--path 路径]... [--confirm 预览确认码]
   旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
-  send 的项目文件选项  [--read 路径] [--edit 路径] --requests 上限  可能多次计费
-  或选择一个目录  --explore 目录 或 --edit-dir 目录，须加 --requests 上限，. 表示项目根目录
   授权读取后，模型可搜索 .env 等隐藏文件，也能按路径读取忽略项。`;
 
 async function stdin(keepBom: boolean) {
@@ -178,64 +175,8 @@ export async function fileCommand(
   throw new Error(fileUsage);
 }
 
-export function sendOptions(args: string[]) {
-  const selection: { path: string; editable: boolean }[] = [];
-  const other: string[] = [];
-  for (let i = 0; i < args.length; i += 2) {
-    const name = args[i];
-    const value = args[i + 1];
-    if (!name || !value || value.startsWith('--')) throw new Error('请检查发送参数');
-    if (name === '--read' || name === '--edit')
-      selection.push({ path: value, editable: name === '--edit' });
-    else other.push(name, value);
-  }
-  const options = flags(other, [
-    '--model',
-    '--permission',
-    '--project',
-    '--requests',
-    '--explore',
-    '--edit-dir',
-  ]);
-  const folder = options.get('--explore') ?? options.get('--edit-dir');
-  if (folder && (selection.length || (options.has('--explore') && options.has('--edit-dir'))))
-    throw new Error('只读目录、可写目录和逐文件授权不可混用');
-  const directory = folder
-    ? { path: folder === '.' ? '' : folder, editable: options.has('--edit-dir') }
-    : undefined;
-  const maxRequests = Number(options.get('--requests'));
-  const hasFiles = !!directory || selection.length > 0;
-
-  if (
-    (hasFiles || options.has('--requests')) &&
-    (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 12)
-  )
-    throw new Error('用 --requests 指定 1 到 12 次请求上限');
-  return { options, access: hasFiles ? { selection, directory, maxRequests } : undefined };
-}
-
-export async function selectFiles(
-  client: ChatClient,
-  projectId: string | undefined,
-  access: NonNullable<ReturnType<typeof sendOptions>['access']>,
-): Promise<FileAccess> {
-  if (!projectId) throw new Error('文件仅用于普通项目对话，请指定 --project');
-  const entries: FileAccess['entries'] = [];
-  for (const { path, editable } of access.selection) {
-    const { version } = await client.readFile(projectId, path);
-    entries.push({ path, editable, version });
-  }
-  return { entries, directory: access.directory, maxRequests: access.maxRequests };
-}
-
 export function fileSummary(turn: Turn) {
   return [
-    ...(turn.files?.directory
-      ? [
-          `${turn.files.directory.editable ? '可写目录' : '只读目录'}  ${turn.files.directory.path || '项目根目录'}`,
-        ]
-      : []),
-    ...(turn.files?.entries.map((e) => `${e.editable ? '可编辑' : '只读'}  ${e.path}`) ?? []),
     ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
     ...(turn.changes?.map((c) =>
       c.applied

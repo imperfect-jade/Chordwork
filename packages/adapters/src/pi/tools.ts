@@ -19,11 +19,9 @@ export function workspaceTools(
   emit: (event: ToolEvent) => void,
   active: () => boolean,
 ): ToolDefinition[] {
-  const files = new Map(workspace.files);
-  const { directory, check } = workspace;
+  const { check } = workspace;
   const invoke: Invoke = async (id, action, signal, run, name) => {
-    const file =
-      name && name.length <= 4096 && (directory || files.has(name)) ? { file: name } : {};
+    const file = name && name.length <= 4096 ? { file: name } : {};
     function report(state: ToolEvent['state']) {
       emit({ type: 'tool', id, action, state, ...file });
     }
@@ -48,8 +46,8 @@ export function workspaceTools(
   };
 
   function open(name: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
-    const file = directory ? directory.open(name, mode) : files.get(name);
-    if (!file || (mode !== 'read' && !file.replace)) throw new ChatError(403, 'Access denied');
+    const file = workspace.open(name, mode);
+    if (mode !== 'read' && !file.replace) throw new ChatError(403, 'Access denied');
     return file;
   }
 
@@ -104,10 +102,10 @@ export function workspaceTools(
       ),
   };
   const tools: ToolDefinition[] = [
-    ...directoryTools(cwd, directory, files, invoke),
+    ...directoryTools(cwd, workspace, invoke),
     defineTool(scopedRead),
   ];
-  if (directory?.editable || [...files.values()].some((file) => file.replace)) {
+  if (workspace.editable) {
     const edit = createEditToolDefinition(cwd);
     const scopedEdit: typeof edit = {
       ...edit,
@@ -152,9 +150,8 @@ export function workspaceTools(
     const scopedWrite: typeof write = {
       ...write,
       executionMode: 'sequential',
-      description: directory
-        ? 'Create a UTF-8 file in an existing authorized directory, or rewrite an existing file after read. Use a project-relative path.'
-        : 'Rewrite a selected editable file. No new files.',
+      description:
+        'Create a UTF-8 file in an existing project directory, or rewrite an existing file after read. Use a project-relative path.',
       execute: (id, args, signal, update, ctx) =>
         invoke(
           id,

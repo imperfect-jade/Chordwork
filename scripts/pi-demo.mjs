@@ -21,21 +21,26 @@ try {
     connection: mock.config,
     maxRequests: replies.length,
     workspace: {
-      files: new Map([
-        [
-          name,
-          {
-            read: async () => copy,
-            async replace(change, signal) {
-              signal.throwIfAborted();
-              if (change.before !== copy) return 'conflict';
-              if (change.after !== after) return 'denied';
-              copy = change.after;
-              return 'applied';
-            },
+      editable: true,
+      async list() {
+        return { entries: [{ path: name, directory: false }], skipped: 0 };
+      },
+      searchTarget() {
+        throw new Error('Search not used in this demo');
+      },
+      open(path) {
+        if (path !== name) throw new Error('Unknown demo file');
+        return {
+          read: async () => copy,
+          async replace(change, signal) {
+            signal.throwIfAborted();
+            if (change.before !== copy) return 'conflict';
+            if (change.after !== after) return 'denied';
+            copy = change.after;
+            return 'applied';
           },
-        ],
-      ]),
+        };
+      },
       async check() {
         const fresh = JSON.parse(copy);
         return JSON.stringify({ fresh, existing: { ...fresh, ...oldSave } });

@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stripVTControlCharacters } from 'node:util';
 import type { ChatClient, ChatIndex, History, Project, Turn } from '@chordwork/client';
-import { fileCommand, fileSummary, selectFiles, sendOptions } from './files.js';
+import { fileCommand, fileSummary } from './files.js';
 import {
   chatPermission,
   describe,
@@ -20,7 +20,8 @@ export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
     console.log(clean(`\n你  ${turn.input}\nPi  ${turn.answer}`));
-    if (turn.files || turn.recoveries?.length) console.log(clean(fileSummary(turn)));
+    if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
+      console.log(clean(fileSummary(turn)));
     if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
     if (turn.omitted) console.log(`本轮未传入较早的 ${turn.omitted} 轮对话`);
   }
@@ -49,7 +50,6 @@ export async function exchange(
   json: boolean,
   signal?: AbortSignal,
   projectId?: string | null,
-  access?: ReturnType<typeof sendOptions>['access'],
   preset?: string,
   requests?: string,
   shownMode?: string,
@@ -65,7 +65,6 @@ export async function exchange(
     throw new Error('请先使用 models 查看可用连接，选择模型或恢复原连接');
   const chatId = chat?.id ?? crypto.randomUUID();
   const project = chat?.projectId ?? projectId ?? undefined;
-  if (access && chat?.workflow) throw new Error('工作流讨论不支持文件授权');
   if (preset && (chat || !project))
     throw new Error('--permission 仅用于新项目会话，已有会话请用 permission 命令');
   const initialPermission = preset ? parsePermission(preset) : undefined;
@@ -86,15 +85,7 @@ export async function exchange(
     projectId: project,
     permission,
     initialPermission,
-    files: access
-      ? await selectFiles(client, project, access)
-      : requests
-        ? {
-            entries: [],
-            directory: { path: '', editable: permission === 'workspace-write' },
-            maxRequests: Number(requests),
-          }
-        : undefined,
+    maxRequests: requests ? Number(requests) : undefined,
     version: chat?.version ?? 0,
   };
   let printed = '';
@@ -125,7 +116,7 @@ export async function exchange(
       if (turn.status !== 'running') {
         if (!json) {
           console.log();
-          if (turn.files) console.log(clean(fileSummary(turn)));
+          if (turn.tools?.length || turn.changes?.length) console.log(clean(fileSummary(turn)));
           if (turn.omitted) console.error(`本轮未传入较早的 ${turn.omitted} 轮对话`);
           if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
         }
@@ -145,7 +136,6 @@ export async function interactive(client: ChatClient, initial: string) {
   let project: Project | undefined;
   let workflow = '';
   let override: string | undefined;
-  let pendingFiles: ReturnType<typeof sendOptions>['access'];
   async function openChat(chatId: string) {
     const data = await client.history(chatId);
     project = data.chat.projectId ? await getProject(client, data.chat.projectId) : undefined;
@@ -168,20 +158,13 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
     console.log('文件恢复  /undo-turn 回合ID  /restore 回合ID  · 预览后可追加 --confirm 确认码');
-    console.log(
-      '仅下一条消息  /explore 次数 目录  /edit-dir 次数 目录  /nofiles 清除授权 · . 表示项目根目录',
-    );
     if (id !== 'new') await openChat(id);
     else printIndex(await client.index(), 'models');
     for (;;) {
-      const folder = pendingFiles?.directory;
-      const scope = folder
-        ? `${folder.editable ? '可写' : '只读'} ${folder.path || '.'} · 最多 ${pendingFiles?.maxRequests} 次`
-        : '';
       const label = [
         project?.name ?? '独立对话',
         workflow,
-        scope || (project && !workflow ? (override ?? project.defaultPermission) : ''),
+        project && !workflow ? (override ?? project.defaultPermission) : '',
         '你',
       ]
         .filter(Boolean)
@@ -190,9 +173,6 @@ export async function interactive(client: ChatClient, initial: string) {
       if (!line) continue;
       if (line === '/exit') break;
       try {
-        if (/^\/(new|project|move|workflow|model|open|explore|edit-dir|nofiles)(\s|$)/u.test(line))
-          pendingFiles = undefined;
-
         if (/^\/(permission|project-permission)(\s|$)/u.test(line)) {
           if (!project || workflow) throw new Error('请先进入普通项目对话');
           const [cmd, value] = line.split(/\s+/u);
@@ -208,16 +188,6 @@ export async function interactive(client: ChatClient, initial: string) {
             if (id !== 'new') await chatPermission(client, id, value);
             override = next;
           }
-          pendingFiles = undefined;
-        } else if (line === '/nofiles') console.log('已清除本轮范围限制，使用会话权限');
-        else if (/^\/(explore|edit-dir)(\s|$)/u.test(line)) {
-          if (!project || workflow) throw new Error('请先进入普通项目对话');
-          const args = /^\/(explore|edit-dir)\s+(\d+)\s+(.+)$/u.exec(line);
-          if (!args?.[2] || !args[3]) throw new Error('用法 /explore 10 src 或 /edit-dir 10 .');
-          pendingFiles = sendOptions([`--${args[1]}`, args[3], '--requests', args[2]]).access;
-          console.log(
-            '下一次发送允许模型读取该目录及子目录，包括隐藏文件和忽略项，可能多次计费。/nofiles 可取消。',
-          );
         } else if (line === '/services' || line === '/services --refresh') {
           const { showResources } = await import('./services.js');
           await showResources(client, line.endsWith('--refresh'));
@@ -286,8 +256,6 @@ export async function interactive(client: ChatClient, initial: string) {
           throw new Error('请检查命令参数');
         } else {
           active = new AbortController();
-          const access = pendingFiles;
-          pendingFiles = undefined;
           const turn = await exchange(
             client,
             id,
@@ -296,7 +264,6 @@ export async function interactive(client: ChatClient, initial: string) {
             false,
             active.signal,
             project?.id ?? null,
-            access,
             id === 'new' ? override : undefined,
             undefined,
             project && !workflow ? (override ?? project.defaultPermission) : undefined,

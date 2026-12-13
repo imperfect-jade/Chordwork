@@ -1,7 +1,7 @@
 import type { Listing, TextFile } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
-// Relative to the registered project, even when a turn is scoped to a subdirectory.
+// Relative to the registered project.
 export function isWorkspaceMetadata(path: string) {
   return /^\.(git|agents|codex|aws)(\/|$)/i.test(path);
 }
@@ -16,11 +16,6 @@ export interface FileEdit {
   after: string;
 }
 
-export interface WritableFiles {
-  read(path: string): TextFile;
-  save(path: string, text: string, version: string | null): TextFile;
-}
-
 /** Host-only location for Pi. The model receives authorized relative paths only. */
 export interface SearchTarget {
   root: string;
@@ -28,8 +23,10 @@ export interface SearchTarget {
 }
 
 /** Operations resolve under the authorized root, including at the point of write. */
-export interface DirectorySource extends WritableFiles {
-  path: string;
+export interface ProjectSource {
+  checkAvailable(): void;
+  read(path: string): TextFile;
+  save(path: string, text: string, version: string | null): TextFile;
   checkNew(path: string): void;
   list(path: string): Promise<Listing>;
   searchTarget(path: string, allowFile: boolean): SearchTarget;
@@ -39,10 +36,6 @@ export interface DirectorySource extends WritableFiles {
 export interface FileReplacement {
   before: string;
   after: string;
-}
-
-export interface ProjectSource extends WritableFiles {
-  forAgent(path: string): DirectorySource;
 }
 
 /** A single authorized snapshot. A failed or out-of-range read cannot authorize editing. */
@@ -55,14 +48,9 @@ export interface WorkspaceFile {
     signal: AbortSignal,
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
-export interface DirectoryWorkspace
-  extends Pick<DirectorySource, 'path' | 'list' | 'searchTarget'> {
+export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
-}
-export interface TaskWorkspace {
-  files: ReadonlyMap<string, WorkspaceFile>;
-  directory?: DirectoryWorkspace;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
 }

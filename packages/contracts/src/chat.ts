@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import {
-  fileAccessSchema,
-  fileChangeSchema,
-  fileRecoverySchema,
-  toolRecordSchema,
-} from './files.js';
+import { fileChangeSchema, fileRecoverySchema, toolRecordSchema } from './files.js';
 
 import { permissionSchema } from './projects.js';
 
@@ -13,6 +8,7 @@ z.config({ jitless: true });
 
 const id = z.uuid();
 const count = z.int().nonnegative();
+const maxRequests = z.int().min(1).max(12);
 const key = z.string().regex(/^[a-f0-9]{32}$/);
 export const modelSchema = z.object({
   key,
@@ -34,7 +30,7 @@ export const sendSchema = z.strictObject({
   modelKey: key,
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
-  files: fileAccessSchema.optional(),
+  maxRequests: maxRequests.optional(),
   input: z.string().trim().min(1).max(8000),
 });
 export const cancelSchema = z.strictObject({ chatId: id, id });
@@ -60,7 +56,7 @@ export const turnSchema = z.object({
   omitted: count,
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
-  files: fileAccessSchema.optional(),
+  maxRequests: maxRequests.optional(),
   tools: z.array(toolRecordSchema).optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),

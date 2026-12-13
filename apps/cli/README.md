@@ -39,11 +39,7 @@
 - `permission 对话ID none` 关闭此会话的文件访问。用 `permission 对话ID inherit` 恢复跟随。可选 `read-only` 或 `workspace-write`。
 - 交互终端用 `/permission` 查看权限，通过 `/permission read-only` 或 `/project-permission workspace-write` 调整。
 
-- `send new "找出渲染入口" --project 项目ID --explore . --requests 8` 允许在根目录及子目录中搜索和读取文件。
-- `send 对话ID "将默认阴影尺寸改到 1024" --edit-dir src --requests 10` 将本轮限制在 src 下，可直接修改和新建文件。父目录须已存在。
-- 交互模式可先输入 `/explore 8 .` 或 `/edit-dir 10 src`，再输入消息。`/nofiles` 清除单轮范围限制并恢复会话权限。切换项目、对话或模型也会清除单轮选择。
-
-目录与逐文件授权互斥。选择目录意味着模型可以请求该范围内未排除的文件名和内容。模型请求可能多次计费，次数范围为 1 到 12。
+普通项目对话按当前权限使用项目根目录。脚本可用 `send new "找出渲染入口" --project 项目ID --permission read-only --requests 8` 设置新会话为只读并限制请求次数。启用文件工具后默认每轮最多 10 次请求，`--requests` 支持 1 到 12。
 
 交互命令 `/files [目录]`、`/read 路径`、`/find 关键词` 只在本地列目录、查看文本、检索内容，不调用模型。路径相对项目根目录，用 `/` 分隔。脚本命令如下。
 
@@ -62,7 +58,7 @@
 
 对整轮撤销或历史恢复，先预览，再在同一条命令末尾加 `--confirm 预览确认码` 执行。脚本可重复使用 `--path 路径` 预览和确认指定文件。交互终端可用 `/undo-turn 回合ID` 或 `/restore 回合ID` 处理当前会话。历史消息和差异保留，可用 `/history` 查看恢复结果。
 
-例如 `send new "调低默认音量" --project 项目ID --read README.md --edit src/volume.ts --requests 6`。可重复传入 `--read` 或 `--edit`。在会话允许的范围内指定只读或可写文件，按发送时读取的版本生效，仅限本轮。必须指定最多允许几次模型请求，可能多次计费。用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
+用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 
 ## 独立对话
 

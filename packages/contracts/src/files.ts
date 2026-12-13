@@ -3,15 +3,6 @@ import { z } from 'zod';
 const path = z.string().min(1).max(4096);
 const projectId = z.uuid();
 export const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
-export const fileAccessSchema = z
-  .strictObject({
-    entries: z
-      .array(z.strictObject({ path, version: fileVersion, editable: z.boolean() }))
-      .default([]),
-    directory: z.strictObject({ path: z.string().max(4096), editable: z.boolean() }).optional(),
-    maxRequests: z.int().min(1).max(12),
-  })
-  .refine(({ entries, directory }) => (directory ? entries.length === 0 : entries.length > 0));
 // Legacy proposals contain text. Direct edits reference their durable before/after images.
 const changeBase = z.object({ path, version: fileVersion.nullable() });
 export const fileChangeSchema = z.union([
@@ -64,7 +55,6 @@ export const toolRecordSchema = z.object({
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
 });
-export type FileAccess = z.infer<typeof fileAccessSchema>;
 export type FileChange = z.infer<typeof fileChangeSchema>;
 const kind = z.enum(['path', 'text']);
 export const fileRequestSchema = z.discriminatedUnion('action', [

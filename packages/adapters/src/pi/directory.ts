@@ -1,10 +1,5 @@
 import { basename, resolve } from 'node:path';
-import {
-  ChatError,
-  type DirectoryWorkspace,
-  type ToolEvent,
-  type WorkspaceFile,
-} from '@chordwork/core';
+import type { TaskWorkspace, ToolEvent } from '@chordwork/core';
 import {
   createFindToolDefinition,
   createGrepToolDefinition,
@@ -28,18 +23,17 @@ const offset = Type.Optional(
 );
 export function directoryTools(
   cwd: string,
-  source: DirectoryWorkspace | undefined,
-  files: ReadonlyMap<string, WorkspaceFile>,
+  source: TaskWorkspace,
   invoke: Invoke,
 ): ToolDefinition[] {
   function folder(path?: string) {
-    return !path || path === '.' ? (source?.path ?? '') : path;
+    return !path || path === '.' ? '' : path;
   }
   const ls = createLsToolDefinition(cwd);
   const list = defineTool({
     ...ls,
     description:
-      'List the authorized folder or selected file IDs. Directory entries are relative to the listed folder. Use offset to continue.',
+      'List a project directory. Entries are relative to the listed folder. Use offset to continue.',
     parameters: Type.Object({ ...ls.parameters.properties, offset }),
     execute: (id, { path, offset = 0, limit }, signal, update, ctx) =>
       invoke(
@@ -48,15 +42,12 @@ export function directoryTools(
         signal,
         async (signal) => {
           const root = folder(path);
-          if (!source && root) throw new ChatError(403, 'Access denied');
           const dirs = new Set<string>();
-          const names = source
-            ? (await source.list(root)).entries.map((entry) => {
-                const name = basename(entry.path);
-                if (entry.directory) dirs.add(name);
-                return name;
-              })
-            : [...files.keys()];
+          const names = (await source.list(root)).entries.map((entry) => {
+            const name = basename(entry.path);
+            if (entry.directory) dirs.add(name);
+            return name;
+          });
           // Pi sorts after readdir. An offset needs the same order before slicing.
           if (offset) names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
           const tool = createLsToolDefinition(cwd, {
@@ -73,7 +64,6 @@ export function directoryTools(
         folder(path),
       ),
   });
-  if (!source) return [list];
   const find = createFindToolDefinition(cwd);
   const grep = createGrepToolDefinition(cwd);
   const scopedFind = defineTool({

@@ -17,8 +17,7 @@
 }
 .comparePath small,
 .fileDialog small,
-.fileTrace,
-.fileScope label {
+.fileTrace {
   color: var(--muted);
   font-size: 12px;
 }
@@ -45,8 +44,7 @@
 .fileTop h2,
 .fileBar strong,
 .fileList span,
-.fileCount,
-.fileScope span {
+.fileCount {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
@@ -83,8 +81,7 @@
   background: white;
   min-width: 0;
 }
-.fileDialog select,
-.fileScope select {
+.fileDialog select {
   font: inherit;
   color: inherit;
   border: 1px solid #dedee8;
@@ -218,11 +215,6 @@
   color: var(--accent);
   background: var(--pale);
 }
-.fileScope {
-  display: grid;
-  gap: 7px;
-  padding-bottom: 12px;
-}
 .composer > .row {
   justify-content: flex-start;
 }
@@ -232,42 +224,6 @@
 .composer .send {
   flex: none;
   margin-left: auto;
-}
-.directoryGrant {
-  display: flex;
-  gap: 10px;
-  padding: 14px 18px;
-  align-items: center;
-  border-top: 1px solid var(--line);
-  background: #faf9ff;
-}
-.directoryGrant > div {
-  flex: 1;
-  min-width: 0;
-}
-.directoryGrant strong {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-.directoryGrant :where(strong) span {
-  color: var(--accent);
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.directoryGrant small {
-  display: block;
-  margin-top: 3px;
-}
-.fileScope > div {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  max-height: 105px;
-  overflow: auto;
 }
 .changeStrip {
   display: flex;
@@ -293,7 +249,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fileScope button,
 .markdown .reviewFile {
   background: var(--pale);
   color: #574cb4;
@@ -301,18 +256,6 @@
   font-size: 13px;
   overflow-wrap: anywhere;
   margin: 0;
-}
-.fileScope button {
-  max-width: min(320px, 100%);
-  white-space: nowrap;
-  padding: 3px 9px;
-}
-.fileScope svg {
-  width: 14px;
-}
-.fileScope select {
-  margin: 0 5px;
-  padding: 1px 4px;
 }
 .fileTrace {
   margin-bottom: 10px;
@@ -329,22 +272,10 @@
   margin-bottom: 7px;
   text-align: left;
 }
-.fileScope button:hover,
 .markdown .reviewFile:hover {
   background: #e2defa;
 }
 @media (max-width: 760px) {
-  .directoryGrant {
-    padding: 10px;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .directoryGrant > div {
-    flex-basis: 100%;
-  }
-  .directoryGrant button {
-    flex: 1;
-  }
   .sheet.fileDialog {
     width: 100vw;
     height: 100dvh;

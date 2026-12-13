@@ -42,7 +42,6 @@ export type {
   ConnectionInput,
   CreateProject,
   Discussion,
-  FileAccess,
   FileChange,
   FileEntry,
   FileRecovery,
