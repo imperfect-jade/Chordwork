@@ -8,10 +8,11 @@ import type {
   History,
   ProjectRecord,
   ProjectStore,
+  SavedContext,
   Turn,
 } from '@chordwork/core';
 
-// Each row holds one versioned application record. No Pi state, credentials or raw provider errors.
+// Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
 
@@ -26,9 +27,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
+        CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
         CREATE INDEX IF NOT EXISTS file_edits_path ON file_edits(path);
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
+        UPDATE turns SET data=json_set(data,'$.compaction.state','failed') WHERE json_extract(data,'$.compaction.state')='started';
         UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;`);
       const interrupted = this.db
@@ -83,8 +86,10 @@ export class ChatStore implements ConversationStore, ProjectStore {
       this.updateProject(project);
       if (!reset) return;
       for (const chat of this.list()) {
-        if (chat.projectId === project.id)
+        if (chat.projectId === project.id) {
           this.updateChat({ ...chat, permission: undefined, contextStart: chat.version });
+          this.db.prepare('DELETE FROM context_checkpoints WHERE chat=?').run(chat.id);
+        }
       }
     });
   }
@@ -126,6 +131,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
 
   findTurn(id: string): Turn | undefined {
     const row = this.db.prepare('SELECT data FROM turns WHERE id=?').get(id);
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+
+  context(id: string): SavedContext | undefined {
+    const row = this.db.prepare('SELECT data FROM context_checkpoints WHERE chat=?').get(id);
     return row ? JSON.parse(String(row.data)) : undefined;
   }
 
@@ -200,7 +210,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     });
   }
 
-  save(chat: Chat, turn: Turn, edit?: FileEdit) {
+  save(chat: Chat, turn: Turn, edit?: FileEdit, context?: SavedContext) {
     this.transaction(() => {
       this.db
         .prepare(
@@ -212,6 +222,12 @@ export class ChatStore implements ConversationStore, ProjectStore {
           'INSERT INTO turns VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
         )
         .run(turn.id, chat.id, chat.version, JSON.stringify(turn));
+      if (context)
+        this.db
+          .prepare(
+            'INSERT INTO context_checkpoints VALUES(?,?) ON CONFLICT(chat) DO UPDATE SET data=excluded.data',
+          )
+          .run(chat.id, JSON.stringify(context));
       if (edit && !turn.changes?.some((change) => change.path === edit.path))
         this.db.prepare('DELETE FROM file_edits WHERE turn=? AND path=?').run(turn.id, edit.path);
       else if (edit)

@@ -72,7 +72,7 @@ const Message = memo(function Message({
               </div>
             </details>
           ) : null}
-          {turn.omitted > 0 && <small>本轮省略了较早的 {turn.omitted} 轮历史</small>}
+          {turn.omitted > 0 && <small>本轮有 {turn.omitted} 轮历史未纳入模型上下文</small>}
           <Markdown
             remarkPlugins={[gfm]}
             skipHtml
@@ -127,7 +127,16 @@ const Message = memo(function Message({
               {recovery.error && <div>{recovery.error}</div>}
             </details>
           ))}
-          {status && (
+          {turn.compaction && (
+            <small className="status" role="status">
+              {turn.compaction.state === 'started'
+                ? '正在压缩上下文…'
+                : turn.compaction.state === 'completed'
+                  ? '已压缩上下文，聊天历史仍可查看'
+                  : '上下文压缩未完成，聊天历史已保留'}
+            </small>
+          )}
+          {status && !(turn.status === 'running' && turn.compaction?.state === 'started') && (
             <small className={turn.status === 'failed' ? 'error' : 'status'}>
               {status}
               {turn.status === 'running' ? '…' : ''}

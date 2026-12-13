@@ -2,24 +2,31 @@ import type { Chat, ChatEvent, History, ModelInfo, SendInput, Turn } from '@chor
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
-import type { AgentSession } from './runtime.js';
+import type { AgentSession, ContextCheckpoint, ContextTurn } from './runtime.js';
 import type { FileEdit, ProjectSource } from './workspace.js';
 
 export type { Chat, History, Turn };
+
+export interface SavedContext extends ContextCheckpoint {
+  contextStart: number;
+  workspaceAccess: boolean;
+}
 
 export interface ConversationStore {
   findProject(id: string): ProjectRecord | undefined;
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
-  save(chat: Chat, turn: Turn, edit?: FileEdit): void;
+  context(id: string): SavedContext | undefined;
+  save(chat: Chat, turn: Turn, edit?: FileEdit, context?: SavedContext): void;
 }
 
 type Open = (
   key: string,
-  history: Turn[],
+  history: ContextTurn[],
   discussion: boolean,
-  task?: FileTask,
+  task: FileTask | undefined,
+  context: { sequence: number; checkpoint: ContextCheckpoint | undefined },
 ) => Promise<AgentSession>;
 interface Job {
   chat: Chat;
@@ -30,23 +37,28 @@ interface Job {
   done?: Promise<void>;
 }
 
-function selectContext(turns: Turn[], contextStart = 0) {
-  const completed = turns.slice(contextStart).filter((t) => t.status === 'completed');
-  let remaining = 16000;
-  let start = completed.length;
-  while (start > 0) {
-    const t = completed[start - 1];
-    if (!t) break;
-    remaining -= t.input.length + t.answer.length + 32;
-    if (remaining < 0) break;
-    start--;
-  }
-  return {
-    history: completed.slice(start),
-    omitted:
-      start + turns.slice(0, contextStart).filter((turn) => turn.status === 'completed').length,
-  };
+function selectContext(
+  turns: Turn[],
+  contextStart: number,
+  workspaceAccess: boolean,
+  checkpoint: ContextCheckpoint | undefined,
+) {
+  const history: ContextTurn[] = [];
+  let omitted = 0;
+  turns.forEach((turn, index) => {
+    if (turn.status !== 'completed') return;
+    const sequence = index + 1;
+    if (sequence <= contextStart || (!workspaceAccess && hasFileAccess(turn.permission))) {
+      omitted++;
+    } else if (!checkpoint || sequence >= checkpoint.keepFrom) {
+      history.push({ input: turn.input, answer: turn.answer, sequence });
+    }
+  });
+  return { history, omitted };
 }
+
+const hasFileAccess = (permission: Turn['permission']) =>
+  permission === 'read-only' || permission === 'workspace-write';
 
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
@@ -109,10 +121,21 @@ export class Conversations {
       if (input.permission !== (permission ?? project.defaultPermission))
         throw new ChatError(409, '权限已变化，请刷新并核对后发送');
     }
-    const useFiles = !!input.permission && input.permission !== 'none';
+    const useFiles = hasFileAccess(input.permission);
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
-    const { history, omitted } = selectContext(saved?.turns ?? [], saved?.chat.contextStart);
+    const contextStart = saved?.chat.contextStart ?? 0;
+    const persisted = this.store.context(chatId);
+    const checkpoint =
+      persisted?.contextStart === contextStart && persisted.workspaceAccess === useFiles
+        ? persisted
+        : undefined;
+    const { history, omitted } = selectContext(
+      saved?.turns ?? [],
+      contextStart,
+      useFiles,
+      checkpoint,
+    );
     const created = Date.now();
     const chat: Chat = {
       id: chatId,
@@ -161,32 +184,47 @@ export class Conversations {
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
-    job.done = this.execute(job, history, task);
+    job.done = this.execute(job, history, checkpoint, task);
     return turn;
   }
 
-  private publish(job: Job) {
-    this.store.save(job.chat, job.turn);
+  private publish(job: Job, context?: SavedContext) {
+    this.store.save(job.chat, job.turn, undefined, context);
     this.emit({ type: 'turn', chat: job.chat, turn: job.turn });
   }
 
-  private async execute(job: Job, history: Turn[], task?: FileTask) {
+  private async execute(
+    job: Job,
+    history: ContextTurn[],
+    checkpoint: ContextCheckpoint | undefined,
+    task?: FileTask,
+  ) {
     const { chat, turn } = job;
+    const sequence = chat.version;
+    let compacted: ContextCheckpoint | undefined;
     const timer = setTimeout(() => this.stop(job, 'timeout'), 120000);
     try {
-      job.session = await this.open(chat.model.key, history, !!chat.workflow, task);
+      job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
+        sequence,
+        checkpoint,
+      });
       if (job.stopped) return;
       const result = await job.session.run(turn.input, (event) => {
         if (job.stopped) return;
+        if (event.type === 'context-checkpoint') {
+          compacted = event.checkpoint;
+          return;
+        }
         if (event.type === 'text') turn.answer += event.delta;
         else if (event.type === 'usage') {
-          const { input, output, cacheRead, cacheWrite } = event;
-          turn.usage = {
-            input: input + (turn.usage?.input ?? 0),
-            output: output + (turn.usage?.output ?? 0),
-            cacheRead: cacheRead + (turn.usage?.cacheRead ?? 0),
-            cacheWrite: cacheWrite + (turn.usage?.cacheWrite ?? 0),
-          };
+          turn.usage = addUsage(event, turn.usage);
+          if (event.purpose === 'compaction' && turn.compaction)
+            turn.compaction.usage = addUsage(event, turn.compaction.usage);
+        } else if (event.type === 'compaction') {
+          turn.compaction ??= { state: event.state, requests: 0, usage: null };
+          turn.compaction.state = event.state;
+        } else if (event.type === 'request' && event.purpose === 'compaction' && turn.compaction) {
+          turn.compaction.requests++;
         } else if (event.type === 'tool' && event.state !== 'started') {
           turn.tools ??= [];
           turn.tools.push({ action: event.action, state: event.state, file: event.file });
@@ -215,11 +253,19 @@ export class Conversations {
         turn.status = job.stopped === 'timeout' ? 'failed' : 'cancelled';
         turn.error = job.stopped === 'timeout' ? '模型响应超时' : null;
       }
+      if (turn.compaction?.state === 'started') turn.compaction.state = 'failed';
       chat.running = false;
       chat.updated = Date.now();
       this.jobs.delete(chat.id);
-      this.publish(job);
-      await job.session?.close();
+      try {
+        const context =
+          compacted && !job.stopped && (turn.status === 'completed' || compacted.through < sequence)
+            ? { ...compacted, contextStart: chat.contextStart ?? 0, workspaceAccess: !!task }
+            : undefined;
+        this.publish(job, context);
+      } finally {
+        await job.session?.close();
+      }
     }
   }
 
@@ -249,4 +295,15 @@ export class Conversations {
       }),
     );
   }
+}
+
+type Usage = NonNullable<Turn['usage']>;
+
+function addUsage(usage: Usage, total: Usage | null): Usage {
+  return {
+    input: usage.input + (total?.input ?? 0),
+    output: usage.output + (total?.output ?? 0),
+    cacheRead: usage.cacheRead + (total?.cacheRead ?? 0),
+    cacheWrite: usage.cacheWrite + (total?.cacheWrite ?? 0),
+  };
 }

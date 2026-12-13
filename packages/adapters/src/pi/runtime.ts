@@ -1,13 +1,16 @@
 import type {
   AgentRuntime,
   AgentSession,
+  ContextCheckpoint,
   RuntimeEvent,
   SessionOptions,
   TurnResult,
 } from '@chordwork/core';
 import type { Usage } from '@earendil-works/pi-ai';
 import {
+  compact,
   createAgentSession,
+  DEFAULT_COMPACTION_SETTINGS,
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
@@ -27,12 +30,15 @@ export function createPiRuntime(connection: PiConnection): AgentRuntime {
 }
 
 async function open(config: PiConnection, options: SessionOptions): Promise<AgentSession> {
-  const { instructions, context, budget } = options;
+  const { instructions, context, budget, compactionBudget, checkpoint, sequence } = options;
   if (!instructions.trim()) throw new Error('Instructions required');
   let current: Turn | undefined;
   let pending: Promise<TurnResult> | undefined;
   let closed = false;
-  const connection = await connect(config, () => current?.reserve(budget) ?? false);
+  const connection = await connect(
+    config,
+    () => current?.reserve(budget, compactionBudget) ?? false,
+  );
   // Keep host paths out of the session. Only scoped tools receive resolved search targets.
   const cwd = '/chordwork';
   const customTools = options.workspace
@@ -44,10 +50,30 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       )
     : [];
   const sessionManager = SessionManager.inMemory(cwd);
+  const userSequences = new Map<string, number>();
+  let firstUserId: string | undefined;
+  let restoredAt: number | undefined;
+  function restoreCheckpoint() {
+    if (!checkpoint || restoredAt !== undefined) return;
+    const id = sessionManager.appendCompaction(
+      checkpoint.summary,
+      firstUserId ?? null,
+      checkpoint.tokensBefore,
+    );
+    const entry = sessionManager.getEntry(id);
+    if (!entry) throw new Error('Missing restored compaction entry');
+    restoredAt = Date.parse(entry.timestamp);
+  }
+
   // Rebuild text roles only. Do not re-execute tools, restore failed turns or charge old usage.
-  for (const { input, answer } of options.history ?? []) {
-    const timestamp = Date.now();
-    sessionManager.appendMessage({ role: 'user', content: input, timestamp });
+  for (const { input, answer, sequence: historicalSequence } of options.history ?? []) {
+    if (checkpoint && historicalSequence !== undefined && historicalSequence > checkpoint.through)
+      restoreCheckpoint();
+    // Pi compares assistant message times with the restored marker to ignore stale usage.
+    const timestamp = Math.max(Date.now(), (restoredAt ?? 0) + 1);
+    const userId = sessionManager.appendMessage({ role: 'user', content: input, timestamp });
+    firstUserId ??= userId;
+    if (historicalSequence !== undefined) userSequences.set(userId, historicalSequence);
     const { api, provider, id: model } = connection.model;
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     sessionManager.appendMessage({
@@ -61,21 +87,84 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
     });
   }
+  restoreCheckpoint();
   if (context) sessionManager.appendCustomMessageEntry('authorized-context', context, false);
+  const compaction =
+    config.compaction ??
+    (sequence === undefined
+      ? undefined
+      : {
+          reserveTokens: Math.min(
+            DEFAULT_COMPACTION_SETTINGS.reserveTokens,
+            Math.floor(config.contextWindow / 4),
+          ),
+          keepRecentTokens: Math.min(
+            DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
+            Math.floor(config.contextWindow / 2),
+          ),
+        });
+  const settingsManager = SettingsManager.inMemory({
+    cacheWarming: 'off',
+    retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },
+    compaction: compaction ? { enabled: true, ...compaction } : { enabled: false },
+  });
+  const resourceLoader = resources(
+    instructions,
+    sequence === undefined
+      ? undefined
+      : async ({ preparation, signal }) => {
+          const remaining = (compactionBudget ?? budget).remaining;
+          if (remaining === 0) {
+            current?.failCompaction('budget');
+            return { cancel: true };
+          }
+          if (
+            remaining > 1 ||
+            !preparation.isSplitTurn ||
+            !preparation.turnPrefixMessages.length ||
+            !preparation.messagesToSummarize.length
+          )
+            return;
+          // Pi normally makes two requests for a split turn. Use its one-summary path when only one fits.
+          try {
+            const result = await compact(
+              {
+                ...preparation,
+                isSplitTurn: false,
+                messagesToSummarize: [
+                  ...preparation.messagesToSummarize,
+                  ...preparation.turnPrefixMessages,
+                ],
+                turnPrefixMessages: [],
+              },
+              connection.model,
+              config.apiKey,
+              undefined,
+              undefined,
+              signal,
+              'off',
+              (model, context, options) =>
+                connection.modelRuntime.streamSimple(model, context, options),
+              undefined,
+              settingsManager.getRetrySettings(),
+            );
+            return { compaction: result };
+          } catch {
+            current?.failCompaction('compaction');
+            return { cancel: true };
+          }
+        },
+  );
   const { session } = await createAgentSession({
     ...connection,
     cwd,
     agentDir: cwd,
     sessionManager,
     thinkingLevel: 'off',
-    resourceLoader: resources(instructions),
+    resourceLoader,
     tools: customTools.map((tool) => tool.name),
     customTools,
-    settingsManager: SettingsManager.inMemory({
-      cacheWarming: 'off',
-      retry: { enabled: false, maxRetries: 0, provider: { maxRetries: 0 } },
-      compaction: config.compaction ? { enabled: true, ...config.compaction } : { enabled: false },
-    }),
+    settingsManager,
   });
   const unsubscribe = session.subscribe((event) => {
     if (!current) return;
@@ -88,6 +177,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join('');
+      current.finishedReply = message.stopReason === 'stop';
       if (message.stopReason === 'length') current.failure = 'truncated';
       if (message.stopReason === 'error' || message.stopReason === 'aborted')
         current.failure ??= 'provider';
@@ -96,9 +186,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       current.emit({ type: 'compaction', state: 'started' });
     } else if (event.type === 'compaction_end') {
       current.compacting = false;
-      if (!event.result) current.failure ??= 'compaction';
+      if (!event.result) current.failCompaction('compaction');
       if (event.result?.usage) current.usage(event.result.usage, 'compaction');
       current.emit({ type: 'compaction', state: event.result ? 'completed' : 'failed' });
+      if (event.result && sequence !== undefined) {
+        const checkpoint = captureCheckpoint(sessionManager, userSequences, sequence, event.result);
+        current.emit({ type: 'context-checkpoint', checkpoint });
+      }
     }
   });
 
@@ -121,7 +215,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         .catch(() => {
           turn.failure ??= 'provider';
         })
-        .then(() => turn.result())
+        .then(() => turn.result(sequence !== undefined))
         .finally(() => {
           session.clearQueue();
           current = undefined;
@@ -146,21 +240,52 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   };
 }
 
+function captureCheckpoint(
+  manager: SessionManager,
+  userSequences: ReadonlyMap<string, number>,
+  sequence: number,
+  result: { summary: string; firstKeptEntryId: string; tokensBefore: number },
+): ContextCheckpoint {
+  const { summary, firstKeptEntryId, tokensBefore } = result;
+  const branch = manager.getBranch();
+  const cutoff = branch.findIndex((entry) => entry.id === firstKeptEntryId);
+  let keepFrom: number | undefined;
+  let through = sequence - 1;
+  // A cut within a tool exchange keeps its enclosing user turn for text-only restoration.
+  for (const [index, entry] of branch.entries()) {
+    if (entry.type !== 'message' || entry.message.role !== 'user') continue;
+    const turn = userSequences.get(entry.id) ?? sequence;
+    if (index <= cutoff || keepFrom === undefined) keepFrom = turn;
+    through = Math.max(through, turn);
+  }
+  return { summary, tokensBefore, keepFrom: keepFrom ?? sequence, through };
+}
+
 class Turn {
   cancelled = false;
   compacting = false;
+  compactionFailed = false;
+  finishedReply = false;
   answer: string | undefined;
   failure: Extract<TurnResult, { status: 'failed' }>['reason'] | undefined;
   constructor(readonly emit: (event: RuntimeEvent) => void) {}
 
-  reserve(budget: SessionOptions['budget']) {
+  reserve(budget: SessionOptions['budget'], compactionBudget: SessionOptions['compactionBudget']) {
     if (this.cancelled || this.failure) return false;
-    if (!budget.reserve()) {
-      this.failure = 'budget';
+    const allowance = (this.compacting && compactionBudget) || budget;
+    if (!allowance.reserve()) {
+      if (this.compacting) this.failCompaction('budget');
+      else this.failure = 'budget';
       return false;
     }
     this.emit({ type: 'request', purpose: this.compacting ? 'compaction' : 'chat' });
     return !this.cancelled;
+  }
+
+  failCompaction(reason: 'budget' | 'compaction') {
+    if (this.failure) return;
+    this.compactionFailed = true;
+    this.failure = reason;
   }
 
   usage({ input, output, cacheRead, cacheWrite }: Usage, purpose: 'chat' | 'compaction') {
@@ -168,9 +293,9 @@ class Turn {
       this.emit({ type: 'usage', purpose, input, output, cacheRead, cacheWrite });
   }
 
-  result(): TurnResult {
+  result(managed: boolean): TurnResult {
     if (this.cancelled) return { status: 'cancelled' };
-    if (this.failure || !this.answer)
+    if (!this.answer || (this.failure && !(managed && this.finishedReply && this.compactionFailed)))
       return { status: 'failed', reason: this.failure ?? 'provider' };
     return { status: 'completed', text: this.answer };
   }

@@ -104,7 +104,7 @@ export class ChatApi {
     }
     this.engine = new Conversations(
       this.store,
-      async (key, history, discussion, task) => {
+      async (key, history, discussion, task, continuity) => {
         const selected = this.services.resolve(key);
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
@@ -113,6 +113,7 @@ export class ChatApi {
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
+          continuity,
         });
       },
       (e) => this.broadcast(e),
@@ -139,6 +140,7 @@ export class ChatApi {
   private broadcast(event: ChatEvent) {
     const line = `${JSON.stringify(event)}\n`;
     for (const stream of this.streams) {
+      if (stream.destroyed || stream.writableEnded) continue;
       if (stream.writableLength > 1024 * 1024) stream.destroy();
       else stream.write(line);
     }
@@ -335,8 +337,8 @@ export class ChatApi {
 
   async close() {
     this.folderSelection?.abort();
-    for (const stream of this.streams) stream.end();
     await this.engine.close();
+    for (const stream of this.streams) stream.end();
     this.store.close();
   }
 }

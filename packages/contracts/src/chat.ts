@@ -9,6 +9,7 @@ z.config({ jitless: true });
 const id = z.uuid();
 const count = z.int().nonnegative();
 const maxRequests = z.int().min(1).max(12);
+const usage = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
 const key = z.string().regex(/^[a-f0-9]{32}$/);
 export const modelSchema = z.object({
   key,
@@ -65,7 +66,14 @@ export const turnSchema = z.object({
   recoveries: z.array(fileRecoverySchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
   error: z.string().nullable(),
-  usage: z.object({ input: count, output: count, cacheRead: count, cacheWrite: count }).nullable(),
+  usage: usage.nullable(),
+  compaction: z
+    .object({
+      state: z.enum(['started', 'completed', 'failed']),
+      requests: count,
+      usage: usage.nullable(),
+    })
+    .optional(),
 });
 export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
 export const indexSchema = z.object({ chats: z.array(chatSchema), models: z.array(modelSchema) });

@@ -631,7 +631,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             )}
           </dl>
           <p>
-            对话保存在本机。发送时，输入和近期成功的对话会传给所选模型，可能产生费用。
+            对话保存在本机。所选模型会收到本轮输入和会话上下文。长对话会自动生成接续摘要，可能产生额外费用。
             {project &&
               !discussion &&
               '模型可读取授权范围内的隐藏文件和忽略项。可写时直接修改文件，之后可查看差异和撤销。'}

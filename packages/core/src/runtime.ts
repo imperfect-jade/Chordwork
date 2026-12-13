@@ -1,12 +1,28 @@
 import type { TaskWorkspace, ToolEvent } from './workspace.js';
 
+export interface ContextCheckpoint {
+  summary: string;
+  keepFrom: number;
+  through: number;
+  tokensBefore: number;
+}
+
+export interface ContextTurn {
+  input: string;
+  answer: string;
+  sequence?: number;
+}
+
 // Only the host may construct a session. This interface is never an HTTP payload.
 export interface SessionOptions {
   instructions: string;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
-  history?: readonly { input: string; answer: string }[];
+  history?: readonly ContextTurn[];
+  checkpoint?: ContextCheckpoint;
+  sequence?: number;
   budget: RequestBudget;
+  compactionBudget?: RequestBudget;
   workspace?: TaskWorkspace;
 }
 
@@ -22,7 +38,8 @@ export type RuntimeEvent =
       cacheRead: number;
       cacheWrite: number;
     }
-  | { type: 'compaction'; state: 'started' | 'completed' | 'failed' };
+  | { type: 'compaction'; state: 'started' | 'completed' | 'failed' }
+  | { type: 'context-checkpoint'; checkpoint: ContextCheckpoint };
 
 export type TurnResult =
   | { status: 'completed'; text: string }

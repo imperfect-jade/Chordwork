@@ -52,17 +52,21 @@
 
 ## 上下文压缩
 
-[Pi 压缩文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md)和[设置参考](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md)说明，Pi Coding Agent 默认启用压缩。按 2026-12-12 查阅的上游版本，以下公式决定何时触发压缩。
+[Pi 1.10.0 压缩文档](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/compaction.md)和[设置参考](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/settings.md)说明，Pi Coding Agent 默认启用压缩。以下公式决定何时触发压缩。
 
 ```text
 contextTokens > contextWindow - reserveTokens
 ```
 
-默认 reserveTokens 为 16,384，keepRecentTokens 为 20,000。前者控制触发时机，后者是近期原文的保留目标。具体切分受消息边界影响。以窗口 128,000 为例，估算占用超过 111,616 时满足触发条件。嵌入前按选定 SDK 版本、模型和应用配置复核，不给所有模型写死百分比。
+Pi 的 `reserveTokens` 默认 16,384，`keepRecentTokens` 默认 20,000。Chordwork 将两者分别限制在配置窗口的四分之一和二分之一，给小窗口留出足够空间。32,768 窗口下，超过 24,576 时满足常规触发条件，近期保留目标为 16,384。128,000 窗口沿用 Pi 默认参数。具体切分由 Pi 根据消息和工具调用边界决定。
 
-1. 内置 Pi 会话优先使用 SDK 的压缩机制。由运行时把较早对话与已有摘要整理为新摘要，保留近期原文。[SDK 会话事件](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)用于同步状态。摘要只供对应会话接续，不能更新用户画像、项目规则或其他节点。
+单 Agent 已接入这条路径。SQLite 在回合归档时保存最新有效摘要和其对应的回合位置。重启后通过 `SessionManager.appendCompaction` 恢复摘要，并用近期成功回合重建文本上下文。Pi 切在工具回合内部时，跨回合接续会保留该轮完整的用户输入和最终文本。原始工具输出和未公开思考留在内存运行态，文件变更仍以已记录的审查和撤销信息为准。历史 API 只返回公开对话和压缩状态。
+
+纯文本最多允许一次摘要请求。Pi 切在回合内部时可能分别摘要较早历史和当前轮前半段。如果本轮只剩一次摘要额度，宿主通过 `session_before_compact` 把两段交给 Pi 的单次摘要路径，沿用 Pi 的截断位置和摘要器。额度用尽时在发出 HTTP 请求前停止。文件访问范围变化后按新的授权选取历史，同一目录移动保留摘要，换绑到另一目录时从新的上下文起点开始。
+
+1. 内置 Pi 会话优先使用 SDK 的压缩机制。由运行时把较早对话与已有摘要整理为新摘要，保留近期原文。[SDK 会话事件](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/sdk.md)用于同步状态。摘要只供对应会话接续，不能更新用户画像、项目规则或其他节点。
 2. 应用优先控制输入，长日志只带引用和必要片段。重建会话时重新核对目标、约束、未完成事项、当前版本和权限。待审批操作以服务端记录为准。无权限的旧摘要不得带入新会话。
-3. 摘要与可能的重试均可能产生模型费用。M0 先验证可预留和计量，再开启真实自动压缩。严格预算下若无法预先限制隐式调用，关闭该自动路径并受控触发。额度不足时减少可选输入，仍无法继续就保存进度并说明原因，禁止反复重试。
+3. 摘要会发出模型请求，可能产生额外费用。应用记录摘要调用次数和收到的 Token 用量，关闭自动重试。当前用回环模拟模型验证阈值、预算、跨进程接续和权限隔离，真实供应商的价格和用量完整性取决于连接。
 4. 外部 Harness 管理自己的上下文。适配器按实际能力报告用量与压缩状态，避免对同一段历史重复压缩。断线后以已确认的完成记录恢复。压缩失败不删除旧记录，不推断工具已成功执行。
 
 ## 派发和接续

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -37,6 +37,23 @@ async function serve(path = ':memory:') {
 async function setupModel(client, mock) {
   const { baseUrl, model, apiKey } = mock.config;
   return client.configure({ baseUrl, model, apiKey });
+}
+
+async function setupSmallWindow(client, mock, previous) {
+  const { baseUrl, model, apiKey, contextWindow, maxTokens } = mock.config;
+  await client.saveService({
+    previous: previous && { id: previous.id, revision: previous.revision },
+    label: '长对话测试',
+    baseUrl,
+    models: [model],
+    apiKey,
+    billing: 'metered',
+    contextWindow,
+    maxTokens,
+    tokenField: 'auto',
+    remember: false,
+  });
+  return (await client.index()).models[0];
 }
 
 function message(model, chatId = crypto.randomUUID(), version = 0) {
@@ -114,6 +131,209 @@ test('web and CLI stream the same turn, restart restores message roles without c
     ['user', 'assistant', 'user'],
   );
   assert.match(JSON.stringify(messages), /你好，测试多轮.*一二三.*继续/);
+});
+
+test('T60 native compaction resumes with the private summary and recent turns after restart', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-compact-'));
+  const file = join(root, 'chat.sqlite');
+  const mock = await modelServer((_, i) =>
+    i === 8
+      ? { status: 503 }
+      : {
+          input: i === 4 || i === 7 ? 6500 : 400,
+          parts: [i === 5 ? 'private-summary-marker' : `reply-${i}`],
+        },
+  );
+  let service = await serve(file);
+  t.after(async () => {
+    mock.close();
+    await service.close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  const model = await setupSmallWindow(service.web, mock);
+  const [profile] = await service.web.services();
+  const first = message(model);
+  const inputs = ['old-full-text', 'middle-one', 'middle-two', 'recent-full-text'].map(
+    (marker, version) => ({
+      ...message(model, first.chatId, version),
+      input: `${marker}${' recent material'.repeat(380)}`,
+    }),
+  );
+  for (const [version, input] of inputs.entries()) {
+    const turns = await collect(service.web, input, () => service.cli.send(input));
+    assert.equal(turns.at(-1).status, 'completed');
+    if (version < 3) {
+      assert.equal(mock.requests.length, version + 1);
+      assert.equal(turns.at(-1).compaction, undefined);
+    } else {
+      assert.deepEqual(turns.at(-1).compaction, {
+        state: 'completed',
+        requests: 1,
+        usage: { input: 400, output: 4, cacheRead: 0, cacheWrite: 0 },
+      });
+      assert.equal(turns.at(-1).usage.input, 6900);
+    }
+  }
+  assert.equal(mock.requests.length, 5);
+  assert.match(JSON.stringify(mock.requests[4].body.messages), /old-full-text/);
+  await service.close();
+  service = await serve(file);
+  assert.equal((await setupSmallWindow(service.cli, mock, profile)).key, model.key);
+  const next = message(model, first.chatId, 4);
+  const turns = await collect(service.cli, next, () => service.web.send(next));
+  assert.equal(turns.at(-1).status, 'completed');
+  assert.equal(turns.at(-1).omitted, 0);
+  assert.equal(mock.requests.length, 6);
+  const context = JSON.stringify(mock.requests[5].body.messages);
+  assert.match(context, /private-summary-marker.*recent-full-text.*reply-4.*继续/);
+  assert.doesNotMatch(context, /old-full-text/);
+  const history = await service.web.history(first.chatId);
+  assert.equal(history.turns.length, 5);
+  assert.equal(history.turns[0].input, inputs[0].input);
+  assert.doesNotMatch(JSON.stringify(history), /private-summary-marker/);
+
+  const long = {
+    ...message(model, first.chatId, 5),
+    input: `more${' recent material'.repeat(320)}`,
+  };
+  const failed = (await collect(service.cli, long, () => service.web.send(long))).at(-1);
+  assert.equal(failed.status, 'completed');
+  assert.equal(failed.answer, 'reply-7');
+  assert.deepEqual(failed.compaction, { state: 'failed', requests: 1, usage: null });
+  assert.equal(mock.requests.length, 8);
+  const afterFailure = message(model, first.chatId, 6);
+  await collect(service.cli, afterFailure, () => service.web.send(afterFailure));
+  assert.equal(mock.requests.length, 9);
+  assert.match(JSON.stringify(mock.requests[8].body.messages), /private-summary-marker.*reply-7/);
+});
+
+test('T60 a split text turn uses one summary request and restores its complete text', async (t) => {
+  const longReply = `reply-start ${'long answer '.repeat(1450)} reply-end`;
+  const mock = await modelServer((_, i) => ({
+    input: i === 2 ? 6500 : 400,
+    parts: [i === 2 ? longReply : i === 3 ? 'split-summary' : 'reply'],
+  }));
+  const { web, close } = await serve();
+  t.after(async () => {
+    mock.close();
+    await close();
+  });
+  const model = await setupSmallWindow(web, mock);
+  const first = { ...message(model), input: 'old-request-marker' };
+  await collect(web, first, () => web.send(first));
+  const second = { ...message(model, first.chatId, 1), input: 'retained-question-marker' };
+  const [result] = (await collect(web, second, () => web.send(second))).slice(-1);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.answer, longReply);
+  assert.equal(result.compaction.state, 'completed');
+  assert.equal(result.compaction.requests, 1);
+  assert.equal(mock.requests.length, 3);
+  assert.match(
+    JSON.stringify(mock.requests[2].body.messages),
+    /old-request-marker.*retained-question-marker/,
+  );
+  const next = message(model, first.chatId, 2);
+  await collect(web, next, () => web.send(next));
+  const context = JSON.stringify(mock.requests[3].body.messages);
+  assert.match(context, /split-summary.*retained-question-marker.*reply-start.*reply-end/);
+  assert.doesNotMatch(context, /old-request-marker/);
+});
+
+test('T26/T64 file compaction obeys the request limit and is isolated by access and directory identity', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-compact-files-'));
+  const mock = await modelServer((body) => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return { parts: ['file-answer-private'] };
+    const input =
+      typeof last.content === 'string'
+        ? last.content
+        : last.content.map((part) => part.text).join('');
+    if (input === 'read the fixture') return { tool: 'read', args: { path: 'fixture.txt' } };
+    if (input.startsWith('budget-exhausted') || input.startsWith('compact-now'))
+      return { input: 6500, parts: ['finished-reply'] };
+    if (input.includes('<conversation>')) return { parts: ['file-summary-private'] };
+    return { parts: ['reply'] };
+  });
+  const { web, cli, close } = await serve();
+  t.after(async () => {
+    mock.close();
+    await close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  const model = await setupSmallWindow(web, mock);
+  const dir = join(root, 'project');
+  const project = await web.createProject({
+    id: crypto.randomUUID(),
+    name: 'project',
+    root: dir,
+    createFolder: true,
+    defaultPermission: 'read-only',
+  });
+  writeFileSync(join(dir, 'fixture.txt'), 'raw-file-private');
+  const chatId = crypto.randomUUID();
+  let version = 0;
+  async function send(input, permission = 'read-only', bindingVersion = 0, maxRequests) {
+    const turn = {
+      ...message(model, chatId, version++),
+      input,
+      projectId: project.id,
+      permission,
+      bindingVersion,
+      maxRequests,
+    };
+    const events = await collect(cli, turn, () => web.send(turn));
+    assert.equal(events.at(-1).status, 'completed');
+    return events.at(-1);
+  }
+  await send('read the fixture');
+  assert.match(JSON.stringify(mock.requests[1].body.messages), /raw-file-private/);
+  const filler = ' project context'.repeat(475);
+  await send(`first${filler}`);
+  await send(`second${filler}`);
+  const blocked = await send(`budget-exhausted${filler}`, 'read-only', 0, 1);
+  assert.deepEqual(blocked.compaction, { state: 'failed', requests: 0, usage: null });
+  assert.equal(blocked.answer, 'finished-reply');
+  assert.equal(mock.requests.length, 5);
+
+  const compacted = await send(`compact-now${filler}`);
+  assert.equal(compacted.compaction.state, 'completed');
+  assert.equal(compacted.compaction.requests, 1);
+  assert.equal(mock.requests.length, 7);
+  await send('same directory');
+  assert.match(JSON.stringify(mock.requests[7].body.messages), /file-summary-private/);
+  assert.doesNotMatch(JSON.stringify(mock.requests[7].body.messages), /raw-file-private/);
+
+  await cli.setPermission({ chatId, mode: 'none' });
+  await send('without file access', 'none');
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests.at(-1).body),
+    /raw-file-private|file-answer-private|file-summary-private/,
+  );
+  assert.equal(mock.requests.at(-1).body.tools?.length ?? 0, 0);
+
+  const moved = join(root, 'moved-project');
+  renameSync(dir, moved);
+  const move = { projectId: project.id, root: moved, bindingVersion: 0 };
+  const movePreview = await cli.previewRebind(move);
+  assert.equal(movePreview.sameDirectory, true);
+  await cli.rebindProject(move, movePreview.confirmation);
+  await cli.setPermission({ chatId, mode: 'read-only', bindingVersion: 1 });
+  await send('continued after moving', 'read-only', 1);
+  assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /file-summary-private/);
+
+  mkdirSync(dir);
+  const replacement = { projectId: project.id, root: dir, bindingVersion: 1 };
+  const preview = await web.previewRebind(replacement);
+  assert.equal(preview.sameDirectory, false);
+  await web.rebindProject(replacement, preview.confirmation);
+  await cli.setPermission({ chatId, mode: 'read-only', bindingVersion: 2 });
+  await send('continued after replacement', 'read-only', 2);
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests.at(-1).body.messages),
+    /file-summary-private|continued after moving/,
+  );
+  assert.equal((await web.history(chatId)).turns[0].answer, 'file-answer-private');
+  assert.equal(mock.requests.filter(({ body }) => body.messages.at(-1).role === 'tool').length, 1);
 });
 
 test('cancel from a second client preserves partial text and does not retry', async (t) => {

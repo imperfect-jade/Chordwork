@@ -16,6 +16,17 @@ export function clean(text: string) {
     .filter((c) => c === '\n' || c === '\t' || (c >= ' ' && (c < '\x7f' || c > '\x9f')))
     .join('');
 }
+
+function contextStatus(turn: Turn) {
+  const lines: string[] = [];
+  if (turn.omitted) lines.push(`本轮有 ${turn.omitted} 轮历史未纳入模型上下文`);
+  if (turn.compaction && turn.compaction.state !== 'started') {
+    const state = turn.compaction.state === 'completed' ? '已压缩上下文' : '上下文压缩未完成';
+    lines.push(`${state} · 摘要请求 ${turn.compaction.requests} 次`);
+  }
+  return lines;
+}
+
 export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
@@ -23,7 +34,7 @@ export function printHistory(data: History) {
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
     if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
-    if (turn.omitted) console.log(`本轮未传入较早的 ${turn.omitted} 轮对话`);
+    for (const line of contextStatus(turn)) console.log(line);
   }
 }
 export function printIndex(index: ChatIndex, command: 'list' | 'models') {
@@ -122,7 +133,7 @@ export async function exchange(
         if (!json) {
           console.log();
           if (turn.tools?.length || turn.changes?.length) console.log(clean(fileSummary(turn)));
-          if (turn.omitted) console.error(`本轮未传入较早的 ${turn.omitted} 轮对话`);
+          for (const line of contextStatus(turn)) console.error(line);
           if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
         }
         return turn;

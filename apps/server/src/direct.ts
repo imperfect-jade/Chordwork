@@ -1,13 +1,11 @@
 import type { PiConnection } from '@chordwork/adapters';
-import { type AgentSession, RequestBudget, type TaskWorkspace } from '@chordwork/core';
+import { type AgentSession, RequestBudget, type SessionOptions } from '@chordwork/core';
 
-interface DirectOptions {
+interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'workspace'> {
   connection: PiConnection;
   maxRequests: number;
   discussion?: boolean;
-  workspace?: TaskWorkspace;
-  context?: string;
-  history?: readonly { input: string; answer: string }[];
+  continuity?: { sequence: number; checkpoint: SessionOptions['checkpoint'] };
 }
 
 // Internal service entry point only. A health check never loads Pi or selects a model.
@@ -16,6 +14,13 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
   const { createPiRuntime } = await import('@chordwork/adapters');
   return createPiRuntime(options.connection).open({
     budget,
+    ...(options.continuity
+      ? {
+          sequence: options.continuity.sequence,
+          ...(options.continuity.checkpoint ? { checkpoint: options.continuity.checkpoint } : {}),
+          ...(!options.workspace ? { compactionBudget: new RequestBudget(1) } : {}),
+        }
+      : {}),
     instructions: [
       'You are Chordwork, a single assistant. Answer in the user’s language.',
       ...(options.discussion
