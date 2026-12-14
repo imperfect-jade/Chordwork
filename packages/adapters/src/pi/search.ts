@@ -5,6 +5,7 @@ import {
   type FindToolInput,
   type GrepToolInput,
 } from '@earendil-works/pi-coding-agent';
+import { containsSecret, safeText } from '../sensitive.js';
 
 // Both clients and the model use the SDK executors. Bind "." to a verified host
 // location, never the session's virtual cwd or an unvalidated model argument.
@@ -47,7 +48,20 @@ export async function nativeSearch(
     if (tool === 'grep' && !match) throw new ChatError(502, '无法识别 Pi 搜索结果的路径');
     const directory = tool === 'find' && row.endsWith('/');
     const path = match?.[1] ?? (directory ? row.slice(0, -1) : row);
-    if (!allowed.has(path)) allowed.set(path, target.allows(path, directory));
+    if (!allowed.has(path)) {
+      signal.throwIfAborted();
+      let include = target.allows(path, directory);
+      if (include && match) {
+        // Scan the whole source once, including lines outside Pi's excerpts.
+        try {
+          include = !(await containsSecret(target.readText(path)));
+        } catch (error) {
+          if (!(error instanceof ChatError) || error.status >= 500) throw error;
+          include = false;
+        }
+      }
+      allowed.set(path, include);
+    }
     if (!allowed.get(path)) {
       data.skipped++;
       continue;
@@ -64,6 +78,9 @@ export async function nativeSearch(
   }
   // Both native tools report details only when a result or line was truncated.
   data.truncated = !!result.details;
+  // Pi truncation metadata can contain a copy of the original text.
+  if (data.skipped) result.details = undefined;
+  await safeText(block.text);
   data.incomplete = data.truncated || data.skipped > 0;
   return { result, data };
 }

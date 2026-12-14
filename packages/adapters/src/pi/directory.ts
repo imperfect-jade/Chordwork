@@ -10,6 +10,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { safeText } from '../sensitive.js';
 import { nativeSearch } from './search.js';
 
 export type Invoke = <T>(
@@ -85,6 +86,7 @@ export function directoryTools(
             ctx,
           );
           const block = result.content[0];
+          if (block?.type === 'text') await safeText(block.text);
           if (listing.skipped && block?.type === 'text')
             block.text += '\n\n[Some entries were excluded by workspace policy.]';
           return result;

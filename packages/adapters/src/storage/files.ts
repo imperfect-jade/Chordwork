@@ -378,10 +378,13 @@ export class ProjectFiles {
   searchTarget(path: string, allowFile: boolean): SearchTarget {
     const root = this.locate(path, allowFile ? 'search' : 'directory');
     const file = allowFile && lstatSync(root).isFile();
+    const resolveName = (relative: string) =>
+      file ? path : path ? `${path}/${relative}` : relative;
     return {
       root,
+      readText: (relative) => this.read(resolveName(relative)).text,
       allows: (relative, directory) => {
-        const name = file ? path : path ? `${path}/${relative}` : relative;
+        const name = resolveName(relative);
         try {
           this.locate(name, directory ? 'directory' : 'file');
           return true;

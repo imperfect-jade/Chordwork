@@ -7,6 +7,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { safeText } from '../sensitive.js';
 import { directoryTools, type Invoke } from './directory.js';
 
 const filePath = Type.String({
@@ -63,6 +64,8 @@ export function workspaceTools(
 
   function writer(file: WorkspaceFile, before: string, signal: AbortSignal) {
     return async (_path: string, after: string) => {
+      await safeText(after);
+      signal.throwIfAborted();
       const status = await file.replace?.({ before, after }, signal);
       if (status === 'conflict') throw new ChatError(409, 'Baseline changed');
       if (status !== 'applied') throw new ChatError(403, 'Access denied');
@@ -99,7 +102,7 @@ export function workspaceTools(
               throw new ChatError(400, '行号和行数必须为正整数');
           const file = open(args.path, 'read');
           const tool = createReadToolDefinition(cwd, {
-            operations: snapshot(await file.read(signal)),
+            operations: snapshot(await safeText(await file.read(signal))),
           });
           const result = await tool
             .execute(
@@ -142,7 +145,7 @@ export function workspaceTools(
           signal,
           async (signal) => {
             const file = open(args.path, 'edit');
-            const before = await file.read(signal);
+            const before = await safeText(await file.read(signal));
             // Pi may fall back to fuzzy matching. Only exact source fragments are authorized here.
             for (const { oldText } of args.edits) {
               const fragment = oldText.replaceAll('\r\n', '\n');
@@ -187,7 +190,7 @@ export function workspaceTools(
           signal,
           async (signal) => {
             const file = open(args.path, 'write');
-            const before = await file.read(signal);
+            const before = await safeText(await file.read(signal));
             const tool = createWriteToolDefinition(cwd, {
               operations: {
                 // The host already verified the parent. Only the user creates directories.
@@ -212,7 +215,7 @@ export function workspaceTools(
         executionMode: 'sequential',
         execute: (id, _, signal) =>
           invoke(id, 'check', signal, async (signal) => ({
-            content: [{ type: 'text' as const, text: await check(signal) }],
+            content: [{ type: 'text' as const, text: await safeText(await check(signal)) }],
             details: undefined,
           })),
       }),

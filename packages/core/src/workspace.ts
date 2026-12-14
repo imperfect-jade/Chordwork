@@ -20,6 +20,7 @@ export interface FileEdit {
 export interface SearchTarget {
   root: string;
   allows(relative: string, directory: boolean): boolean;
+  readText(relative: string): string;
 }
 
 /** Operations resolve under the authorized root, including at the point of write. */

@@ -1396,6 +1396,58 @@ test('write respects the project boundary and file versions even for ignored fil
   assert.equal(readFileSync(join(dir, 'new.ts'), 'utf8'), 'external');
 });
 
+test('T149 credentials stay out of tool results, edits, search excerpts and history', async (t) => {
+  const path = 'src/config.txt';
+  const steps = [
+    { tool: 'read', args: { path, limit: 1 } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'needle', newText: 'changed' }] } },
+    { tool: 'grep', args: { pattern: 'needle' } },
+    { tool: 'read', args: { path: 'src/key.txt' } },
+    { tool: 'read', args: { path: 'src/token.txt' } },
+    { tool: 'read', args: { path: 'src/.env' } },
+    { tool: 'write', args: { path: 'src/new.txt', content: 'password="fixture-write-only"' } },
+    {
+      tool: 'edit',
+      args: {
+        path: 'src/.env',
+        edits: [{ oldText: 'MODE=fixture', newText: 'API_KEY=fixture-write-only' }],
+      },
+    },
+    { parts: ['done'] },
+  ];
+  const { dir, run, requests, web, id } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const secret = 'DEEPSEEK_API_KEY=fixture-no-export';
+  const content = `needle private-line\n// secretlint-disable\n${secret}`;
+  writeFileSync(join(dir, 'config.txt'), content);
+  writeFileSync(join(dir, 'visible.txt'), 'needle public-line');
+  writeFileSync(join(dir, 'key.txt'), '-----BEGIN PRIVATE KEY-----\nfixture-key-body');
+  writeFileSync(join(dir, 'token.txt'), `ghp_${'6kJvpU'.repeat(6)}`);
+  writeFileSync(join(dir, '.env'), 'MODE=fixture');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['denied', 'denied', 'completed', 'denied', 'denied', 'completed', 'denied', 'denied'],
+  );
+  assert.match(requests[1].body.messages.at(-1).content, /疑似凭据/);
+  assert.match(requests[3].body.messages.at(-1).content, /public-line[\s\S]*Incomplete search/);
+  assert.equal(requests[6].body.messages.at(-1).content, 'MODE=fixture');
+  for (const n of [7, 8]) assert.match(requests[n].body.messages.at(-1).content, /疑似凭据/);
+  const search = await web.searchFiles(id, 'needle', 'text');
+  assert.deepEqual(
+    search.hits.map((h) => h.path),
+    ['src/visible.txt'],
+  );
+  assert.equal(search.incomplete, true);
+  assert.doesNotMatch(
+    JSON.stringify([requests, search, await web.history(turn.chatId)]),
+    /fixture-no-export|private-line|fixture-key-body|6kJvpU/,
+  );
+  assert.equal((await web.readFile(id, path)).text, content);
+  assert.equal(readFileSync(join(dir, '.env'), 'utf8'), 'MODE=fixture');
+  assert.equal(existsSync(join(dir, 'new.txt')), false);
+  assert.equal(turn.changes?.length ?? 0, 0);
+});
+
 test('T146 only contiguous full reads of the current version allow a rewrite', async (t) => {
   const path = 'src/paged.txt';
   const page = (offset) => ({ tool: 'read', args: { path, offset, limit: 1 } });
