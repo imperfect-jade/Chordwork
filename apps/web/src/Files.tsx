@@ -35,6 +35,8 @@ export default function Files({ client, project, close }: Props) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
+  const [search, setSearch] = useState<AbortController>();
+  useEffect(() => () => search?.abort(), [search]);
   const [saved, setSaved] = useState(false);
   const dirty = file && file.text !== draft;
   const readOnly = file?.readOnly
@@ -44,6 +46,7 @@ export default function Files({ client, project, close }: Props) {
       : undefined;
   const confirmLeave = () => !dirty || window.confirm('放弃尚未保存的编辑？');
   function dismiss() {
+    if (search) return search.abort();
     if (!busy && confirmLeave()) close();
   }
 
@@ -139,7 +142,13 @@ export default function Files({ client, project, close }: Props) {
         <h2>
           项目文件 <span> / {project.name}</span>
         </h2>
-        {busy && <small role="status">处理中…</small>}
+        {search ? (
+          <button type="button" className="secondary" onClick={() => search.abort()}>
+            取消搜索
+          </button>
+        ) : (
+          busy && <small role="status">处理中…</small>
+        )}
         <button
           type="button"
           aria-label="关闭文件"
@@ -163,8 +172,26 @@ export default function Files({ client, project, close }: Props) {
               e.preventDefault();
               void run(async () => {
                 if (!query.trim()) return showFolder(folder);
-                setResults(await client.searchFiles(id, query, kind, undefined, bindingVersion));
-                create(undefined);
+                const controller = new AbortController();
+                setSearch(controller);
+                setResults(undefined);
+                try {
+                  const found = await client.searchFiles(
+                    id,
+                    query,
+                    kind,
+                    controller.signal,
+                    bindingVersion,
+                  );
+                  if (!controller.signal.aborted) {
+                    setResults(found);
+                    create(undefined);
+                  }
+                } catch (error) {
+                  if (!controller.signal.aborted) throw error;
+                } finally {
+                  setSearch(undefined);
+                }
               });
             }}
           >

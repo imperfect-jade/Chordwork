@@ -121,7 +121,7 @@ export class ProjectFiles {
     if (output === undefined)
       return {
         cwd,
-        deniedPaths: (signal: AbortSignal) => this.commandDeniedPaths(cwd, signal),
+        deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal),
         verify: () => {
           this.locate('', 'directory');
         },
@@ -141,7 +141,7 @@ export class ProjectFiles {
     return {
       cwd,
       outputDirectory: target,
-      deniedPaths: (signal: AbortSignal) => this.commandDeniedPaths(cwd, signal, target),
+      deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal, target),
       verify: () => {
         const currentParent = this.locate(parts.slice(0, -1).join('/'), 'directory');
         const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
@@ -156,7 +156,7 @@ export class ProjectFiles {
     };
   }
 
-  private async commandDeniedPaths(cwd: string, signal: AbortSignal, output?: string) {
+  private async sandboxDeniedPaths(cwd: string, signal: AbortSignal, output?: string) {
     this.locate('', 'directory');
     const denied = this.privateRoot ? [this.privateRoot] : [];
     const directories = [cwd];
@@ -166,16 +166,23 @@ export class ProjectFiles {
         const directory = directories.pop();
         if (!directory || !(await lstat(directory)).isDirectory()) continue;
         const writable = !!output && contains(output, directory);
-        for (const name of await readdir(directory)) {
+        const entries = await readdir(directory);
+        // Bound pending filesystem calls even for very large directories.
+        for (let i = 0; i < entries.length; i += 32) {
           signal.throwIfAborted();
-          const child = join(directory, name);
-          if (this.protectedPath(child)) continue;
-          if (writable) requireWritablePath(name);
-          const stat = await lstat(child);
-          if (stat.isDirectory()) directories.push(child);
-          else if (stat.isFile() && stat.nlink > 1) denied.push(child);
-          else if (writable && !stat.isFile())
-            throw new ChatError(403, '输出目录含目录联接、符号链接或特殊文件');
+          await Promise.all(
+            entries.slice(i, i + 32).map(async (name) => {
+              const child = join(directory, name);
+              if (this.protectedPath(child)) return;
+              if (writable) requireWritablePath(name);
+              const stat = await lstat(child);
+              if (stat.isDirectory()) directories.push(child);
+              else if (stat.isFile() && stat.nlink > 1) denied.push(child);
+              else if (writable && !stat.isFile())
+                throw new ChatError(403, '输出目录含目录联接、符号链接或特殊文件');
+              else if (!stat.isFile()) denied.push(child);
+            }),
+          );
         }
       }
     } catch (error) {
@@ -377,11 +384,29 @@ export class ProjectFiles {
 
   searchTarget(path: string, allowFile: boolean): SearchTarget {
     const root = this.locate(path, allowFile ? 'search' : 'directory');
-    const file = allowFile && lstatSync(root).isFile();
+    const initial = lstatSync(root, { bigint: true });
+    const file = allowFile && initial.isFile();
     const resolveName = (relative: string) =>
       file ? path : path ? `${path}/${relative}` : relative;
     return {
       root,
+      prepare: async (signal) => {
+        const project = this.checkAvailable();
+        const deniedPaths = await this.sandboxDeniedPaths(project, signal);
+        const exclude = deniedPaths
+          .filter((name) => contains(root, name))
+          .map((name) => relative(root, name).split(sep).join('/'));
+        return {
+          project,
+          deniedPaths,
+          exclude,
+          verify: () => {
+            this.locate(path, file ? 'file' : 'directory');
+            if (identity(lstatSync(root, { bigint: true })) !== identity(initial))
+              throw new ChatError(409, '搜索目标已变化，请重新搜索');
+          },
+        };
+      },
       readText: (relative) => this.read(resolveName(relative)).text,
       allows: (relative, directory) => {
         const name = resolveName(relative);

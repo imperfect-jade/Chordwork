@@ -90,7 +90,9 @@ MXC 使用隔离桌面并禁用剪贴板和输入注入。应用数据与项目�
 
 标准输出和标准错误分别按换行边界缓存，结束时处理末尾残行。发布到事件、历史和 Pi 之前复用[工具内容检查](files.md#工具内容检查)。命中疑似凭据、检查失败或检查块超过 65536 个 UTF-16 代码单元时，隐藏该块和该流后续输出并给出提示。进程继续执行，退出状态独立记录。内容检查不能阻止获准命令读取项目中可访问的原文或在可写目录生成敏感文件。不要批准来源不明的命令。
 
-PowerShell 前台命令默认限时 30 秒，可申请 1 至 60 秒。取消回合也向沙箱进程发送终止请求。服务重启保留历史记录并标记等待中或运行中的命令为中断。当前仅开放通过运行环境门槛的 Windows ProcessContainer。搜索仍有独立的执行路径。见[本地沙箱选型与验证](../06-沙箱实现调研.md#5-验证阶段)。
+PowerShell 前台命令默认限时 30 秒，可申请 1 至 60 秒。取消回合也向沙箱进程发送终止请求。服务重启保留历史记录并标记等待中或运行中的命令为中断。当前仅开放通过运行环境门槛的 Windows ProcessContainer。见[本地沙箱选型与验证](../06-沙箱实现调研.md#5-验证阶段)。
+
+项目搜索沿用文件读取授权。每次在独立 MXC 进程内运行固定 Pi 搜索工具，限时 10 秒，禁网，无可写项目目录，无需命令审批。无法落实隔离时报告失败，禁止回退到宿主搜索。见[搜索沙箱验收](../12-搜索进程沙箱接入与验收.md)。
 
 Windows PowerShell 5.1 的控制台编码和文件编码相互独立。Pi 的执行回调把命令交给 MXC，适配器按[微软的默认编码设置](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1#changing-the-default-encoding)，只在本次进程内用 `$PSDefaultParameterValues` 将 Get-Content、Set-Content、Add-Content、Out-File 设为 UTF-8。文件重定向也使用 Out-File 的默认值。显式编码优先，5.1 新建 UTF-8 文本可能含 BOM。已有其他编码的文件须显式指定匹配的编码。外部程序自行决定文件格式。
 

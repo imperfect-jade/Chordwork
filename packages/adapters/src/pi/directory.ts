@@ -99,12 +99,11 @@ export function directoryTools(
   async function search(
     tool: 'find' | 'grep',
     args: FindToolInput | GrepToolInput,
-    id: string,
     signal: AbortSignal,
     report: (summary: NonNullable<ToolEvent['search']>) => void,
   ) {
     const target = source.searchTarget(folder(args.path), tool === 'grep');
-    const { result, data } = await nativeSearch(target, tool, args, signal, id);
+    const { result, data } = await nativeSearch(target, tool, args, signal);
     report({ tool, filtered: data.skipped > 0, truncated: !!data.truncated });
     return result;
   }
@@ -116,7 +115,7 @@ export function directoryTools(
         id,
         'search',
         signal,
-        (signal, report) => search('find', args, id, signal, report),
+        (signal, report) => search('find', args, signal, report),
         folder(args.path),
       ),
   });
@@ -137,7 +136,7 @@ export function directoryTools(
         id,
         'search',
         signal,
-        (signal, report) => search('grep', args, id, signal, report),
+        (signal, report) => search('grep', args, signal, report),
         folder(args.path),
       ),
   });

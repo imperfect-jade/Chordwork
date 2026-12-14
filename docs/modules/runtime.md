@@ -20,7 +20,7 @@ Pi 1.10.0 默认在自定义提示中也加入 cwd。通过内置 `before_agent_
 
 普通项目在符合要求的 Windows 主机提供逐次审批的前台 PowerShell。执行边界见[权限与工作区](policy.md)，其余终端功能及调研见[Shell 命令执行与终端管理调研](../08-Shell命令执行与终端管理调研.md)。
 
-普通项目会话遵循[工作区权限](files.md)。Pi 使用原生 ls、find、grep、read、edit、write。find 与 grep 分别由 Pi 启动 fd 和 rg。宿主解析授权起点，在返回结果前核对路径，并负责读取与修改的版本检查。
+普通项目会话遵循[工作区权限](files.md)。Pi 使用原生 ls、find、grep、read、edit、write。模型、Web 和 CLI 通过同一入口在只读 MXC 内运行 Pi 的 find、grep 及其 fd、rg 子进程。宿主解析授权起点，在返回结果前核对路径和敏感内容，并负责读取与修改的版本检查。
 
 `node --test tests/pi-tools.test.mjs` 通过真实 Pi 工具循环和脚本化响应验证。无工作区时工具清单为空。只有宿主提供固定检查函数时才启用 `cw_check`，普通项目对话不提供检查命令。工具事件标明动作、调用 ID、目标文件名和结果，底层异常不会直接发送给模型。
 

@@ -19,6 +19,12 @@ export interface FileEdit {
 /** Host-only location for Pi. The model receives authorized relative paths only. */
 export interface SearchTarget {
   root: string;
+  prepare(signal: AbortSignal): Promise<{
+    project: string;
+    deniedPaths: string[];
+    exclude: string[];
+    verify(): void;
+  }>;
   allows(relative: string, directory: boolean): boolean;
   readText(relative: string): string;
 }

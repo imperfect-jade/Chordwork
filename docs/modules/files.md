@@ -67,9 +67,11 @@ Pi 1.10.0 的内存读取按换行符拆分，末尾换行会多计一个空字�
 
 使用 Pi 1.10.0 公开 API。[`find`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/find.ts) 调用 fd，[`grep`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/grep.ts) 调用 ripgrep。两者直接执行 Pi 工具，不覆盖 glob 或另写文件遍历。Pi 还处理 ls 的列表格式、read 的分页、edit 的批量替换和 write 的写入操作。宿主用 Operations 接入权限与磁盘版本检查，ls 额外支持 offset。
 
-搜索依赖按 Pi 默认顺序从其 bin 目录或 PATH 查找，fd 也可用 fdfind。缺少时 Pi 可能从 GitHub 下载。离线使用需预装 fd 和 rg 并设置 `PI_OFFLINE=1`。二进制不可用时明确报错。
+搜索使用已安装在项目外的 fd（或 fdfind）和 rg。宿主从 Pi bin 目录或 PATH 定位真实文件。版本检查和搜索均在只读 MXC 内离线执行。缺少依赖、构建产物或隔离能力时停止搜索。
 
-搜索起点由宿主在项目根目录内解析，工具只接收该位置。Pi 1.10.0 返回带路径的文本。宿主在交给模型、Web 或 CLI 前核对结果路径，排除应用私有目录和不支持的链接，将 Web 和 CLI 命中转换为结构化结果。**这是结果过滤。** 本地子进程在搜索授权目录时仍可能扫描这些文件，未实现操作系统级读取隔离。建议将 Chordwork 数据目录放在项目外。
+Pi 1.10.0 的 grep Operations 只支持目录判断，无法替换进程启动。构建时将公开搜索工具打成独立入口，仅适配这两个工具与工具发现模块的子进程调用，锁定可执行文件并给 rg 添加受保护路径的排除项。升级 Pi 时须复核这三个接点。细节见[接入依据和验收](../12-搜索进程沙箱接入与验收.md)。
+
+宿主核对搜索起点和项目身份，复用命令沙箱的链接检查，向 MXC 明确拒绝应用数据、已有硬链接、联接和特殊文件。结果发布前继续核对路径和内容。`skipped` 包括起点内预先排除的路径和事后过滤的结果行，整个拒绝目录计一项，无法据此推算漏掉的命中数。建议将应用数据放在项目外。
 
 ## 直接写入、差异与撤销
 

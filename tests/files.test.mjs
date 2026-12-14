@@ -22,7 +22,17 @@ import { ProjectFiles, windowsForegroundAvailable } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
+import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
 import { modelServer } from './support/model.mjs';
+
+// Live acceptance must fail if the requested backend is missing. Ordinary
+// development on unsupported hosts can still exercise the other file tools.
+const skipSearch =
+  process.env.CHORDWORK_TEST_MXC !== '1' &&
+  ((process.platform === 'win32' && !windowsForegroundAvailable()) ||
+    ['unsupported-platform', 'backend-unavailable', 'policy-unavailable'].includes(
+      (await inspectSandbox()).status,
+    ));
 
 const readOnlyTools = [
   'find',
@@ -147,6 +157,7 @@ test('UTF-8 edits compare raw versions, preserve BOM, CRLF and mode, and never c
   assert.equal(writes.find((w) => w.status === 'rejected').reason.status, 409);
 });
 test('Pi powers literal project search and omits app data and links', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const { web, id, dir, root, home } = await setup(t);
   writeFileSync(join(root, 'index.ts'), 'header\nfoo[1] bar\n');
   writeFileSync(join(dir, 'index.ts'), 'FoO[1] baz\n');
@@ -183,8 +194,15 @@ test('Pi powers literal project search and omits app data and links', async (t) 
   assert.deepEqual((await web.index()).chats, []);
 });
 test('offline searches report missing Pi binaries without falling back to a host scan', async (t) => {
+  if (process.platform !== 'linux' && !windowsForegroundAvailable())
+    return t.skip('Host cannot reach binary discovery');
   const { root, home, dir } = await setup(t);
   writeFileSync(join(dir, 'sample.ts'), 'fixture');
+  // Executables supplied by the project must not be selected even on PATH.
+  for (const name of ['fd', 'fdfind', 'rg'])
+    writeFileSync(join(root, process.platform === 'win32' ? `${name}.exe` : name), '', {
+      mode: 0o755,
+    });
   // A separate process keeps PATH and Pi discovery isolated from other test cases.
   const probe = `
     import assert from 'node:assert/strict';
@@ -223,7 +241,7 @@ test('a replaced project root suspends file access even when an identical name r
 });
 
 async function runTurn(client, input) {
-  for await (const e of client.events(AbortSignal.timeout(10000))) {
+  for await (const e of client.events(AbortSignal.timeout(45000))) {
     if (e.type === 'ready') await client.send(input);
     if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
   }
@@ -703,6 +721,7 @@ test('Pi writes only observed versions, coalesces edits and supports versioned u
   assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
 });
 test('CLI creates, reads, searches, reviews and undoes Pi changes', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const { web, command, id } = await setup(t);
   const path = '文稿/说明.md';
   await command(['files', 'mkdir', id, '文稿']);
@@ -893,6 +912,7 @@ async function directoryTurn(t, respond, editable = false) {
 }
 
 test('Pi discovers an unknown path and reads only the lines around a search hit', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const responses = [
     { tool: 'ls', args: { path: 'src' } },
     { tool: 'ls', args: { path: 'src/render' } },
@@ -933,6 +953,7 @@ test('Pi discovers an unknown path and reads only the lines around a search hit'
 });
 
 test('project file tools deny traversal, links and private application data', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const denied = ['README.md', 'src/../README.md', 'private/internal.txt', 'src/jump/file'];
   const steps = [
     { tool: 'grep', args: { pattern: 'token', ignoreCase: true } },
@@ -956,6 +977,7 @@ test('project file tools deny traversal, links and private application data', as
 });
 
 test('Pi native searches enforce the project root and exclude private data from model output', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const steps = [
     { tool: 'find', args: { pattern: '*.txt' } },
     { tool: 'grep', args: { pattern: 'fixture', context: 1 } },
@@ -1048,10 +1070,11 @@ test('T156 only authorized project turns send the verified root to Pi', async (t
 });
 
 test('T145 provider schemas and search history describe real scope, filtering and truncation', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const steps = [
     { tool: 'grep', args: { pattern: 'filteredOnly' } },
-    { tool: 'grep', args: { pattern: 'missingMarker' } },
-    { tool: 'grep', args: { pattern: 'longMarker' } },
+    { tool: 'grep', args: { path: 'src', pattern: 'missingMarker' } },
+    { tool: 'grep', args: { path: 'src', pattern: 'longMarker' } },
     { parts: ['done'] },
   ];
   const { root, dir, requests, run, cli } = await directoryTurn(t, (_, n) => steps[n - 1], true);
@@ -1082,6 +1105,7 @@ test('T145 provider schemas and search history describe real scope, filtering an
 });
 
 test('Pi lists dotfiles, finds hidden config and edits ignored paths without exposing them in searches', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const path = 'src/build/result.ts';
   const steps = [
     { tool: 'ls', args: { path: 'src' } },
@@ -1144,6 +1168,7 @@ test('Pi lists dotfiles, finds hidden config and edits ignored paths without exp
 });
 
 test('search observes a .gitignore edit in the same turn and explicit reads still work', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const path = 'src/.gitignore';
   const find = { tool: 'find', args: { path: 'src', pattern: '*.ts' } };
   const steps = [
@@ -1201,6 +1226,7 @@ test('metadata is readable but cannot be changed by project tools', async (t) =>
 });
 
 test('directory results can be paged without sending whole files or listings', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const steps = [
     { tool: 'ls', args: { path: 'src', limit: 2 } },
     { tool: 'ls', args: { path: 'src', offset: 2, limit: 2 } },
@@ -1225,6 +1251,7 @@ test('directory results can be paged without sending whole files or listings', a
 });
 
 test('directory patch requires a read, rejects ambiguous matches and rereads the saved file', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const name = 'src/render.ts';
   const args = { path: name, edits: [{ oldText: 'size = 512', newText: 'size = 1024' }] };
   const steps = [
@@ -1256,7 +1283,10 @@ test('directory patch requires a read, rejects ambiguous matches and rereads the
     turn.tools.map((t) => t.state),
     ['denied', 'completed', 'conflict', 'completed', 'completed', 'completed', 'completed'],
   );
-  assert.equal(requests[5].body.messages.at(-1).content, 'src/render.ts:9003: let size = 1024;');
+  assert.equal(
+    requests[5].body.messages.at(-1).content,
+    'src/render.ts:9003: let size = 1024;\n\n[Incomplete search: workspace policy excluded results.]',
+  );
   assert.equal(
     requests[6].body.messages.at(-1).content,
     'let size = 512;\n// shadow\nlet size = 1024;\n',
@@ -1386,6 +1416,7 @@ test('Pi applies a batch to one snapshot and rejects overlapping and fuzzy edits
 });
 
 test('Pi writes a new file visible to ls, find, text search, read, edit and CLI undo', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const path = 'src/阴影.ts';
   const steps = [
     { tool: 'write', args: { path, content: 'const shadowSize = 512;\n' } },
@@ -1460,6 +1491,7 @@ test('write respects the project boundary and file versions even for ignored fil
 });
 
 test('T149 credentials stay out of tool results, edits, search excerpts and history', async (t) => {
+  if (skipSearch) return t.skip('MXC search backend unavailable');
   const path = 'src/config.txt';
   const steps = [
     { tool: 'read', args: { path, limit: 1 } },

@@ -13,7 +13,8 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "tsc -b && npm run build --workspace @chordwork/web",
+    "build": "tsc -b && npm run build:search && npm run build --workspace @chordwork/web",
+    "build:search": "node scripts/build-search.mjs",
     "typecheck": "tsc -b",
     "lint": "biome check . && node scripts/check-boundaries.mjs",
     "format": "biome check --write .",
@@ -30,6 +31,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.4.0",
     "@types/node": "^24.0.0",
+    "rolldown": "1.4.0",
     "typescript": "~6.0.0"
   }
 }

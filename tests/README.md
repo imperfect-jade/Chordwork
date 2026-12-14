@@ -6,7 +6,7 @@
 
 ## 单 Agent 项目文件
 
-准备 fd（或 fdfind）和 rg，离线验证设置 `PI_OFFLINE=1`。运行 `npm run typecheck` 和 `node --test tests/files.test.mjs tests/pi-tools.test.mjs tests/projects.test.mjs`。使用临时项目与回环模型，覆盖授权、目录边界、版本冲突、真实写入和撤销。
+在项目外准备 fd（或 fdfind）和 rg。运行 `npm run build` 生成搜索执行器，再运行 `node --test tests/files.test.mjs tests/pi-tools.test.mjs tests/projects.test.mjs tests/sandbox-search.test.mjs`。文件搜索用例在支持的主机上会实际运行 MXC，Windows 可能发送微软要求的执行诊断。其他测试使用临时项目与回环模型。设置 `CHORDWORK_TEST_MXC=1` 强制验收搜索后端并开启读取边界和终止测试，详见[验收说明](../docs/12-搜索进程沙箱接入与验收.md)。
 
 1. 设置项目默认可写，让会话 A 跟随项目，会话 B 单独只读。切换项目默认值，检查 B 未被改变。用 CLI 读取权限，重启服务复测。
 2. 让 Pi 用 ls、find、grep、read、edit 查找和更新 `.github/workflows/`、`.env.example` 和 `.gitignore`。验证文件名 glob、正文正则、单文件上下文和结果截断。在 Git 仓库用 `.gitignore`，普通目录用 `.ignore`，验证默认递归搜索跳过忽略项，按路径仍能读写。用占位文本验证 `.env` 可按路径读取。核对 `.git/config` 可读且不能写，应用数据和外部硬链接内容不进入搜索结果。只读对话没有 edit、write。

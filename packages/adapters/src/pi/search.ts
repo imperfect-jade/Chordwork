@@ -1,44 +1,32 @@
 import { ChatError, type SearchResult, type SearchTarget } from '@chordwork/core';
-import {
-  createFindTool,
-  createGrepTool,
-  type FindToolInput,
-  type GrepToolInput,
-} from '@earendil-works/pi-coding-agent';
+import type { FindToolInput, GrepToolInput } from '@earendil-works/pi-coding-agent';
+import { sandboxSearch } from '../sandbox/search.js';
 import { containsSecret, safeText } from '../sensitive.js';
 
-// Both clients and the model use the SDK executors. Bind "." to a verified host
-// location, never the session's virtual cwd or an unvalidated model argument.
+// Both clients and the model share the isolated SDK executors and output checks.
 export async function nativeSearch(
   target: SearchTarget,
   tool: 'find' | 'grep',
   args: FindToolInput | GrepToolInput,
   signal: AbortSignal,
-  id: string,
 ) {
-  const native = tool === 'find' ? createFindTool(target.root) : createGrepTool(target.root);
-  const result = await native
-    .execute(id, { ...args, path: '.' }, signal)
-    .catch((error: unknown) => {
-      signal.throwIfAborted();
-      const binary = tool === 'find' ? 'fd' : 'rg';
-      if (error instanceof Error && error.message.includes('not available'))
-        throw new ChatError(503, `Pi 找不到 ${binary}，请安装到 PATH 或 Pi 的 bin 目录`);
-      throw new ChatError(400, `Pi ${tool} 搜索失败，请检查匹配表达式和目录访问权限`);
-    });
+  const { text, truncated, exclude } = await sandboxSearch(target, tool, args, signal);
+  const excluded = new Set(exclude);
+  const skipped = excluded.size;
   signal.throwIfAborted();
-  const block = result.content[0];
-  if (block?.type !== 'text') throw new ChatError(502, 'Pi 未返回搜索文本');
+  const block = { type: 'text' as const, text };
+  const result = { content: [block], details: undefined };
   const empty = tool === 'find' ? 'No files found matching pattern' : 'No matches found';
-  const data: SearchResult = { hits: [], skipped: 0, incomplete: false, truncated: false };
+  const data: SearchResult = { hits: [], skipped, incomplete: skipped > 0 || truncated, truncated };
+  const filtered = '\n\n[Incomplete search: workspace policy excluded results.]';
   if (block.text === empty) {
-    block.text += ' in the searched scope. Recursive searches apply ignore rules.';
+    block.text += ` in the searched scope. Recursive searches apply ignore rules.${skipped ? filtered : ''}`;
     return { result, data };
   }
 
   // Pi 1.10 returns text, not structured matches. Check the paths before
   // publishing any lines and preserve Pi's formatting, context and notices.
-  const notice = result.details ? block.text.lastIndexOf('\n\n[') : -1;
+  const notice = truncated ? block.text.lastIndexOf('\n\n[') : -1;
   const body = notice < 0 ? block.text : block.text.slice(0, notice);
   const visible: string[] = [];
   const allowed = new Map<string, boolean>();
@@ -48,6 +36,7 @@ export async function nativeSearch(
     if (tool === 'grep' && !match) throw new ChatError(502, '无法识别 Pi 搜索结果的路径');
     const directory = tool === 'find' && row.endsWith('/');
     const path = match?.[1] ?? (directory ? row.slice(0, -1) : row);
+    if (excluded.has(path)) continue;
     if (!allowed.has(path)) {
       signal.throwIfAborted();
       let include = target.allows(path, directory);
@@ -74,13 +63,10 @@ export async function nativeSearch(
     block.text =
       (visible.join('\n') || 'No visible results.') +
       (notice < 0 ? '' : block.text.slice(notice)) +
-      '\n\n[Incomplete search: workspace policy excluded results.]';
+      filtered;
   }
-  // Both native tools report details only when a result or line was truncated.
-  data.truncated = !!result.details;
-  // Pi truncation metadata can contain a copy of the original text.
-  if (data.skipped) result.details = undefined;
   await safeText(block.text);
+  signal.throwIfAborted();
   data.incomplete = data.truncated || data.skipped > 0;
   return { result, data };
 }
@@ -98,7 +84,6 @@ export async function searchProject(
         'grep',
         { pattern: query, literal: true, ignoreCase: true, limit: 200 },
         signal,
-        'files',
       )
     ).data;
   // Keep the Web and CLI path box literal while asking Pi to match at any depth.
@@ -109,7 +94,6 @@ export async function searchProject(
       'find',
       { pattern: `**/{*${part}*,*${part}*/**}`, limit: 200 },
       signal,
-      'files',
     )
   ).data;
 }
