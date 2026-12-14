@@ -17,6 +17,66 @@ function message() {
   };
 }
 
+test('T183 only inactivity times out, and waiting for approval suspends the clock', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const body = { ...message(), projectId: crypto.randomUUID(), permission: 'read-only' };
+  store.findProject = () => ({
+    id: body.projectId,
+    defaultPermission: 'read-only',
+    bindingVersion: 0,
+  });
+  const ready = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  let cancelled = 0;
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, task) => ({
+      run(_input, emit) {
+        ready.resolve({ workspace: task.workspace, emit });
+        return done.promise;
+      },
+      async cancel() {
+        cancelled++;
+        done.resolve({ status: 'cancelled' });
+      },
+      async close() {},
+    }),
+    () => {},
+    () => ({
+      files: { checkAvailable: () => '/test' },
+      prepareCommand: () => ({ cwd: '/test', run: async () => ({ state: 'exited', exitCode: 0 }) }),
+    }),
+  );
+  const turn = engine.send(body, model);
+  const { workspace, emit } = await ready.promise;
+  t.mock.timers.tick(110000);
+  emit({ type: 'thinking', start: true, delta: 'progress' });
+  t.mock.timers.tick(110000);
+  assert.equal(cancelled, 0);
+  const pending = workspace.command(
+    { command: 'Get-Location' },
+    { signal: new AbortController().signal, onData() {} },
+  );
+  t.mock.timers.tick(600000);
+  assert.equal(cancelled, 0);
+  engine.decideCommand({
+    chatId: body.chatId,
+    turnId: body.id,
+    id: turn.commands[0].id,
+    allow: true,
+  });
+  await pending;
+  t.mock.timers.tick(119999);
+  assert.equal(cancelled, 0);
+  t.mock.timers.tick(1);
+  assert.equal(cancelled, 1);
+  await engine.close();
+  assert.equal(turn.status, 'failed');
+  assert.match(turn.error, /无进展/);
+});
+
 test('atomic chat turns deduplicate, enforce revisions and ignore a stale cancellation', async (t) => {
   const store = new ChatStore(':memory:');
   t.after(() => store.close());

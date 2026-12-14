@@ -1,15 +1,10 @@
-import {
-  type CommandRecord,
-  changeLabel,
-  commandFileStatus,
-  type RecoveryTarget,
-  type Turn,
-} from '@chordwork/client';
+import { changeLabel, type RecoveryTarget, type Turn } from '@chordwork/client';
 import { Check, Copy, FileDiff } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
+import { CommandHistory } from './Commands.js';
 
 const actions = {
   list: '列出文件',
@@ -26,119 +21,45 @@ const results = {
   failed: '失败',
   cancelled: '已取消',
 };
-const commandStates: Record<CommandRecord['state'], string> = {
-  waiting: '等待批准',
-  running: '正在运行',
-  completed: '已完成',
-  failed: '执行失败',
-  denied: '已拒绝',
-  cancelled: '已取消',
-  'timed-out': '运行超时',
-  interrupted: '服务中断',
-};
-
-function CommandCard({
-  command,
-  decide,
-}: {
-  command: CommandRecord;
-  decide?: ((allow: boolean) => Promise<void>) | undefined;
-}) {
-  const [submitting, setSubmitting] = useState(false);
-  async function submit(allow: boolean) {
-    if (!decide) return;
-    setSubmitting(true);
-    try {
-      await decide(allow);
-    } finally {
-      setSubmitting(false);
-    }
-  }
+function Thinking({ text, running }: { text: string; running: boolean }) {
+  const content = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keep the latest streamed text visible
+  useEffect(() => {
+    const el = content.current;
+    if (running && el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [running, text]);
   return (
-    <section className="commandCard" aria-label="PowerShell 命令">
-      <strong>
-        PowerShell · {commandStates[command.state]}
-        {command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}
-      </strong>
-      <div>
-        完整命令 · {command.command.split('\n').length} 行 · {Array.from(command.command).length}{' '}
-        字符
+    <details key={running ? 'live' : 'history'} className="thinking" open={running}>
+      <summary>模型思考</summary>
+      <div
+        ref={content}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+        }}
+      >
+        {text}
       </div>
-      <pre dir="ltr">{command.command}</pre>
-      <dl>
-        <dt>工作目录</dt>
-        <dd>{command.cwd}</dd>
-        {command.toolchain && (
-          <>
-            <dt>开发工具</dt>
-            <dd>
-              {command.toolchain.map((tool) => (
-                <div key={tool.name}>{tool.path}</div>
-              ))}
-              {command.toolchain.length
-                ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
-                : '未检测到支持的安装'}
-            </dd>
-          </>
-        )}
-        <dt>可写目录</dt>
-        <dd>{command.outputDirectory ?? '项目只读'}</dd>
-        <dt>运行限制</dt>
-        <dd>网络已禁用 · {command.timeout} 秒</dd>
-      </dl>
-      {command.outputDirectory && command.state !== 'denied' && <p>{commandFileStatus(command)}</p>}
-      {command.state === 'waiting' && decide && (
-        <div className="commandActions">
-          <button
-            type="button"
-            className="secondary"
-            disabled={submitting}
-            onClick={() => void submit(false)}
-          >
-            拒绝
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={submitting}
-            onClick={() => void submit(true)}
-          >
-            批准一次
-          </button>
-        </div>
-      )}
-      {command.error && <div role="status">{command.error}</div>}
-      {command.output && (
-        <details open={command.state === 'running' || undefined}>
-          <summary>命令输出</summary>
-          <pre>
-            {command.outputStart > 0 && '［已省略较早的输出］\n'}
-            {command.output}
-          </pre>
-        </details>
-      )}
-    </section>
+    </details>
   );
 }
+
 const Message = memo(function Message({
   turn,
   review,
-  decideCommand,
   openRecovery,
   canCheckpoint,
 }: {
   turn: Turn;
   review: (turnId: string, path: string) => void;
-  decideCommand:
-    | ((chatId: string, turnId: string, id: string, allow: boolean) => Promise<void>)
-    | undefined;
   openRecovery: ((target: RecoveryTarget) => void) | undefined;
   canCheckpoint: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const status = {
-    running: '正在生成',
+    running: turn.commands?.some((cmd) => cmd.state === 'waiting') ? '等待你批准命令' : '正在生成',
     failed: turn.error ?? '生成失败',
     completed: '',
     cancelled: '已停止生成',
@@ -163,6 +84,7 @@ const Message = memo(function Message({
       <div className="assistant">
         <Mark />
         <div className="markdown">
+          {turn.thinking && <Thinking text={turn.thinking} running={turn.status === 'running'} />}
           {turn.tools?.length ? (
             <details className="fileTrace">
               <summary>{turn.tools.length} 次工具操作</summary>
@@ -176,17 +98,6 @@ const Message = memo(function Message({
               </div>
             </details>
           ) : null}
-          {turn.commands?.map((command) => (
-            <CommandCard
-              key={command.id}
-              command={command}
-              decide={
-                turn.status === 'running' && decideCommand
-                  ? (allow) => decideCommand(turn.chatId, turn.id, command.id, allow)
-                  : undefined
-              }
-            />
-          ))}
           {turn.omitted > 0 && <small>本轮有 {turn.omitted} 轮历史未纳入模型上下文</small>}
           <Markdown
             remarkPlugins={[gfm]}
@@ -205,6 +116,7 @@ const Message = memo(function Message({
           >
             {turn.answer}
           </Markdown>
+          <CommandHistory commands={turn.commands ?? []} />
           {turn.changes?.map((change) => (
             <div key={change.path}>
               <button

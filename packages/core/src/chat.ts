@@ -48,6 +48,7 @@ interface Job {
   turn: Turn;
   session?: AgentSession;
   flush?: ReturnType<typeof setTimeout>;
+  idle?: ReturnType<typeof setTimeout>;
   stopped?: 'cancelled' | 'timeout';
   done?: Promise<void>;
   commandActive?: boolean;
@@ -197,7 +198,8 @@ export class Conversations {
         workspace.command = (request, options) =>
           this.runCommand(job, prepareCommand, recordCommand, request, options);
       }
-      task = { workspace, maxRequests: input.maxRequests ?? 10 };
+      turn.requests = 0;
+      task = { workspace, maxRequests: input.maxRequests ?? null };
     }
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
@@ -220,6 +222,12 @@ export class Conversations {
         this.stop(job, 'cancelled');
       }
     }, 60);
+  }
+
+  private watch(job: Job) {
+    if (job.stopped || job.commandApproval) return;
+    clearTimeout(job.idle);
+    job.idle = setTimeout(() => this.stop(job, 'timeout'), 120_000);
   }
 
   decideCommand({ chatId, turnId, id, allow }: CommandDecision) {
@@ -266,8 +274,11 @@ export class Conversations {
     job.turn.commands.push(entry);
     options.signal.addEventListener('abort', abort, { once: true });
     try {
+      clearTimeout(job.idle);
+      delete job.idle;
       this.publish(job);
       const approved = await approval;
+      this.watch(job);
       if (job.stopped || options.signal.aborted) return { state: 'cancelled' } as const;
       if (!approved) {
         entry.state = 'denied';
@@ -280,6 +291,7 @@ export class Conversations {
         signal: options.signal,
         onChanges: (batch) => recordCommand(entry, batch),
         onData: (text) => {
+          this.watch(job);
           const output = entry.output + text;
           entry.output = output.slice(-16000);
           entry.outputStart += output.length - entry.output.length;
@@ -303,6 +315,7 @@ export class Conversations {
       options.signal.removeEventListener('abort', abort);
       delete job.commandApproval;
       delete job.commandActive;
+      this.watch(job);
       this.queuePublish(job);
     }
   }
@@ -316,21 +329,26 @@ export class Conversations {
     const { chat, turn } = job;
     const sequence = chat.version;
     let compacted: ContextCheckpoint | undefined;
-    const timer = setTimeout(() => this.stop(job, 'timeout'), 120000);
+    this.watch(job);
     try {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         sequence,
         checkpoint,
       });
       if (job.stopped) return;
+      this.watch(job);
       const result = await job.session.run(turn.input, (event) => {
         if (job.stopped) return;
+        this.watch(job);
         if (event.type === 'context-checkpoint') {
           compacted = event.checkpoint;
           return;
         }
         if (event.type === 'text') turn.answer += event.delta;
-        else if (event.type === 'usage') {
+        else if (event.type === 'thinking') {
+          turn.thinking =
+            (turn.thinking ?? '') + (event.start && turn.thinking ? '\n\n' : '') + event.delta;
+        } else if (event.type === 'usage') {
           turn.usage = addUsage(event, turn.usage);
           if (event.purpose === 'compaction' && turn.compaction)
             turn.compaction.usage = addUsage(event, turn.compaction.usage);
@@ -344,8 +362,9 @@ export class Conversations {
         } else if (event.type === 'compaction') {
           turn.compaction ??= { state: event.state, requests: 0, usage: null };
           turn.compaction.state = event.state;
-        } else if (event.type === 'request' && event.purpose === 'compaction' && turn.compaction) {
-          turn.compaction.requests++;
+        } else if (event.type === 'request') {
+          if (turn.requests !== undefined) turn.requests++;
+          if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
         } else if (event.type === 'tool' && event.state !== 'started') {
           turn.tools ??= [];
           turn.tools.push({
@@ -365,11 +384,11 @@ export class Conversations {
       turn.status = 'failed';
       turn.error = reasons.provider;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(job.idle);
       clearTimeout(job.flush);
       if (job.stopped) {
         turn.status = job.stopped === 'timeout' ? 'failed' : 'cancelled';
-        turn.error = job.stopped === 'timeout' ? '模型响应超时' : null;
+        turn.error = job.stopped === 'timeout' ? '连续 120 秒无进展，已停止本轮' : null;
       }
       if (turn.compaction?.state === 'started') turn.compaction.state = 'failed';
       chat.running = false;

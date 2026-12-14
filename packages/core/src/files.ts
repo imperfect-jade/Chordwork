@@ -10,7 +10,7 @@ import type {
 
 export interface FileTask {
   workspace: TaskWorkspace;
-  maxRequests: number;
+  maxRequests: number | null;
 }
 
 function raw(file: TextFile) {

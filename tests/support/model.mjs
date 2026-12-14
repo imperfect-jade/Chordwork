@@ -31,6 +31,11 @@ export async function modelServer(reply, ids = []) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     }
     send({ role: 'assistant' });
+    for (const chunk of response.reasoning ?? []) {
+      send({ reasoning_content: chunk });
+      if (response.delay) await new Promise((resolve) => setTimeout(resolve, response.delay));
+      if (res.destroyed) return;
+    }
     for (const part of response.parts ?? []) {
       if (response.delay) await new Promise((resolve) => setTimeout(resolve, response.delay));
       if (res.destroyed) return;

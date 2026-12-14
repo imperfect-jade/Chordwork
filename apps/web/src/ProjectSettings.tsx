@@ -1,4 +1,4 @@
-import type { Permission, Project } from '@chordwork/client';
+import { MAX_REQUEST_LIMIT, type Permission, type Project } from '@chordwork/client';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import PermissionSelect from './PermissionSelect.js';
@@ -47,7 +47,7 @@ export default function ProjectSettings(props: Props) {
         {props.permission && props.permission !== 'none' && (
           <>
             <dt>
-              <label htmlFor="project-request-limit">工作区每轮最多请求</label>
+              <label htmlFor="project-request-limit">每轮模型请求上限</label>
             </dt>
             <dd>
               <select
@@ -55,11 +55,17 @@ export default function ProjectSettings(props: Props) {
                 value={props.limit}
                 onChange={(e) => props.setLimit(Number(e.target.value))}
               >
-                {Array.from({ length: 12 }, (_, i) => i + 1).map((limit) => (
-                  <option key={limit}>{limit}</option>
+                <option value={0}>不限次数</option>
+                {Array.from({ length: MAX_REQUEST_LIMIT }, (_, i) => i + 1).map((limit) => (
+                  <option value={limit} key={limit}>
+                    {limit} 次
+                  </option>
                 ))}
-              </select>{' '}
-              次 · 可能多次计费
+              </select>
+              <small>
+                本浏览器对此项目生效，含上下文摘要。
+                {props.limit ? '达到上限会停止本轮。' : '任务可持续请求并产生费用，随时可停止。'}
+              </small>
             </dd>
           </>
         )}

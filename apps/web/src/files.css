@@ -254,37 +254,140 @@
 .fileTrace summary {
   cursor: pointer;
 }
-.commandCard {
-  margin: 8px 0 16px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+.commandApproval {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
+  max-height: min(46dvh, 350px);
+  background: white;
+  border: 1px solid #d7d6e3;
+  border-radius: 18px;
+  padding: 14px 16px 12px;
+  box-shadow: 0 5px 24px #28234b0a;
 }
-.commandCard dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 10px;
-  margin: 8px 0;
-  font-size: 0.875em;
+.commandApproval strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
 }
-.commandCard dd {
-  margin: 0;
+.approvalTitle {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+.approvalTitle button {
+  color: var(--accent);
+  white-space: nowrap;
+  padding: 2px 0;
+}
+.commandPreview {
+  width: min(780px, 92vw);
+  max-height: 85dvh;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: inherit;
+}
+.commandPreview::backdrop {
+  background: #181a2933;
+}
+.approvalBody {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+.commandApproval,
+.commandHistory {
+  font-size: 13px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.commandCard pre {
-  max-height: 220px;
-  overflow: auto;
-}
-.commandCard > pre {
-  max-height: none;
+.commandSource,
+.markdown .commandSource,
+.markdown .commandOutput {
+  margin: 0 0 7px;
+  background: #f6f6fa;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font:
+    13px / 1.55 Consolas,
+    monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.commandPreview .commandSource {
+  margin-top: 12px;
+  max-height: 65dvh;
+  overflow: auto;
+}
+.approvalBody > .commandSource {
+  max-height: min(15dvh, 104px);
+  overflow: auto;
+  margin-top: 6px;
+}
+.markdown .commandOutput {
+  margin-top: 7px;
+  max-height: 240px;
+}
+.commandScope {
+  display: flex;
+  gap: 2px 14px;
+  flex-wrap: wrap;
+  color: #555967;
+  font-size: 12px;
+}
+.commandWarning,
+.markdown .commandWarning {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #815323;
+}
+.commandEnv {
+  font-size: 12px;
+  color: #606370;
+}
+.commandHistory {
+  margin: 6px 0 10px;
+  color: #555967;
+}
+.commandHistory details:not(.commandEnv) {
+  margin: 5px 0 5px 12px;
+}
+.commandHistory summary,
+.commandEnv summary {
+  cursor: pointer;
+  padding: 3px 0;
+}
+.commandTitle {
+  display: inline-flex;
+  width: calc(100% - 22px);
+  gap: 10px;
+  vertical-align: bottom;
+}
+.commandTitle :where(span:first-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  font-family: Consolas, monospace;
+}
 .commandActions {
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.commandActions button {
+  width: auto;
+  margin-top: 0;
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+.commandActions button:first-child {
+  margin-right: auto;
+  color: var(--muted);
 }
 .fileTrace div {
   white-space: pre-wrap;

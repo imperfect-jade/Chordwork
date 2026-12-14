@@ -396,6 +396,26 @@ article {
   font-size: 15px;
   line-height: 1.85;
 }
+.thinking {
+  margin: 0 0 12px;
+  color: #626572;
+  font-size: 13px;
+}
+.thinking summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.thinking div {
+  white-space: pre-wrap;
+  border-left: 2px solid #dedbea;
+  padding: 0 12px;
+  margin: 6px 0;
+  line-height: 1.7;
+}
+.thinking[open] div {
+  max-height: 32dvh;
+  overflow: auto;
+}
 .markdown p,
 .markdown ul,
 .markdown ol,

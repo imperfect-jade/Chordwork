@@ -111,7 +111,7 @@ export class ChatApi {
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: task?.maxRequests ?? 1,
+          maxRequests: task ? task.maxRequests : 1,
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,

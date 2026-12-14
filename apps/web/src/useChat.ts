@@ -29,7 +29,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     fileHistoryFrom: number;
   }>();
   const [setting, setSetting] = useState(false);
-  const [limit, setLimit] = useState(10);
+  const [limits, setLimits] = useState<Record<string, number>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = id || `new:${draftProject}`;
   const draft = drafts[draftKey] ?? '';
@@ -37,6 +37,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const data = history?.chat.id === id ? history : undefined;
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const projectId = id ? chat?.projectId : draftProject || undefined;
+  const limitKey = `requestLimit:${projectId}`;
+  const limit = limits[limitKey] ?? Number(localStorage.getItem(limitKey));
+  function setLimit(value: number) {
+    localStorage.setItem(limitKey, String(value));
+    setLimits((old) => ({ ...old, [limitKey]: value }));
+  }
   const project = projects.find((p) => p.id === projectId);
   const override = id
     ? chat?.permission
@@ -210,7 +216,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         input: draft,
         permission,
         initialPermission: !id && permission ? override : undefined,
-        maxRequests: permission && permission !== 'none' ? limit : undefined,
+        maxRequests: permission && permission !== 'none' && limit ? limit : undefined,
         modelKey: model.key,
         version: chat?.version ?? 0,
       });

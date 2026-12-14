@@ -34,7 +34,7 @@
 
 ## 项目文件
 
-项目的默认权限由普通会话继承。新项目预选 `workspace-write`，旧项目升级后使用 `none`。可写时工具直接落盘，停止生成后已写入的文件仍然保留。开启文件工具时默认每轮最多 10 次请求。下面的脚本命令省略 `npm run cli --`。
+项目的默认权限由普通会话继承。新项目预选 `workspace-write`，旧项目升级后使用 `none`。可写时工具直接落盘，停止生成后已写入的文件仍然保留。开启文件工具时默认不限次数，可能持续计费。下面的脚本命令省略 `npm run cli --`。
 
 - `projects add 名称 绝对路径 --permission read-only` 创建默认只读项目。已有项目用 `projects permission 项目ID workspace-write` 修改默认值。
 - `send new "审查项目" --project 项目ID --permission read-only` 单独设置新会话权限。省略权限时跟随项目。
@@ -42,7 +42,7 @@
 - 文件权限为只读或可写时，普通项目对话将工作目录绝对路径发给所选模型，文件工具仍使用项目相对路径。独立对话、关闭文件访问及工作流讨论不附带工作目录。历史消息中的路径不会自动删除。
 - 交互终端用 `/permission` 查看权限，通过 `/permission read-only` 或 `/project-permission workspace-write` 调整。
 
-普通项目对话按当前权限使用项目根目录。脚本可用 `send new "找出渲染入口" --project 项目ID --permission read-only --requests 8` 设置新会话为只读并限制请求次数。启用文件工具后默认每轮最多 10 次请求，`--requests` 支持 1 到 12。
+普通项目对话按当前权限使用项目根目录。脚本可用 `send new "找出渲染入口" --project 项目ID --permission read-only --requests 8` 设置新会话为只读并限制请求次数。`--requests` 支持 1 至 100，摘要计入次数。省略时本轮不限次数。浏览器设置只在本地浏览器生效。CLI 等待命令审批时暂停无进展计时。模型公开返回的思考文本流式写入标准错误，`history` 可重看，`--json` 结果中的 `thinking` 与 `answer` 分开。
 
 交互命令 `/files [目录]`、`/read 路径`、`/find 关键词` 只在本地列目录、查看文本、检索内容，不调用模型。路径相对项目根目录，用 `/` 分隔。脚本命令如下。
 

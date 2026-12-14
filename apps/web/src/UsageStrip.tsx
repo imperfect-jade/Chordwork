@@ -22,9 +22,18 @@ export default function UsageStrip({
     }
   }
   const used = context?.used;
+  const latest = turns.at(-1);
   const occupancy = context && used != null ? used / context.capacity : undefined;
   return (
     <fieldset className="usageStrip" aria-label="对话用量">
+      {latest?.requests !== undefined && (
+        <span title="含摘要请求，每次请求可能计费">
+          本轮请求{' '}
+          <strong>
+            {latest.requests} / {latest.maxRequests ?? '不限'}
+          </strong>
+        </span>
+      )}
       <span
         title={total ? `本对话累计已报告 ${exact.format(total)} Token` : '暂无已报告的 Token 用量'}
       >

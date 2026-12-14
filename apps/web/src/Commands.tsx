@@ -1,0 +1,169 @@
+import { type CommandRecord, commandFileStatus, type Turn } from '@chordwork/client';
+import { Terminal } from 'lucide-react';
+import { useRef, useState } from 'react';
+
+const states = {
+  waiting: '等待批准',
+  running: '运行中',
+  completed: '已完成',
+  failed: '失败',
+  denied: '已拒绝',
+  cancelled: '已取消',
+  'timed-out': '已超时',
+  interrupted: '已中断',
+};
+
+function CommandDetail({ command: c }: { command: CommandRecord }) {
+  const warning = commandFileStatus(c);
+  return (
+    <>
+      <div className="commandScope">
+        <span>
+          {c.command.split('\n').length} 行 · {Array.from(c.command).length} 字符
+        </span>
+        <span>禁用网络 · {c.timeout} 秒</span>
+        {c.outputDirectory ? (
+          <b>可写目录 · {c.outputDirectory}</b>
+        ) : (
+          <span>项目只读 · {c.cwd}</span>
+        )}
+      </div>
+      {warning && <p className="commandWarning">{warning}</p>}
+      <pre dir="ltr" className="commandSource">
+        {c.command}
+      </pre>
+      {(c.outputDirectory || c.toolchain) && (
+        <details className="commandEnv">
+          <summary>
+            {c.outputDirectory ? '工作目录与工具' : '开发工具'} ·{' '}
+            {c.toolchain?.map((tool) => tool.name).join('、') || '未检测到'}
+          </summary>
+          {c.outputDirectory && <div>工作目录 · {c.cwd}</div>}
+          {c.toolchain?.map((tool) => (
+            <div key={tool.name}>{tool.path}</div>
+          ))}
+          {!!c.toolchain?.length && <div>工具只读，可列出安装目录。项目脚本在同一沙箱运行。</div>}
+        </details>
+      )}
+      {c.error && <div role="status">{c.error}</div>}
+      {c.output && (
+        <pre className="commandOutput">
+          {c.outputStart > 0 && '［已省略较早的输出］\n'}
+          {c.output}
+        </pre>
+      )}
+    </>
+  );
+}
+
+export function CommandApproval({
+  command,
+  turn,
+  online,
+  decide,
+  stop,
+}: {
+  command: CommandRecord;
+  turn: Turn;
+  online: boolean;
+  decide: (chatId: string, turnId: string, id: string, allow: boolean) => Promise<void>;
+  stop: (turn: Turn) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const preview = useRef<HTMLDialogElement>(null);
+  async function submit(allow: boolean) {
+    if (busy || !online) return;
+    setBusy(true);
+    try {
+      await decide(turn.chatId, turn.id, command.id, allow);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="commandApproval" aria-label="命令审批">
+      <div className="approvalTitle">
+        <strong role="status">
+          <Terminal size={17} />
+          允许运行这条 PowerShell 命令吗？
+        </strong>
+        <button type="button" onClick={() => preview.current?.showModal()}>
+          查看全文
+        </button>
+      </div>
+      <dialog className="commandPreview" aria-label="完整命令" ref={preview}>
+        <div className="approvalTitle">
+          <strong>完整命令</strong>
+          <button type="button" onClick={() => preview.current?.close()}>
+            关闭
+          </button>
+        </div>
+        <pre dir="ltr" className="commandSource">
+          {command.command}
+        </pre>
+      </dialog>
+      <div className="approvalBody">
+        <CommandDetail command={command} />
+      </div>
+      <div className="commandActions">
+        <button type="button" disabled={busy || !online} onClick={() => void stop(turn)}>
+          停止任务
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy || !online}
+          onClick={() => void submit(false)}
+        >
+          拒绝
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || !online}
+          onClick={() => void submit(true)}
+        >
+          批准一次
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
+  const records = commands.filter((c) => c.state !== 'waiting');
+  if (!records.length) return null;
+  const failed = records.filter((c) =>
+    ['failed', 'timed-out', 'interrupted'].includes(c.state),
+  ).length;
+  const partial = records.some(
+    (c) =>
+      c.outputDirectory &&
+      c.state !== 'denied' &&
+      c.state !== 'running' &&
+      c.tracking?.state !== 'tracked',
+  );
+  return (
+    <details className="commandHistory">
+      <summary>
+        命令记录 · {records.length} 条{records.some((c) => c.state === 'running') && ' · 运行中'}
+        {failed > 0 && ` · ${failed} 条异常`}
+        {partial && ' · 部分输出需核对'}
+      </summary>
+      {records.map((c) => (
+        <details key={c.id}>
+          <summary>
+            <span className="commandTitle">
+              <span>{c.command.split('\n')[0]}</span>
+              <span>
+                {states[c.state]}
+                {c.exitCode !== undefined && ` · 退出码 ${c.exitCode}`}
+              </span>
+            </span>
+          </summary>
+          <CommandDetail command={c} />
+        </details>
+      ))}
+    </details>
+  );
+}

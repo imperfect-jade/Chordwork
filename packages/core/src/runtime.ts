@@ -30,6 +30,8 @@ export type RuntimeEvent =
   | ToolEvent
   | { type: 'request'; purpose: 'chat' | 'compaction' }
   | { type: 'text'; delta: string }
+  | { type: 'thinking'; delta: string; start: boolean }
+  | { type: 'activity' }
   | {
       type: 'usage';
       purpose: 'chat' | 'compaction';
@@ -62,9 +64,10 @@ export interface AgentRuntime {
 /** Count network attempts, even if a response is lost. This is not a monetary limit. */
 export class RequestBudget {
   #remaining: number;
-  constructor(limit: number) {
-    if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid request limit');
-    this.#remaining = limit;
+  constructor(limit: number | null) {
+    if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0))
+      throw new RangeError('Invalid request limit');
+    this.#remaining = limit ?? Number.POSITIVE_INFINITY;
   }
 
   get remaining() {

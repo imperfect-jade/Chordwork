@@ -175,8 +175,15 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   });
   const unsubscribe = session.subscribe((event) => {
     if (!current) return;
-    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-      current.emit({ type: 'text', delta: event.assistantMessageEvent.delta });
+    if (event.type === 'message_update') {
+      const part = event.assistantMessageEvent;
+      if (part.type === 'text_delta') current.emit({ type: 'text', delta: part.delta });
+      else if (part.type === 'thinking_start') current.newThought = true;
+      else if (part.type === 'thinking_delta' && part.delta && !current.compacting) {
+        // Display only provider-supplied text, never signatures or opaque reasoning data.
+        current.emit({ type: 'thinking', start: current.newThought, delta: part.delta });
+        current.newThought = false;
+      } else if (part.type === 'toolcall_delta') current.emit({ type: 'activity' });
     } else if (event.type === 'message_end' && event.message.role === 'assistant') {
       const message = event.message;
       // Pi may run several calls from one response sequentially. A read in
@@ -284,6 +291,7 @@ function captureCheckpoint(
 }
 
 class Turn {
+  newThought = true;
   cancelled = false;
   compacting = false;
   compactionFailed = false;

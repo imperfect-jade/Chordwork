@@ -3,7 +3,7 @@ import { type AgentSession, RequestBudget, type SessionOptions } from '@chordwor
 
 interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'workspace'> {
   connection: PiConnection;
-  maxRequests: number;
+  maxRequests: number | null;
   discussion?: boolean;
   continuity?: { sequence: number; checkpoint: SessionOptions['checkpoint'] };
 }

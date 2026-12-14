@@ -27,6 +27,8 @@ export function clean(text: string) {
 
 function contextStatus(turn: Turn) {
   const lines: string[] = [];
+  if (turn.requests !== undefined)
+    lines.push(`本轮请求 ${turn.requests} / ${turn.maxRequests ?? '不限'}`);
   if (turn.omitted) lines.push(`本轮有 ${turn.omitted} 轮历史未纳入模型上下文`);
   if (turn.compaction && turn.compaction.state !== 'started') {
     const state = turn.compaction.state === 'completed' ? '已压缩上下文' : '上下文压缩未完成';
@@ -60,7 +62,9 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
 export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
-    console.log(clean(`\n你  ${turn.input}\nPi  ${turn.answer}`));
+    console.log(clean(`\n你  ${turn.input}`));
+    if (turn.thinking) console.log(clean(`模型思考  ${turn.thinking}`));
+    console.log(clean(`Pi  ${turn.answer}`));
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
     for (const command of turn.commands ?? []) {
@@ -141,12 +145,14 @@ export async function exchange(
     version: chat?.version ?? 0,
   };
   let printed = '';
+  let thought = '';
+  let thinking = false;
   const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
   const stop = () => {
     void client.cancel(chatId, message.id).catch(() => {});
   };
   try {
-    for await (const event of client.events(AbortSignal.timeout(150000))) {
+    for await (const event of client.events(new AbortController().signal)) {
       if (event.type === 'ready') {
         if (signal?.aborted) throw new Error('已取消');
         await client.send(message);
@@ -154,11 +160,25 @@ export async function exchange(
         signal?.addEventListener('abort', stop, { once: true });
         if (!json) {
           if (!chat) console.error(`对话  ${chatId}`);
-          process.stdout.write('Pi  ');
         }
       }
       if (event.type !== 'turn' || event.turn.id !== message.id) continue;
       const { turn } = event;
+      if (!json && turn.thinking && turn.thinking !== thought) {
+        const delta = clean(turn.thinking.slice(thought.length));
+        process.stderr.write(`${thinking ? '' : '\n模型思考  '}${delta}`);
+        thought = turn.thinking;
+        thinking = true;
+      }
+      if (
+        thinking &&
+        (turn.answer !== printed ||
+          turn.status !== 'running' ||
+          turn.commands?.at(-1)?.state === 'waiting')
+      ) {
+        process.stderr.write('\n');
+        thinking = false;
+      }
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);
         if (command.state === 'waiting' && !previous) {
@@ -191,6 +211,7 @@ export async function exchange(
       }
       if (!json) {
         const answer = clean(turn.answer);
+        if (!printed && answer) process.stdout.write('Pi  ');
         process.stdout.write(
           answer.startsWith(printed) ? answer.slice(printed.length) : `\n${answer}`,
         );

@@ -1102,6 +1102,54 @@ function promptCwd(request) {
   return /<cwd>\n([^\n]+)\n<\/cwd>/.exec(prompt)?.[1];
 }
 
+test('T181 project turns continue beyond twelve calls by default and respect custom limits', async (t) => {
+  const { web, cli, input, requests } = await directoryTurn(t, (_, n) =>
+    n === 14 ? { parts: ['completed'] } : { tool: 'ls', args: { path: 'src' } },
+  );
+  const turn = await runTurn(web, { ...input, maxRequests: undefined });
+  assert.equal(turn.status, 'completed');
+  assert.equal(turn.requests, 14);
+  assert.equal(turn.maxRequests, undefined);
+  const limited = await runTurn(cli, {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 1,
+    maxRequests: 13,
+  });
+  assert.equal(limited.status, 'failed');
+  assert.equal(limited.requests, 13);
+  assert.equal(requests.length, 27);
+  assert.match(limited.error, /请求上限/);
+});
+
+test('T182 provider reasoning streams separately across tools, stays in history and out of future prompts', async (t) => {
+  const { web, cli, input, requests } = await directoryTurn(
+    t,
+    (_, n) =>
+      [
+        { reasoning: ['first-public', '-part'], delay: 150, tool: 'ls', args: { path: 'src' } },
+        { reasoning: ['second-public'], parts: ['final'] },
+        { parts: ['follow-up'] },
+      ][n - 1],
+  );
+  let streamed = false;
+  for await (const event of web.events(AbortSignal.timeout(12000))) {
+    if (event.type === 'ready') await web.send(input);
+    if (event.type !== 'turn' || event.turn.id !== input.id) continue;
+    if (event.turn.status !== 'running') break;
+    if (event.turn.thinking === 'first-public' && !event.turn.answer) streamed = true;
+  }
+  const turn = (await cli.history(input.chatId)).turns[0];
+  assert.equal(turn.answer, 'final');
+  assert.equal(turn.thinking, 'first-public-part\n\nsecond-public');
+  assert.ok(requests[1].body.messages.some((m) => m.reasoning_content === 'first-public-part'));
+  assert.ok(streamed);
+  assert.equal(requests.length, 2);
+  const next = await runTurn(cli, { ...input, version: 1, id: crypto.randomUUID() });
+  assert.equal(next.thinking, undefined);
+  assert.doesNotMatch(JSON.stringify(requests[2].body.messages), /first-public|second-public/);
+});
+
 test('T156 only authorized project turns send the verified root to Pi', async (t) => {
   const { root, web, cli, input, run, requests } = await directoryTurn(t, () => ({
     parts: ['ok'],

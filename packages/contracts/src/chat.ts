@@ -8,7 +8,8 @@ z.config({ jitless: true });
 
 const id = z.uuid();
 const count = z.int().nonnegative();
-const maxRequests = z.int().min(1).max(12);
+export const MAX_REQUEST_LIMIT = 100;
+const maxRequests = z.int().min(1).max(MAX_REQUEST_LIMIT);
 const usage = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
 const key = z.string().regex(/^[a-f0-9]{32}$/);
 export const modelSchema = z.object({
@@ -93,6 +94,8 @@ export const turnSchema = z.object({
   chatId: id,
   input: z.string(),
   answer: z.string(),
+  thinking: z.string().optional(),
+  requests: count.optional(),
   created: count,
   bindingVersion: bindingVersionSchema.optional(),
   omitted: count,

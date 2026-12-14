@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
+import { CommandApproval } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
 import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
@@ -109,6 +110,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [moveNotice, setMoveNotice] = useState('');
   const [moving, setMoving] = useState(false);
   const moveInFlight = useRef(false);
+  const pendingCommand = c.running?.commands?.find((cmd) => cmd.state === 'waiting');
   const latestTurn = c.turns.at(-1);
   const changes = latestTurn?.changes;
   const panelChanges = new Map<string, { turnId: string; change: FileChange }>();
@@ -144,6 +146,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       if (follow.current) el.scrollTop = el.scrollHeight;
     });
     observer.observe(el.firstElementChild);
+    observer.observe(el);
     return () => observer.disconnect();
   }, [c.id]);
   const choose = (id: string, projectId?: string) => {
@@ -376,7 +379,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     key={t.id}
                     turn={t}
                     review={reviewFile}
-                    decideCommand={c.online ? c.decideCommand : undefined}
                     openRecovery={
                       project?.status === 'ready' &&
                       (t.bindingVersion ?? 0) >= project.fileHistoryFrom &&
@@ -410,7 +412,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
         )}
         <div className="column controls">
-          {latestTurn && changes && changes.length > 0 && (
+          {!pendingCommand && latestTurn && changes && changes.length > 0 && (
             <div className="changeStrip">
               <span>
                 {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
@@ -448,83 +450,99 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
-          <div className="composer">
-            <textarea
-              aria-label="输入消息"
-              rows={3}
-              maxLength={8000}
-              ref={editor}
-              readOnly={c.sending || c.loading}
-              aria-busy={c.loading}
-              placeholder={
-                c.loading
-                  ? '正在读取对话…'
-                  : discussion
-                    ? '与主 Agent 讨论需求…'
-                    : project
-                      ? '开始项目对话…'
-                      : '向 Chordwork 提问…'
-              }
-              value={c.draft}
-              onChange={(e) => c.setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !c.running) {
-                  e.preventDefault();
-                  if (c.draft.trim()) submit();
-                }
-              }}
+          {c.running && pendingCommand ? (
+            <CommandApproval
+              key={pendingCommand.id}
+              command={pendingCommand}
+              turn={c.running}
+              online={c.online}
+              decide={c.decideCommand}
+              stop={c.cancel}
             />
-            <div className="row">
-              <button
-                type="button"
-                className="picker"
-                onClick={() => setModels(c.index.models.length ? 'pick' : 'api')}
-                title={c.model?.endpoint}
-              >
-                <span className="pi">π</span>
-                <span>
-                  {c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}
-                  {c.model?.label &&
-                  c.index.models.filter((m) => m.name === c.model?.name).length > 1
-                    ? ` · ${c.model.label}`
-                    : ''}
-                </span>
-                <ChevronDown />
-              </button>
-              {project && c.permission && (
-                <PermissionSelect
-                  value={c.override ?? 'inherit'}
-                  projectDefault={project.defaultPermission}
-                  disabled={!inputReady || !!c.running}
-                  change={(value) => void c.changePermission('chat', value)}
-                />
-              )}
-              {c.running ? (
+          ) : (
+            <div className="composer">
+              <textarea
+                aria-label="输入消息"
+                rows={3}
+                maxLength={8000}
+                ref={editor}
+                readOnly={c.sending || c.loading}
+                aria-busy={c.loading}
+                placeholder={
+                  c.loading
+                    ? '正在读取对话…'
+                    : discussion
+                      ? '与主 Agent 讨论需求…'
+                      : project
+                        ? '开始项目对话…'
+                        : '向 Chordwork 提问…'
+                }
+                value={c.draft}
+                onChange={(e) => c.setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    !c.running
+                  ) {
+                    e.preventDefault();
+                    if (c.draft.trim()) submit();
+                  }
+                }}
+              />
+              <div className="row">
                 <button
-                  className="send"
                   type="button"
-                  title="停止生成"
-                  aria-label="停止生成"
-                  onClick={() => {
-                    if (c.running) void c.cancel(c.running);
-                  }}
+                  className="picker"
+                  onClick={() => setModels(c.index.models.length ? 'pick' : 'api')}
+                  title={c.model?.endpoint}
                 >
-                  <Square size={14} fill="currentColor" />
+                  <span className="pi">π</span>
+                  <span>
+                    {c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}
+                    {c.model?.label &&
+                    c.index.models.filter((m) => m.name === c.model?.name).length > 1
+                      ? ` · ${c.model.label}`
+                      : ''}
+                  </span>
+                  <ChevronDown />
                 </button>
-              ) : (
-                <button
-                  className="send"
-                  type="button"
-                  title="发送消息"
-                  aria-label="发送消息"
-                  disabled={!c.draft.trim() || !inputReady}
-                  onClick={submit}
-                >
-                  <ArrowUp size={20} />
-                </button>
-              )}
+                {project && c.permission && (
+                  <PermissionSelect
+                    value={c.override ?? 'inherit'}
+                    projectDefault={project.defaultPermission}
+                    disabled={!inputReady || !!c.running}
+                    change={(value) => void c.changePermission('chat', value)}
+                  />
+                )}
+                {c.running ? (
+                  <button
+                    className="send"
+                    type="button"
+                    title="停止生成"
+                    aria-label="停止生成"
+                    onClick={() => {
+                      if (c.running) void c.cancel(c.running);
+                    }}
+                  >
+                    <Square size={14} fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    className="send"
+                    type="button"
+                    title="发送消息"
+                    aria-label="发送消息"
+                    disabled={!c.draft.trim() || !inputReady}
+                    onClick={submit}
+                  >
+                    <ArrowUp size={20} />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
           {!c.id ? (
             <div className="ideas">
               {project && (

@@ -8,7 +8,12 @@ import {
   type ServiceHealth,
 } from '@chordwork/contracts';
 
-export { localAddress, SERVER_PORT_FILE, type ServiceHealth } from '@chordwork/contracts';
+export {
+  localAddress,
+  MAX_REQUEST_LIMIT,
+  SERVER_PORT_FILE,
+  type ServiceHealth,
+} from '@chordwork/contracts';
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
