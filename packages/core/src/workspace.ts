@@ -41,7 +41,8 @@ export interface FileReplacement {
 /** A single authorized snapshot. A failed or out-of-range read cannot authorize editing. */
 export interface WorkspaceFile {
   read(signal: AbortSignal): Promise<string>;
-  confirmRead?(): void;
+  confirmRead?(firstLine: number, count: number): void;
+  checkEdit?(start: number, end: number): void;
   /** Host checks authorization and the current baseline immediately before applying a change. */
   replace?(
     change: FileReplacement,

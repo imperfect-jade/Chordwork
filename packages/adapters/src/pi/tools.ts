@@ -117,7 +117,10 @@ export function workspaceTools(
           if (result.details?.truncation?.firstLineExceedsLimit)
             throw new ChatError(413, '单行超出 Pi 读取上限，请用正文搜索定位或跳到下一行');
           signal.throwIfAborted();
-          file.confirmRead?.();
+          file.confirmRead?.(
+            args.offset ?? 1,
+            result.details?.truncation?.outputLines ?? args.limit ?? 100,
+          );
           return result;
         },
         args.path,
@@ -130,7 +133,7 @@ export function workspaceTools(
       ...edit,
       parameters: Type.Object({ ...edit.parameters.properties, path: filePath }),
       description:
-        'Edit a project file after read. Each oldText must be exact, unique and non-overlapping.',
+        'Edit only text covered by read in this version. Each oldText must be exact, unique and non-overlapping. Read again after partial edits.',
       executionMode: 'sequential',
       execute: (id, args, signal, update, ctx) =>
         invoke(
@@ -141,10 +144,12 @@ export function workspaceTools(
             const file = open(args.path, 'edit');
             const before = await file.read(signal);
             // Pi may fall back to fuzzy matching. Only exact source fragments are authorized here.
-            if (
-              args.edits.some(({ oldText }) => !before.includes(oldText.replaceAll('\r\n', '\n')))
-            )
-              throw new ChatError(409, '原文不匹配，请重新读取当前文件');
+            for (const { oldText } of args.edits) {
+              const fragment = oldText.replaceAll('\r\n', '\n');
+              const start = before.indexOf(fragment);
+              if (start === -1) throw new ChatError(409, '原文不匹配，请重新读取当前文件');
+              file.checkEdit?.(start, start + fragment.length);
+            }
             const tool = createEditToolDefinition(cwd, {
               operations: {
                 ...snapshot(before),
@@ -174,7 +179,7 @@ export function workspaceTools(
       parameters: Type.Object({ ...write.parameters.properties, path: filePath }),
       executionMode: 'sequential',
       description:
-        'Create a UTF-8 file in an existing project directory, or rewrite an existing file after read. Use a project-relative path.',
+        'Create UTF-8 text (up to 1 MiB) in an existing project directory. To replace a file, read every page of its current version this turn. For partial changes use edit.',
       execute: (id, args, signal, update, ctx) =>
         invoke(
           id,

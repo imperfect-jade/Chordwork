@@ -1396,6 +1396,79 @@ test('write respects the project boundary and file versions even for ignored fil
   assert.equal(readFileSync(join(dir, 'new.ts'), 'utf8'), 'external');
 });
 
+test('T146 only contiguous full reads of the current version allow a rewrite', async (t) => {
+  const path = 'src/paged.txt';
+  const page = (offset) => ({ tool: 'read', args: { path, offset, limit: 1 } });
+  const write = { tool: 'write', args: { path, content: 'rewritten' } };
+  const steps = [page(1), page(3), page(1), write, page(2), write, write, { parts: ['done'] }];
+  const { dir, run, requests, cli } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const disk = join(dir, 'paged.txt');
+  const original = '\uFEFFone\r\n二\r\nthree';
+  writeFileSync(disk, original);
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['completed', 'completed', 'completed', 'denied', 'completed', 'completed', 'denied'],
+  );
+  assert.match(requests[4].body.messages.at(-1).content, /完整读取/);
+  assert.equal(readFileSync(disk, 'utf8'), '\uFEFFrewritten');
+  await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
+  assert.equal(readFileSync(disk, 'utf8'), original);
+});
+
+test('T147 partial reads authorize only covered exact edits, including batch boundaries', async (t) => {
+  const path = 'src/partial.txt';
+  const edit = (...texts) => ({
+    tool: 'edit',
+    args: { path, edits: texts.map((oldText) => ({ oldText, newText: 'changed' })) },
+  });
+  const steps = [
+    { tool: 'read', args: { path, offset: 2, limit: 1 } },
+    edit('second', 'third'),
+    edit('second\nthird'),
+    edit('second'),
+    { tool: 'write', args: { path, content: 'bad' } },
+    { parts: ['ok'] },
+  ];
+  const { run, dir } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  writeFileSync(join(dir, 'partial.txt'), 'first\nsecond\nthird');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['completed', 'denied', 'denied', 'completed', 'denied'],
+  );
+  assert.equal(readFileSync(join(dir, 'partial.txt'), 'utf8'), 'first\nchanged\nthird');
+});
+
+test('T148 Pi byte truncation and an external change invalidate incomplete page coverage', async (t) => {
+  const path = 'src/length.txt';
+  const write = { tool: 'write', args: { path, content: 'bad' } };
+  const steps = [
+    { tool: 'read', args: { path, limit: 500 } },
+    write,
+    { tool: 'read', args: { path, offset: 2, limit: 1 } },
+    write,
+    { parts: ['ok'] },
+  ];
+  const { run, dir, requests } = await directoryTurn(
+    t,
+    (_, n) => {
+      if (n === 3) writeFileSync(join(dir, 'length.txt'), 'external\nsecond');
+      return steps[n - 1];
+    },
+    true,
+  );
+  writeFileSync(join(dir, 'length.txt'), `${'a'.repeat(50000)}\n${'b'.repeat(5000)}`);
+  const turn = await run();
+  assert.match(requests[1].body.messages.at(-1).content, /offset=2/);
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['completed', 'denied', 'completed', 'denied'],
+  );
+  assert.deepEqual(turn.changes, []);
+  assert.equal(readFileSync(join(dir, 'length.txt'), 'utf8'), 'external\nsecond');
+});
+
 test('write after a successful read can fill an empty file', async (t) => {
   const path = 'src/empty.ts';
   const steps = [

@@ -36,7 +36,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
             'Use ls to list, find for file globs, grep for text or regex, and read with offset/limit. Search results are relative to the search directory. Use project-relative paths with / for all inputs. Omit the directory to start at the project root.',
             'Recursive search follows fd and ripgrep ignore rules. Report the searched scope and any truncation or exclusions. No visible matches cannot establish that the entire project is clean. Use ls and explicit paths when needed. Avoid reading credentials or including secrets in replies.',
             options.workspace.editable
-              ? 'Use read first for existing files. Prefer edit for exact replacements. Use write for new files in existing directories or complete rewrites. Verify the changes with read.'
+              ? 'Use edit for exact changes within text already read. Use write for new files in existing directories or after reading every page of the current version this turn. Verify the changes with read.'
               : 'This directory is read-only.',
           ]
         : []),
