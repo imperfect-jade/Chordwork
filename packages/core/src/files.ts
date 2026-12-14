@@ -14,9 +14,14 @@ function raw(file: TextFile) {
   );
 }
 
+interface Page {
+  start: number;
+  end: number;
+}
+
 interface Observation {
   version: string;
-  pages: { start: number; end: number }[];
+  pages: Page[];
   // A fully known edit can be followed by another exact edit, but write needs a fresh read.
   knownText: boolean;
 }
@@ -32,10 +37,7 @@ function lineStart(text: string, first: number, lines: number) {
   return position;
 }
 
-function addPage(seen: Observation, text: string, firstLine: number, count: number) {
-  const start = lineStart(text, 0, firstLine - 1);
-  if (start > text.length || count < 1) return;
-  const page = { start, end: lineStart(text, start, count) };
+function addPage(seen: Observation, page: Page, length: number) {
   seen.pages = seen.pages.filter((other) => {
     if (other.end < page.start || other.start > page.end) return true;
     page.start = Math.min(other.start, page.start);
@@ -43,7 +45,7 @@ function addPage(seen: Observation, text: string, firstLine: number, count: numb
     return false;
   });
   seen.pages.push(page);
-  if (page.start === 0 && page.end > text.length) seen.knownText = true;
+  if (page.start === 0 && page.end > length) seen.knownText = true;
 }
 
 // Every tool reads the live workspace. Keep versions for concurrency checks, not a second filesystem.
@@ -55,6 +57,7 @@ export function prepareFiles(
 ): TaskWorkspace {
   project.checkAvailable();
   const observed = new Map<string, Observation>();
+  const pending = new Map<string, { version: string; length: number; pages: Page[] }>();
   const changes = new Map<string, FileChange>();
   function open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
     if (!editable && mode !== 'read') throw new ChatError(403, '目录只读');
@@ -68,13 +71,14 @@ export function prepareFiles(
       return {
         read: async () => file.text,
         confirmRead(firstLine, count) {
-          const current = observed.get(path);
-          const record =
-            current?.version === file.version
-              ? current
-              : { version: file.version, pages: [], knownText: false };
-          addPage(record, file.text, firstLine, count);
-          observed.set(path, record);
+          const start = lineStart(file.text, 0, firstLine - 1);
+          if (start > file.text.length || count < 1) return;
+          let batch = pending.get(path);
+          if (batch?.version !== file.version) {
+            batch = { version: file.version, length: file.text.length, pages: [] };
+            pending.set(path, batch);
+          }
+          batch.pages.push({ start, end: lineStart(file.text, start, count) });
         },
       };
     if (expected !== file?.version) throw new ChatError(409, '磁盘文件已变化，请重新读取');
@@ -99,6 +103,7 @@ export function prepareFiles(
         if (before !== (file?.text ?? '')) return 'conflict';
         if (file && before === after) return 'applied';
         const saved = project.save(path, after, expected ?? null);
+        pending.delete(path);
         observed.set(path, {
           version: saved.version,
           pages: [],
@@ -116,6 +121,18 @@ export function prepareFiles(
   return {
     editable,
     open,
+    acceptReads() {
+      for (const [path, batch] of pending) {
+        const current = observed.get(path);
+        const record =
+          current?.version === batch.version
+            ? current
+            : { version: batch.version, pages: [], knownText: false };
+        for (const page of batch.pages) addPage(record, page, batch.length);
+        observed.set(path, record);
+      }
+      pending.clear();
+    },
     list: (path) => project.list(path),
     searchTarget: (path, allowFile) => project.searchTarget(path, allowFile),
   };

@@ -53,6 +53,8 @@ export interface WorkspaceFile {
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
+  /** Only a subsequent model response can act on previously returned pages. */
+  acceptReads?(): void;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
   command?(request: CommandRequest, options: CommandOptions): Promise<CommandResult>;

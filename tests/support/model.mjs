@@ -36,22 +36,21 @@ export async function modelServer(reply, ids = []) {
       if (res.destroyed) return;
       send({ content: part });
     }
-    if (response.tool)
+    const calls = response.calls ?? (response.tool ? [response] : []);
+    if (calls.length)
       send({
-        tool_calls: [
-          {
-            index: 0,
-            id: `call_${requests.length}`,
-            type: 'function',
-            function: {
-              name: response.tool,
-              arguments: JSON.stringify(response.args),
-            },
+        tool_calls: calls.map(({ tool, args }, index) => ({
+          index,
+          id: `call_${requests.length}${index ? `_${index}` : ''}`,
+          type: 'function',
+          function: {
+            name: tool,
+            arguments: JSON.stringify(args),
           },
-        ],
+        })),
       });
     const input = response.input ?? 12;
-    send({}, response.finish ?? (response.tool ? 'tool_calls' : 'stop'), {
+    send({}, response.finish ?? (calls.length ? 'tool_calls' : 'stop'), {
       prompt_tokens: input,
       completion_tokens: 4,
       total_tokens: input + 4,

@@ -1448,6 +1448,28 @@ test('T149 credentials stay out of tool results, edits, search excerpts and hist
   assert.equal(turn.changes?.length ?? 0, 0);
 });
 
+test('T152 queued reads do not authorize changes in the same assistant message', async (t) => {
+  const path = 'src/batch.txt';
+  const page = (offset) => ({ tool: 'read', args: { path, offset, limit: 1 } });
+  const edit = { tool: 'edit', args: { path, edits: [{ oldText: 'one', newText: 'bad' }] } };
+  const write = { tool: 'write', args: { path, content: 'verified' } };
+  const steps = [
+    { calls: [page(1), edit] },
+    { calls: [page(2), write] },
+    write,
+    { parts: ['done'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  writeFileSync(join(dir, 'batch.txt'), 'one\ntwo');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['completed', 'denied', 'completed', 'denied', 'completed'],
+  );
+  assert.match(JSON.stringify(requests[2].body.messages), /完整读取/);
+  assert.equal(readFileSync(join(dir, 'batch.txt'), 'utf8'), 'verified');
+});
+
 test('T146 only contiguous full reads of the current version allow a rewrite', async (t) => {
   const path = 'src/paged.txt';
   const page = (offset) => ({ tool: 'read', args: { path, offset, limit: 1 } });

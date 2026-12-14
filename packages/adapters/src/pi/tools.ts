@@ -136,7 +136,7 @@ export function workspaceTools(
       ...edit,
       parameters: Type.Object({ ...edit.parameters.properties, path: filePath }),
       description:
-        'Edit only text covered by read in this version. Each oldText must be exact, unique and non-overlapping. Read again after partial edits.',
+        'Edit only text covered by read in this version. Wait for read results before editing. Each oldText must be exact, unique and non-overlapping. Read again after partial edits.',
       executionMode: 'sequential',
       execute: (id, args, signal, update, ctx) =>
         invoke(
@@ -182,7 +182,7 @@ export function workspaceTools(
       parameters: Type.Object({ ...write.parameters.properties, path: filePath }),
       executionMode: 'sequential',
       description:
-        'Create UTF-8 text (up to 1 MiB) in an existing project directory. To replace a file, read every page of its current version this turn. For partial changes use edit.',
+        'Create UTF-8 text (up to 1 MiB) in an existing project directory. To replace a file, wait for all read results covering its current version this turn. For partial changes use edit.',
       execute: (id, args, signal, update, ctx) =>
         invoke(
           id,

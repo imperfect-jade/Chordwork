@@ -174,6 +174,9 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       current.emit({ type: 'text', delta: event.assistantMessageEvent.delta });
     } else if (event.type === 'message_end' && event.message.role === 'assistant') {
       const message = event.message;
+      // Pi may run several calls from one response sequentially. A read in
+      // that batch has not informed the arguments of any sibling call.
+      options.workspace?.acceptReads?.();
       current.usage(message.usage, 'chat');
       current.answer = message.content
         .filter((part) => part.type === 'text')
