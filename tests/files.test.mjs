@@ -86,8 +86,69 @@ async function setup(t) {
       child.stdin.end(input);
     });
   }
-  return { web, cli, guest, id, root, dir, home, command };
+  return { web, cli, guest, id, root, dir, home, command, api };
 }
+test('T162 file tools, search and commands share project boundaries and reserved paths', async (t) => {
+  const { web, cli, id, root, home, api } = await setup(t);
+  const files = api.files(id, { bindingVersion: 0 });
+  const signal = AbortSignal.timeout(10000);
+  mkdirSync(join(root, '.git'));
+  mkdirSync(join(home, 'other'));
+  symlinkSync(join(home, 'other'), join(root, 'link'), 'junction');
+  writeFileSync(join(home, 'outside'), 'outside');
+  linkSync(join(home, 'outside'), join(root, 'alias'));
+  writeFileSync(join(root, 'src/.cw-write-pending'), 'unfinished');
+  writeFileSync(join(root, '.git/config'), 'metadata');
+  writeFileSync(join(root, 'src/plain.txt'), 'plain');
+  await web.setPermission({ projectId: id, mode: 'none' });
+  assert.equal((await cli.readFile(id, 'src/plain.txt')).text, 'plain');
+  const meta = await web.readFile(id, '.git/config');
+  assert.equal(meta.readOnly, true);
+  await assert.rejects(cli.saveFile(id, '.git/config', 'changed', meta.version), { status: 403 });
+  assert.throws(() => files.commandScope('.git'), { status: 403 });
+  const target = files.searchTarget('', false);
+  assert.ok(target.allows('.git/config', false));
+  const search = await target.prepare(signal);
+  const command = await files.commandScope().deniedPaths(signal);
+  assert.deepEqual(new Set(search.deniedPaths), new Set(command));
+  for (const [path, blocked] of [
+    ['private/chat.sqlite', 'private'],
+    ['link/data', 'link'],
+    ['alias', 'alias'],
+    ['src/.cw-write-pending', 'src/.cw-write-pending'],
+  ]) {
+    await assert.rejects(web.readFile(id, path), { status: 403 });
+    await assert.rejects(cli.saveFile(id, path, 'changed', null), { status: 403 });
+    assert.throws(() => files.searchTarget(path, true), { status: 403 });
+    assert.equal(target.allows(path, false), false);
+    assert.ok(command.includes(join(root, blocked)), blocked);
+  }
+  assert.ok(!command.includes(join(root, 'src/plain.txt')));
+  assert.deepEqual(
+    (await web.listFiles(id, 'src')).entries.map((e) => e.path),
+    ['src/plain.txt'],
+  );
+});
+
+test('T163 rebinding invalidates file, search and command handles even if the old folder still exists', async (t) => {
+  const { api, id, root, home, web, cli } = await setup(t);
+  const old = api.files(id, { bindingVersion: 0 });
+  writeFileSync(join(root, 'old.txt'), 'old');
+  const target = old.searchTarget('', false);
+  const search = await target.prepare(AbortSignal.timeout(5000));
+  const command = old.commandScope('build');
+  const replacement = join(home, 'replacement');
+  mkdirSync(replacement);
+  const request = { projectId: id, root: replacement, bindingVersion: 0 };
+  const preview = await web.previewRebind(request);
+  await cli.rebindProject(request, preview.confirmation);
+  assert.throws(() => search.verify(), { status: 409 });
+  assert.throws(() => command.verify(), { status: 409 });
+  assert.throws(() => old.read('old.txt'), { status: 409 });
+  assert.throws(() => old.save('new.txt', 'stale', null), { status: 409 });
+  await assert.rejects(web.listFiles(id, '', 0), { status: 409 });
+  assert.ok(!existsSync(join(root, 'build')) && !existsSync(join(root, 'new.txt')));
+});
 test('project files require pairing, a bound directory and portable relative paths', async (t) => {
   const { web, guest, id, root, home } = await setup(t);
   writeFileSync(join(home, 'outside'), 'secret');

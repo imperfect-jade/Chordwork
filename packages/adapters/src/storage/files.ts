@@ -13,6 +13,7 @@ import {
   readSync,
   realpathSync,
   renameSync,
+  type Stats,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -44,6 +45,11 @@ function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
   return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
 }
 
+const temporaryPrefix = '.cw-write-';
+function restrictedEntry(info: Stats) {
+  return info.isSymbolicLink() || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1));
+}
+
 function validate(part: string) {
   if (
     !part ||
@@ -53,7 +59,7 @@ function validate(part: string) {
     /^(con|nul|aux|prn|com[1-9]|lpt[1-9])(\.|$)/i.test(part)
   )
     throw new ChatError(400, '请用 / 分隔项目内的相对路径，不允许空段、上级路径或设备名');
-  if (part.startsWith('.cw-write-')) throw new ChatError(403, '不能访问写入中的临时文件');
+  if (part.startsWith(temporaryPrefix)) throw new ChatError(403, '不能访问写入中的临时文件');
 }
 function ioError(error: unknown): never {
   switch ((error as NodeJS.ErrnoException).code) {
@@ -108,6 +114,7 @@ export class ProjectFiles {
   constructor(
     private readonly project: ProjectRecord,
     db: string,
+    private readonly verifyBinding?: () => void,
   ) {
     this.privateRoot = db === ':memory:' ? undefined : realpathSync.native(dirname(db));
   }
@@ -117,14 +124,12 @@ export class ProjectFiles {
   }
 
   commandScope(output?: string) {
-    const cwd = this.locate('', 'directory');
+    const cwd = this.checkAvailable();
     if (output === undefined)
       return {
         cwd,
         deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal),
-        verify: () => {
-          this.locate('', 'directory');
-        },
+        verify: () => this.checkAvailable(),
       };
     const parts = output.split('/');
     for (const part of parts) {
@@ -176,11 +181,10 @@ export class ProjectFiles {
               if (this.protectedPath(child)) return;
               if (writable) requireWritablePath(name);
               const stat = await lstat(child);
-              if (stat.isDirectory()) directories.push(child);
-              else if (stat.isFile() && stat.nlink > 1) denied.push(child);
-              else if (writable && !stat.isFile())
+              if (writable && !stat.isDirectory() && !stat.isFile())
                 throw new ChatError(403, '输出目录含目录联接、符号链接或特殊文件');
-              else if (!stat.isFile()) denied.push(child);
+              if (restrictedEntry(stat) || name.startsWith(temporaryPrefix)) denied.push(child);
+              else if (stat.isDirectory()) directories.push(child);
             }),
           );
         }
@@ -193,6 +197,7 @@ export class ProjectFiles {
   }
 
   private locate(path: string, kind: 'file' | 'directory' | 'new' | 'search') {
+    this.verifyBinding?.();
     const root = this.project.root;
     if (localFolders.status(this.project) !== 'ready')
       throw new ChatError(409, '工作文件夹已失联或被替换，请先检查项目');
@@ -211,8 +216,7 @@ export class ProjectFiles {
         if (last && kind === 'new') return full;
         throw new ChatError(404, '文件或目录不存在');
       }
-      if (info.isSymbolicLink() || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)))
-        throw new ChatError(403, '不支持链接、联接点和特殊文件');
+      if (restrictedEntry(info)) throw new ChatError(403, '不支持链接、联接点和特殊文件');
       if (last && kind === 'new') throw new ChatError(409, '同名文件或目录已存在');
       const expected = last ? kind : 'directory';
       if (expected !== 'search' && info.isDirectory() !== (expected === 'directory'))
@@ -343,7 +347,7 @@ export class ProjectFiles {
     const raw = Buffer.from((old?.file.bom && !restore ? '\uFEFF' : '') + body);
     if (raw.length > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
     const saved = decode(path, raw);
-    const tmp = join(dirname(full), `.cw-write-${randomUUID()}`);
+    const tmp = join(dirname(full), `${temporaryPrefix}${randomUUID()}`);
     const fd = openSync(tmp, 'wx', 0o600);
     let moved = false;
     try {
@@ -428,8 +432,17 @@ export class ProjectFiles {
           return await this.list(input.path);
         case 'read':
           return this.read(input.path);
-        case 'search':
-          return await searchProject(this.searchTarget('', false), input.query, input.kind, signal);
+        case 'search': {
+          const result = await searchProject(
+            this.searchTarget('', false),
+            input.query,
+            input.kind,
+            signal,
+          );
+          // Filtering excerpts is asynchronous and can outlive a manual rebind.
+          this.checkAvailable();
+          return result;
+        }
         case 'mkdir':
           mkdirSync(this.locate(input.path, 'new'), { mode: 0o700 });
           return { path: input.path, directory: true };

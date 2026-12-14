@@ -1,5 +1,12 @@
-import type { Listing, TextFile } from '@chordwork/contracts';
+import type { Listing, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
+
+// Only for the model's confirmed turn. User file actions and one-time
+// command approvals are separate authorities.
+export function workspacePermissions(permission: Turn['permission']) {
+  const write = permission === 'workspace-write';
+  return { read: write || permission === 'read-only', write };
+}
 
 // Relative to the registered project.
 export function isWorkspaceMetadata(path: string) {
@@ -37,6 +44,12 @@ export interface ProjectSource {
   checkNew(path: string): void;
   list(path: string): Promise<Listing>;
   searchTarget(path: string, allowFile: boolean): SearchTarget;
+}
+
+/** Files and command preparation must refer to the same project binding. */
+export interface ProjectAccess {
+  files: ProjectSource;
+  prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
 }
 
 /** Full snapshots. The Harness computes the patch before submitting it to the host. */

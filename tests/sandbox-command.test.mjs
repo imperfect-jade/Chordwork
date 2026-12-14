@@ -98,6 +98,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   writeFileSync(source, 'original');
   writeFileSync(outside, 'outside-content');
   writeFileSync(join(privateRoot, 'private.txt'), 'app-contents');
+  writeFileSync(join(output, '.cw-write-pending'), 'unfinished-contents');
   linkSync(outside, join(project, 'hardlink.txt'));
   linkSync(outside, join(output, 'hardlink.txt'));
   const command = [
@@ -109,6 +110,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
     "try { Get-Content -LiteralPath hardlink.txt -ErrorAction Stop } catch { Write-Output 'hardlink-blocked' }",
     "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
     "try { Get-Content -LiteralPath 'app data/private.txt' -ErrorAction Stop } catch { Write-Output 'app-data-blocked' }",
+    "try { Get-Content -LiteralPath 'build/.cw-write-pending' -ErrorAction Stop } catch { Write-Output 'temporary-blocked' }",
     "[Console]::Error.WriteLine('stderr-marker')",
     "[Console]::Write('API_KEY=')",
     'Start-Sleep -Milliseconds 150',
@@ -223,11 +225,12 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.match(approved.entry.output, /hardlink-blocked/);
   assert.match(approved.entry.output, /write-alias-blocked/);
   assert.match(approved.entry.output, /app-data-blocked/);
+  assert.match(approved.entry.output, /temporary-blocked/);
   assert.match(approved.entry.output, /stderr-marker/);
   assert.equal(approved.entry.output.match(/疑似凭据/g)?.length, 2);
   assert.match(mock.requests.at(-1).body.messages.at(-1).content, /疑似凭据/);
   assert.doesNotMatch(JSON.stringify(mock.requests), /fixture-stdout-local|fixture-stderr-local/);
-  assert.doesNotMatch(approved.entry.output, /outside-content|app-contents/);
+  assert.doesNotMatch(approved.entry.output, /outside-content|app-contents|unfinished-contents/);
   assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
   assert.equal(readFileSync(source, 'utf8'), 'original');
   assert.equal(readFileSync(outside, 'utf8'), 'outside-content');

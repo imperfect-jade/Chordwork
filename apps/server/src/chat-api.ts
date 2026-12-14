@@ -120,10 +120,15 @@ export class ChatApi {
         });
       },
       (e) => this.broadcast(e),
-      (projectId) => this.files(projectId),
-      windowsForegroundAvailable()
-        ? (project, request) => prepareWindowsCommand(this.files(project.id, project), request)
-        : undefined,
+      (project) => {
+        const files = this.files(project.id, project);
+        return {
+          files,
+          prepareCommand: windowsForegroundAvailable()
+            ? (request) => prepareWindowsCommand(files, request)
+            : undefined,
+        };
+      },
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);
@@ -132,10 +137,16 @@ export class ChatApi {
   }
 
   private files(projectId: string, requestedBinding?: { bindingVersion?: number | undefined }) {
-    const project = this.store.findProject(projectId);
-    if (!project) throw new ChatError(404, '找不到项目');
+    const current = () => {
+      const project = this.store.findProject(projectId);
+      if (!project) throw new ChatError(404, '找不到项目');
+      return project;
+    };
+    const project = current();
     if (requestedBinding) requireProjectBinding(project, requestedBinding.bindingVersion);
-    return new ProjectFiles(project, this.path);
+    return new ProjectFiles(project, this.path, () =>
+      requireProjectBinding(current(), project.bindingVersion),
+    );
   }
   issueCode() {
     this.code = randomBytes(6).toString('hex');

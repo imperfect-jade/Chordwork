@@ -12,12 +12,12 @@ import { ChatError } from './error.js';
 import { type FileTask, prepareFiles } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import type { AgentSession, ContextCheckpoint, ContextTurn } from './runtime.js';
-import type {
-  CommandOptions,
-  CommandRequest,
-  FileEdit,
-  PreparedCommand,
-  ProjectSource,
+import {
+  type CommandOptions,
+  type CommandRequest,
+  type FileEdit,
+  type ProjectAccess,
+  workspacePermissions,
 } from './workspace.js';
 
 export type { Chat, History, Turn };
@@ -65,7 +65,10 @@ function selectContext(
   turns.forEach((turn, index) => {
     if (turn.status !== 'completed') return;
     const sequence = index + 1;
-    if (sequence <= contextStart || (!workspaceAccess && hasFileAccess(turn.permission))) {
+    if (
+      sequence <= contextStart ||
+      (!workspaceAccess && workspacePermissions(turn.permission).read)
+    ) {
       omitted++;
     } else if (!checkpoint || sequence >= checkpoint.keepFrom) {
       history.push({ input: turn.input, answer: turn.answer, sequence });
@@ -73,9 +76,6 @@ function selectContext(
   });
   return { history, omitted };
 }
-
-const hasFileAccess = (permission: Turn['permission']) =>
-  permission === 'read-only' || permission === 'workspace-write';
 
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
@@ -92,8 +92,7 @@ export class Conversations {
     private store: ConversationStore,
     private open: Open,
     private emit: (event: ChatEvent) => void,
-    private source?: (projectId: string) => ProjectSource,
-    private prepareCommand?: (project: ProjectRecord, request: CommandRequest) => PreparedCommand,
+    private access?: (project: ProjectRecord) => ProjectAccess,
   ) {}
 
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
@@ -139,7 +138,7 @@ export class Conversations {
       if (input.permission !== (permission ?? project.defaultPermission))
         throw new ChatError(409, '权限已变化，请刷新并核对后发送');
     }
-    const useFiles = hasFileAccess(input.permission);
+    const { read: useFiles, write: editable } = workspacePermissions(input.permission);
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
     const contextStart = saved?.chat.contextStart ?? 0;
@@ -186,19 +185,16 @@ export class Conversations {
     const job: Job = { chat, turn };
     let task: FileTask | undefined;
     if (useFiles) {
-      if (!this.source || !project) throw new ChatError(400, '无法打开项目文件');
+      if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
+      const { files, prepareCommand } = this.access(project);
       turn.changes = [];
-      const workspace = prepareFiles(
-        this.source(project.id),
-        input.permission === 'workspace-write',
-        id,
-        (changes, edit) => {
-          turn.changes = changes;
-          this.store.save(chat, turn, edit);
-        },
-      );
-      if (this.prepareCommand)
-        workspace.command = (request, options) => this.runCommand(job, project, request, options);
+      const workspace = prepareFiles(files, editable, id, (changes, edit) => {
+        turn.changes = changes;
+        this.store.save(chat, turn, edit);
+      });
+      if (prepareCommand)
+        workspace.command = (request, options) =>
+          this.runCommand(job, prepareCommand, request, options);
       task = { workspace, maxRequests: input.maxRequests ?? 10 };
     }
     this.store.save(chat, turn);
@@ -235,14 +231,13 @@ export class Conversations {
 
   private async runCommand(
     job: Job,
-    project: ProjectRecord,
+    prepareCommand: NonNullable<ProjectAccess['prepareCommand']>,
     request: CommandRequest,
     options: CommandOptions,
   ) {
-    if (!this.prepareCommand || job.commandActive || job.stopped)
-      throw new ChatError(409, '当前无法发起另一条前台命令');
+    if (job.commandActive || job.stopped) throw new ChatError(409, '当前无法发起另一条前台命令');
     options.signal.throwIfAborted();
-    const prepared = this.prepareCommand(project, request);
+    const prepared = prepareCommand(request);
     const entry: CommandRecord = {
       id: crypto.randomUUID(),
       command: request.command,

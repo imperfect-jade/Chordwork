@@ -39,6 +39,8 @@ test('T157 MXC search policy blocks private data, hardlinks, writes, inherited e
 }, async (t) => {
   const { project, normal, secret, outside, alias, target } = fixture(t);
   const junction = join(project, 'junction');
+  const pending = join(project, '.cw-write-pending');
+  writeFileSync(pending, 'fixture');
   const linked = join(dirname(project), 'linked');
   mkdirSync(linked);
   writeFileSync(join(linked, 'data.txt'), 'fixture');
@@ -71,7 +73,7 @@ test('T157 MXC search policy blocks private data, hardlinks, writes, inherited e
     import {spawnSync} from 'node:child_process';
     import {writeFileSync} from 'node:fs';
     import {createConnection} from 'node:net';
-    const paths=${JSON.stringify([normal, secret, outside, alias, join(junction, 'data.txt')])};
+    const paths=${JSON.stringify([normal, secret, outside, alias, join(junction, 'data.txt'), pending])};
     const reads=paths.map(path=>spawnSync(process.env.CW_SEARCH_BINARY,['--no-config','--','fixture',path],{encoding:'utf8'}).stdout?.includes('fixture'));
     let writable=false;
     try{writeFileSync(paths[0],'changed');writable=true;}catch{}
@@ -92,7 +94,7 @@ test('T157 MXC search policy blocks private data, hardlinks, writes, inherited e
     });
     assert.equal(result.exitCode, 0);
     assert.deepEqual(JSON.parse(result.stdout), {
-      reads: [true, false, false, false, false],
+      reads: [true, false, false, false, false, false],
       writable: false,
     });
     assert.equal(accepted, 1);
