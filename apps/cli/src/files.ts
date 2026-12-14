@@ -113,7 +113,7 @@ export async function fileCommand(
       data,
       [
         ...rows,
-        `${rows.length} 条结果 · 跳过 ${data.skipped} 项${data.incomplete ? ' · 已截断' : ''}`,
+        `${rows.length} 条结果 · 遵循忽略规则 · 跳过 ${data.skipped} 项${(data.truncated ?? data.incomplete) ? ' · 已截断' : ''}`,
       ].join('\n'),
     );
   }
@@ -198,7 +198,17 @@ export async function fileCommand(
 
 export function fileSummary(turn: Turn) {
   return [
-    ...(turn.tools?.map((t) => [t.action, t.file, t.state].filter(Boolean).join('  ')) ?? []),
+    ...(turn.tools?.map((t) =>
+      [
+        t.search?.tool ?? t.action,
+        t.file,
+        t.state,
+        t.search?.filtered && '有过滤项',
+        t.search?.truncated && '已截断',
+      ]
+        .filter(Boolean)
+        .join('  '),
+    ) ?? []),
     ...(turn.changes?.map((c) =>
       c.applied
         ? `${c.applied.undone ? '已撤销' : '已写入'}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`

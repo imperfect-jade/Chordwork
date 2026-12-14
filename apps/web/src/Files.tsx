@@ -193,7 +193,8 @@ export default function Files({ client, project, close }: Props) {
           {results ? (
             <div className="fileBar">
               <strong>
-                {results.hits.length} 个结果 {results.incomplete && '· 已截断'}
+                {results.hits.length} 个结果 · 遵循忽略规则 {results.skipped > 0 && '· 有过滤项'}{' '}
+                {(results.truncated ?? results.incomplete) && '· 已截断'}
               </strong>
               <button
                 type="button"

@@ -146,7 +146,7 @@ const Message = memo(function Message({
                 {turn.tools
                   ?.map(
                     (t, i) =>
-                      `${i + 1}. ${actions[t.action]} ${t.file ?? ''} · ${results[t.state]}`,
+                      `${i + 1}. ${t.search?.tool ?? actions[t.action]} ${t.file ?? ''} · ${results[t.state]}${t.search?.filtered ? ' · 有过滤项' : ''}${t.search?.truncated ? ' · 已截断' : ''}`,
                   )
                   .join('\n')}
               </div>

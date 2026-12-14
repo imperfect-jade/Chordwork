@@ -77,6 +77,7 @@ export interface PreparedCommand {
 }
 
 export type ToolEvent = {
+  search?: { tool: 'find' | 'grep'; filtered: boolean; truncated: boolean };
   type: 'tool';
   id: string;
   action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'check';

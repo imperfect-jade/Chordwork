@@ -55,6 +55,9 @@ export type RecoveryTarget = z.infer<typeof recoveryPreviewRequestSchema>;
 export type RecoveryPreview = z.infer<typeof recoveryPreviewSchema>;
 export type FileRecovery = z.infer<typeof fileRecoverySchema>;
 export const toolRecordSchema = z.object({
+  search: z
+    .object({ tool: z.enum(['find', 'grep']), filtered: z.boolean(), truncated: z.boolean() })
+    .optional(),
   action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check']),
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
@@ -100,6 +103,7 @@ export const searchResultSchema = z.object({
   ),
   skipped: z.int().nonnegative(),
   incomplete: z.boolean(),
+  truncated: z.boolean().optional(),
 });
 export type FileRequest = z.infer<typeof fileRequestSchema>;
 export type FileEntry = z.infer<typeof fileEntrySchema>;

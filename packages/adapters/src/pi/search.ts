@@ -29,8 +29,11 @@ export async function nativeSearch(
   const block = result.content[0];
   if (block?.type !== 'text') throw new ChatError(502, 'Pi 未返回搜索文本');
   const empty = tool === 'find' ? 'No files found matching pattern' : 'No matches found';
-  const data: SearchResult = { hits: [], skipped: 0, incomplete: false };
-  if (block.text === empty) return { result, data };
+  const data: SearchResult = { hits: [], skipped: 0, incomplete: false, truncated: false };
+  if (block.text === empty) {
+    block.text += ' in the searched scope. Recursive searches apply ignore rules.';
+    return { result, data };
+  }
 
   // Pi 1.10 returns text, not structured matches. Check the paths before
   // publishing any lines and preserve Pi's formatting, context and notices.
@@ -53,10 +56,15 @@ export async function nativeSearch(
     if (match) data.hits.push({ path, line: Number(match[3]), excerpt: match[4] ?? '' });
     else if (!directory) data.hits.push({ path });
   }
-  if (data.skipped)
-    block.text = (visible.join('\n') || empty) + (notice < 0 ? '' : block.text.slice(notice));
+  if (data.skipped) {
+    block.text =
+      (visible.join('\n') || 'No visible results.') +
+      (notice < 0 ? '' : block.text.slice(notice)) +
+      '\n\n[Incomplete search: workspace policy excluded results.]';
+  }
   // Both native tools report details only when a result or line was truncated.
-  data.incomplete = !!result.details;
+  data.truncated = !!result.details;
+  data.incomplete = data.truncated || data.skipped > 0;
   return { result, data };
 }
 

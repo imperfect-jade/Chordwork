@@ -347,7 +347,12 @@ export class Conversations {
           turn.compaction.requests++;
         } else if (event.type === 'tool' && event.state !== 'started') {
           turn.tools ??= [];
-          turn.tools.push({ action: event.action, state: event.state, file: event.file });
+          turn.tools.push({
+            action: event.action,
+            state: event.state,
+            file: event.file,
+            search: event.search,
+          });
         } else return;
         this.queuePublish(job);
       });

@@ -5,6 +5,8 @@ import {
   createGrepToolDefinition,
   createLsToolDefinition,
   defineTool,
+  type FindToolInput,
+  type GrepToolInput,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
@@ -14,12 +16,21 @@ export type Invoke = <T>(
   id: string,
   action: ToolEvent['action'],
   signal: AbortSignal | undefined,
-  run: (signal: AbortSignal) => Promise<T>,
+  run: (
+    signal: AbortSignal,
+    report: (summary: NonNullable<ToolEvent['search']>) => void,
+  ) => Promise<T>,
   name?: string,
 ) => Promise<T>;
 
 const offset = Type.Optional(
   Type.Integer({ minimum: 0, description: 'Zero-based result offset.' }),
+);
+const directoryPath = Type.Optional(
+  Type.String({
+    maxLength: 4096,
+    description: 'Project-relative directory using / separators. Omit for the project root.',
+  }),
 );
 export function directoryTools(
   cwd: string,
@@ -34,7 +45,13 @@ export function directoryTools(
     ...ls,
     description:
       'List a project directory. Entries are relative to the listed folder. Use offset to continue.',
-    parameters: Type.Object({ ...ls.parameters.properties, offset }),
+    parameters: Type.Object({
+      path: directoryPath,
+      offset,
+      limit: Type.Optional(
+        Type.Integer({ minimum: 1, description: 'Maximum entries. Default 50.' }),
+      ),
+    }),
     execute: (id, { path, offset = 0, limit }, signal, update, ctx) =>
       invoke(
         id,
@@ -43,7 +60,8 @@ export function directoryTools(
         async (signal) => {
           const root = folder(path);
           const dirs = new Set<string>();
-          const names = (await source.list(root)).entries.map((entry) => {
+          const listing = await source.list(root);
+          const names = listing.entries.map((entry) => {
             const name = basename(entry.path);
             if (entry.directory) dirs.add(name);
             return name;
@@ -59,38 +77,65 @@ export function directoryTools(
               readdir: async () => names.slice(offset),
             },
           });
-          return tool.execute(id, { path: '.', limit: limit ?? 50 }, signal, update, ctx);
+          const result = await tool.execute(
+            id,
+            { path: '.', limit: limit ?? 50 },
+            signal,
+            update,
+            ctx,
+          );
+          const block = result.content[0];
+          if (listing.skipped && block?.type === 'text')
+            block.text += '\n\n[Some entries were excluded by workspace policy.]';
+          return result;
         },
         folder(path),
       ),
   });
   const find = createFindToolDefinition(cwd);
   const grep = createGrepToolDefinition(cwd);
+  async function search(
+    tool: 'find' | 'grep',
+    args: FindToolInput | GrepToolInput,
+    id: string,
+    signal: AbortSignal,
+    report: (summary: NonNullable<ToolEvent['search']>) => void,
+  ) {
+    const target = source.searchTarget(folder(args.path), tool === 'grep');
+    const { result, data } = await nativeSearch(target, tool, args, signal, id);
+    report({ tool, filtered: data.skipped > 0, truncated: !!data.truncated });
+    return result;
+  }
   const scopedFind = defineTool({
     ...find,
+    parameters: Type.Object({ ...find.parameters.properties, path: directoryPath }),
     execute: (id, args, signal) =>
       invoke(
         id,
         'search',
         signal,
-        async (signal) => {
-          const target = source.searchTarget(folder(args.path), false);
-          return (await nativeSearch(target, 'find', args, signal, id)).result;
-        },
+        (signal, report) => search('find', args, id, signal, report),
         folder(args.path),
       ),
   });
   const scopedGrep = defineTool({
     ...grep,
+    parameters: Type.Object({
+      ...grep.parameters.properties,
+      path: Type.Optional(
+        Type.String({
+          maxLength: 4096,
+          description:
+            'Project-relative directory or file using / separators. Omit for the project root.',
+        }),
+      ),
+    }),
     execute: (id, args, signal) =>
       invoke(
         id,
         'search',
         signal,
-        async (signal) => {
-          const target = source.searchTarget(folder(args.path), true);
-          return (await nativeSearch(target, 'grep', args, signal, id)).result;
-        },
+        (signal, report) => search('grep', args, id, signal, report),
         folder(args.path),
       ),
   });

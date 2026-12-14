@@ -168,7 +168,8 @@ test('Pi powers literal project search and omits app data and links', async (t) 
     ['index.ts', 2],
     ['src/index.ts', 1],
   ]);
-  assert.equal(result.incomplete, false);
+  assert.equal(result.incomplete, true);
+  assert.equal(result.truncated, false);
   assert.ok(result.skipped >= 2);
   assert.deepEqual((await web.searchFiles(id, 'internal.txt', 'path')).hits, []);
   const named = 'src/场景-1- demo[2].ts';
@@ -971,16 +972,50 @@ test('Pi native searches enforce the project root and exclude private data from 
     turn.tools.map((e) => e.state),
     ['completed', 'completed', 'denied', 'denied', 'denied', 'denied'],
   );
-  assert.equal(requests[1].body.messages.at(-1).content, 'src/show.txt');
+  assert.match(requests[1].body.messages.at(-1).content, /^src\/show\.txt\n\n\[Incomplete search/);
   assert.equal(
     requests[2].body.messages.at(-1).content,
-    'src/show.txt-1- visible\nsrc/show.txt:2: fixture\nsrc/show.txt-3- ok',
+    'src/show.txt-1- visible\nsrc/show.txt:2: fixture\nsrc/show.txt-3- ok\n\n[Incomplete search: workspace policy excluded results.]',
   );
   assert.doesNotMatch(
     JSON.stringify(requests),
     /private_marker|fixture_private|fixture_outside|internal\.txt/,
   );
   assert.ok(!JSON.stringify(requests).includes(JSON.stringify(root).slice(1, -1)));
+});
+
+test('T145 provider schemas and search history describe real scope, filtering and truncation', async (t) => {
+  const steps = [
+    { tool: 'grep', args: { pattern: 'filteredOnly' } },
+    { tool: 'grep', args: { pattern: 'missingMarker' } },
+    { tool: 'grep', args: { pattern: 'longMarker' } },
+    { parts: ['done'] },
+  ];
+  const { root, dir, requests, run, cli } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  writeFileSync(join(root, 'private/internal.txt'), 'filteredOnly privateText');
+  writeFileSync(join(dir, 'long.txt'), `longMarker${'x'.repeat(600)}`);
+  const turn = await run();
+  const schemas = new Map(
+    requests[0].body.tools.map(({ function: fn }) => [fn.name, fn.parameters.properties]),
+  );
+  for (const name of ['read', 'edit', 'write', 'ls', 'find', 'grep']) {
+    assert.match(schemas.get(name).path.description, /project-relative/i);
+    assert.doesNotMatch(schemas.get(name).path.description, /or absolute/i);
+  }
+  assert.match(schemas.get('ls').limit.description, /50\b/);
+  assert.match(schemas.get('read').limit.description, /100\b/);
+  assert.match(requests[1].body.messages.at(-1).content, /No visible results.*|Incomplete search/);
+  assert.match(requests[2].body.messages.at(-1).content, /searched scope/);
+  assert.match(requests[3].body.messages.at(-1).content, /truncated to 500/);
+  assert.doesNotMatch(JSON.stringify(requests), /privateText|internal\.txt/);
+  assert.deepEqual(
+    (await cli.history(turn.chatId)).turns[0].tools.map((t) => t.search),
+    [
+      { tool: 'grep', filtered: true, truncated: false },
+      { tool: 'grep', filtered: false, truncated: false },
+      { tool: 'grep', filtered: false, truncated: true },
+    ],
+  );
 });
 
 test('Pi lists dotfiles, finds hidden config and edits ignored paths without exposing them in searches', async (t) => {

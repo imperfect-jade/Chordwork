@@ -9,6 +9,13 @@ import {
 import { Type } from 'typebox';
 import { directoryTools, type Invoke } from './directory.js';
 
+const filePath = Type.String({
+  minLength: 1,
+  maxLength: 4096,
+  description:
+    'Project-relative file path with / separators. No drive, leading slash or .. segments.',
+});
+
 function snapshot(text: string) {
   return { access: async () => {}, readFile: async () => Buffer.from(text) };
 }
@@ -22,15 +29,18 @@ export function workspaceTools(
   const { check } = workspace;
   const invoke: Invoke = async (id, action, signal, run, name) => {
     const file = name && name.length <= 4096 ? { file: name } : {};
+    let search: ToolEvent['search'];
     function report(state: ToolEvent['state']) {
-      emit({ type: 'tool', id, action, state, ...file });
+      emit({ type: 'tool', id, action, state, ...file, ...(search && { search }) });
     }
     report('started');
     try {
       if (!active() || !signal) throw new Error('Inactive tool');
       signal.throwIfAborted();
       if (name && name.length > 4096) throw new ChatError(400, '路径过长');
-      const result = await run(signal);
+      const result = await run(signal, (summary) => {
+        search = summary;
+      });
       signal.throwIfAborted();
       report('completed');
       return result;
@@ -59,13 +69,25 @@ export function workspaceTools(
     };
   }
 
-  // Retain Pi's schemas, argument preparation and result metadata. Bind each call to one
+  // Retain Pi's argument preparation and result metadata. Bind each call to one
   // authorized snapshot. SDK path resolution never chooses the host file.
   const read = createReadToolDefinition(cwd);
-  const scopedRead: typeof read = {
+  const scopedRead = defineTool({
     ...read,
+    parameters: Type.Object({
+      path: filePath,
+      offset: Type.Optional(
+        Type.Integer({ minimum: 1, description: '1-based first line. Default 1.' }),
+      ),
+      limit: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          description: 'Number of lines. Default 100. Follow the continuation offset.',
+        }),
+      ),
+    }),
     description:
-      'Read authorized UTF-8 text by project-relative path. offset is a 1-based line, limit defaults to 100. Follow the returned offset to continue.',
+      'Read project UTF-8 text up to 1 MiB. Each page defaults to 100 lines, capped at 2000 lines or 50 KiB. Follow the returned offset to continue.',
     execute: (id, args, signal, update, ctx) =>
       invoke(
         id,
@@ -100,15 +122,15 @@ export function workspaceTools(
         },
         args.path,
       ),
-  };
-  const tools: ToolDefinition[] = [
-    ...directoryTools(cwd, workspace, invoke),
-    defineTool(scopedRead),
-  ];
+  });
+  const tools: ToolDefinition[] = [...directoryTools(cwd, workspace, invoke), scopedRead];
   if (workspace.editable) {
     const edit = createEditToolDefinition(cwd);
     const scopedEdit: typeof edit = {
       ...edit,
+      parameters: Type.Object({ ...edit.parameters.properties, path: filePath }),
+      description:
+        'Edit a project file after read. Each oldText must be exact, unique and non-overlapping.',
       executionMode: 'sequential',
       execute: (id, args, signal, update, ctx) =>
         invoke(
@@ -149,6 +171,7 @@ export function workspaceTools(
     const write = createWriteToolDefinition(cwd);
     const scopedWrite: typeof write = {
       ...write,
+      parameters: Type.Object({ ...write.parameters.properties, path: filePath }),
       executionMode: 'sequential',
       description:
         'Create a UTF-8 file in an existing project directory, or rewrite an existing file after read. Use a project-relative path.',
