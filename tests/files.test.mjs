@@ -149,6 +149,28 @@ test('T163 rebinding invalidates file, search and command handles even if the ol
   await assert.rejects(web.listFiles(id, '', 0), { status: 409 });
   assert.ok(!existsSync(join(root, 'build')) && !existsSync(join(root, 'new.txt')));
 });
+test('T169 disconnecting a file search cancels server work without revoking other clients', {
+  timeout: 8000,
+}, async (t) => {
+  const { web, cli, id } = await setup(t);
+  const entered = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  const execute = ProjectFiles.prototype.execute;
+  t.mock.method(ProjectFiles.prototype, 'execute', async function (input, signal) {
+    if (input.action !== 'search') return execute.call(this, input, signal);
+    entered.resolve();
+    await once(signal, 'abort');
+    stopped.resolve();
+    signal.throwIfAborted();
+  });
+  const controller = new AbortController();
+  const result = assert.rejects(web.searchFiles(id, 'fixture', 'text', controller.signal));
+  await entered.promise;
+  controller.abort();
+  await Promise.all([result, stopped.promise]);
+  assert.ok((await cli.listFiles(id)).entries.some((entry) => entry.path === 'src'));
+});
+
 test('project files require pairing, a bound directory and portable relative paths', async (t) => {
   const { web, guest, id, root, home } = await setup(t);
   writeFileSync(join(home, 'outside'), 'secret');

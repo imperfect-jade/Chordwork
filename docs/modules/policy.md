@@ -94,6 +94,8 @@ PowerShell 前台命令默认限时 30 秒，可申请 1 至 60 秒。取消回�
 
 项目搜索沿用文件读取授权。每次在独立 MXC 进程内运行固定 Pi 搜索工具，限时 10 秒，禁网，无可写项目目录，无需命令审批。无法落实隔离时报告失败，禁止回退到宿主搜索。见[搜索沙箱验收](../12-搜索进程沙箱接入与验收.md)。
 
+搜索与前台命令共用进程执行器。仅复用成功的平台能力发现，逐次准备权限与拒绝路径，Windows 每次预检请求，启动前重新核对绑定和目标。批准不能跨次使用。启动失败不重放。取消时请求终止并等待结果，无法确认终止、等待失败或释放失败时报告异常。搜索仍独立处理结果范围和截断，PowerShell 的标准输出与错误流分别检查敏感信息。
+
 Windows PowerShell 5.1 的控制台编码和文件编码相互独立。Pi 的执行回调把命令交给 MXC，适配器按[微软的默认编码设置](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1#changing-the-default-encoding)，只在本次进程内用 `$PSDefaultParameterValues` 将 Get-Content、Set-Content、Add-Content、Out-File 设为 UTF-8。文件重定向也使用 Out-File 的默认值。显式编码优先，5.1 新建 UTF-8 文本可能含 BOM。已有其他编码的文件须显式指定匹配的编码。外部程序自行决定文件格式。
 
 ## 预算与并行工作流

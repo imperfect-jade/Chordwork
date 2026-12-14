@@ -4,17 +4,8 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ChatError, type CommandRequest, type PreparedCommand } from '@chordwork/core';
 import { containsSecret } from '../sensitive.js';
 import type { ProjectFiles } from '../storage/files.js';
-import { configureContainerUi, inspectMxc, offlineMxcRequest } from './mxc.js';
-
-export function windowsForegroundAvailable() {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  return (
-    process.platform === 'win32' &&
-    ((major === 24 && (minor ?? 0) >= 21) ||
-      (major === 26 && (minor ?? 0) >= 8) ||
-      (major ?? 0) > 26)
-  );
-}
+import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
+import { runMxc } from './process.js';
 
 const writing = new Set<string>();
 
@@ -127,38 +118,14 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
           );
           configureContainerUi(request);
           request.timeoutMs = timeout * 1000;
-          const sdk = await import('@microsoft/mxc-sdk/v1');
-          if ((await inspectMxc('processcontainer', request, sdk)).status !== 'detected')
-            throw new ChatError(503, 'MXC 无法落实这条命令所需的隔离策略');
-          signal.throwIfAborted();
-          scope.verify();
-          const child = await sdk.spawn(request).catch(() => {
-            throw new ChatError(503, 'MXC 无法启动 PowerShell');
+          const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
+          return await runMxc({
+            request,
+            signal,
+            verify: scope.verify,
+            stdout: publish,
+            stderr: publish,
           });
-          let terminationFailed = false;
-          function cancel() {
-            try {
-              child.kill();
-            } catch {
-              terminationFailed = true;
-            }
-          }
-          signal.addEventListener('abort', cancel, { once: true });
-          try {
-            const streams = [child.standardOutput, child.standardError].filter((s) => s !== null);
-            const output = streams.map((stream) =>
-              publishOutput(stream.setEncoding('utf8'), onData),
-            );
-            if (signal.aborted) cancel();
-            const [result] = await Promise.all([child.wait(), ...output]);
-            if (terminationFailed) throw new ChatError(503, 'MXC 报告终止请求失败');
-            if (signal.aborted) return { state: 'cancelled' };
-            if (result.timedOut) return { state: 'timed-out' };
-            return { state: 'exited', exitCode: result.exitCode };
-          } finally {
-            signal.removeEventListener('abort', cancel);
-            child.dispose();
-          }
         } finally {
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }

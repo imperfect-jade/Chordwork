@@ -1,5 +1,15 @@
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 
+export function windowsForegroundAvailable() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  return (
+    process.platform === 'win32' &&
+    ((major === 24 && (minor ?? 0) >= 21) ||
+      (major === 26 && (minor ?? 0) >= 8) ||
+      (major ?? 0) > 26)
+  );
+}
+
 // Chordwork selects an explicit backend. The presence of another MXC backend is not a fallback.
 export function mxcBackend(platform = process.platform) {
   if (platform === 'win32') return 'processcontainer';
