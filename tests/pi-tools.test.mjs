@@ -32,7 +32,7 @@ function projectWorkspace(file, editable = true) {
   };
 }
 
-async function game(t, replies, { allow = true, limit = replies.length } = {}) {
+async function game(t, replies, { allow = true, limit = replies.length, command } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'chordwork-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const settings = join(dir, name);
@@ -42,6 +42,7 @@ async function game(t, replies, { allow = true, limit = replies.length } = {}) {
   const load = async () => readFile(settings, 'utf8');
   const writes = [];
   const workspace = {
+    command,
     ...projectWorkspace({
       read: load,
       async replace({ before, after }, signal) {
@@ -72,6 +73,35 @@ async function game(t, replies, { allow = true, limit = replies.length } = {}) {
   const run = (input) => session.run(input, (event) => events.push(event));
   return { run, events, writes, load, requests: mock.requests, workspace };
 }
+
+test('T150 Pi refuses inline credentials before requesting a command approval', async (t) => {
+  const calls = [];
+  const { run, requests } = await game(
+    t,
+    [
+      { tool: 'powershell', args: { command: "Write-Output 'API_KEY=fixture-inline-only'" } },
+      {
+        tool: 'powershell',
+        args: { command: 'Get-Location', outputDirectory: 'token=fixture-inline-only' },
+      },
+      { tool: 'powershell', args: { command: 'Get-Location' } },
+      { parts: ['done'] },
+    ],
+    {
+      command: async (request) => {
+        calls.push(request.command);
+        return { state: 'exited', exitCode: 0 };
+      },
+    },
+  );
+  await run('检查项目目录');
+  assert.deepEqual(calls, ['Get-Location']);
+  for (const n of [1, 2]) {
+    const output = requests[n].body.messages.at(-1).content;
+    assert.match(output, /疑似凭据/);
+    assert.doesNotMatch(output, /fixture-inline-only/);
+  }
+});
 
 test('T22/T23 Pi reads, edits and checks a temporary game, then continues in the same session', async (t) => {
   const { run, events, requests, load, writes, workspace } = await game(t, [

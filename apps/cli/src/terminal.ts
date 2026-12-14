@@ -34,12 +34,19 @@ function contextStatus(turn: Turn) {
   return lines;
 }
 
-function commandSummary(command: CommandRecord) {
+function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
     `PowerShell · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
     command.command,
     `工作目录 ${command.cwd}`,
     `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
+    ...(command.outputDirectory
+      ? ['命令可覆盖或删除该目录内的已有文件。命令改动不支持撤销。']
+      : []),
+    ...(command.state === 'waiting'
+      ? [`在另一个终端运行 npm run cli -- command ${chatId} ${turnId} ${command.id} allow 或 deny`]
+      : []),
   ].join('\n');
 }
 
@@ -50,7 +57,7 @@ export function printHistory(data: History) {
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
     for (const command of turn.commands ?? []) {
-      console.log(clean(commandSummary(command)));
+      console.log(clean(commandSummary(command, data.chat.id, turn.id)));
       if (command.outputStart > 0) console.log('［已省略较早的输出］');
       if (command.output) console.log(clean(command.output));
       if (command.error) console.log(clean(command.error));
@@ -148,11 +155,7 @@ export async function exchange(
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);
         if (command.state === 'waiting' && !previous) {
-          console.error(
-            clean(
-              `\n${commandSummary(command)}\n在另一个终端运行 npm run cli -- command ${chatId} ${turn.id} ${command.id} allow 或 deny`,
-            ),
-          );
+          console.error(clean(`\n${commandSummary(command, chatId, turn.id)}`));
         }
         if (!json) {
           const offset = previous?.offset ?? 0;

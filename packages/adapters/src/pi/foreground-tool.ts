@@ -8,6 +8,7 @@ import {
   truncateTail,
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { safeText } from '../sensitive.js';
 
 export function foregroundTool(
   cwd: string,
@@ -17,7 +18,8 @@ export function foregroundTool(
   const definition = createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
   return defineTool({
     ...definition,
-    description: 'Run a Windows PowerShell command in the project after one-time user approval.',
+    description:
+      'Run Windows PowerShell after one-time approval. Project read-only except an explicitly approved output directory. No network. Never include credentials.',
     promptSnippet: 'Run approved PowerShell commands in the project with network blocked.',
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 8000 }),
@@ -43,6 +45,9 @@ export function foregroundTool(
         exposeSessionEnvironment: false,
         operations: {
           async exec(command, _cwd, options) {
+            await safeText(command);
+            if (args.outputDirectory) await safeText(args.outputDirectory);
+            signal.throwIfAborted();
             let output = '';
             let omitted = false;
             const result = await run(

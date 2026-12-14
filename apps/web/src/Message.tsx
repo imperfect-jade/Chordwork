@@ -54,7 +54,11 @@ function CommandCard({
         PowerShell · {commandStates[command.state]}
         {command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}
       </strong>
-      <pre>{command.command}</pre>
+      <div>
+        完整命令 · {command.command.split('\n').length} 行 · {Array.from(command.command).length}{' '}
+        字符
+      </div>
+      <pre dir="ltr">{command.command}</pre>
       <dl>
         <dt>工作目录</dt>
         <dd>{command.cwd}</dd>
@@ -63,6 +67,7 @@ function CommandCard({
         <dt>运行限制</dt>
         <dd>网络已禁用 · {command.timeout} 秒</dd>
       </dl>
+      {command.outputDirectory && <p>命令可覆盖或删除该目录内的已有文件。命令改动不支持撤销。</p>}
       {command.state === 'waiting' && decide && (
         <div className="commandActions">
           <button

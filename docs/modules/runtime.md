@@ -14,7 +14,7 @@
 
 ### 受控工具验证
 
-普通项目尚未开放 Shell。Pi 原生工具实测、MXC 接入建议和分阶段验收见[Shell 命令执行与终端管理调研](../08-Shell命令执行与终端管理调研.md)。
+普通项目在符合要求的 Windows 主机提供逐次审批的前台 PowerShell。执行边界见[权限与工作区](policy.md)，其余终端功能及调研见[Shell 命令执行与终端管理调研](../08-Shell命令执行与终端管理调研.md)。
 
 普通项目会话遵循[工作区权限](files.md)。Pi 使用原生 ls、find、grep、read、edit、write。find 与 grep 分别由 Pi 启动 fd 和 rg。宿主解析授权起点，在返回结果前核对路径，并负责读取与修改的版本检查。
 

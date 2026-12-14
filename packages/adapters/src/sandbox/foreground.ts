@@ -1,8 +1,8 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { finished } from 'node:stream/promises';
 import { ChatError, type CommandRequest, type PreparedCommand } from '@chordwork/core';
+import { containsSecret } from '../sensitive.js';
 import type { ProjectFiles } from '../storage/files.js';
 import { configureContainerUi, inspectMxc, offlineMxcRequest } from './mxc.js';
 
@@ -18,6 +18,39 @@ export function windowsForegroundAvailable() {
 
 const writing = new Set<string>();
 
+// The event stream, SQLite history and Pi must only receive checked output.
+// Drain a blocked stream to EOF so the child cannot stall on a full pipe.
+async function publishOutput(stream: AsyncIterable<string>, onData: (text: string) => void) {
+  let pending = '';
+  let hidden = false;
+  async function publish(text: string) {
+    if (text.length > 65536) {
+      hidden = true;
+      onData('［输出行过长，已隐藏此流的后续输出］\n');
+      return;
+    }
+    try {
+      hidden = await containsSecret(text);
+    } catch {
+      hidden = true;
+      onData('［敏感信息检查失败，已隐藏此流的后续输出］\n');
+      return;
+    }
+    onData(hidden ? '［检测到疑似凭据，已隐藏此流的后续输出］\n' : text);
+  }
+  for await (const chunk of stream) {
+    if (hidden) continue;
+    pending += chunk;
+    const end = pending.lastIndexOf('\n') + 1;
+    if (end) {
+      await publish(pending.slice(0, end));
+      pending = pending.slice(end);
+    }
+    if (!hidden && pending.length > 65536) await publish(pending);
+  }
+  if (!hidden && pending) await publish(pending);
+}
+
 export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest): PreparedCommand {
   const systemRoot = process.env.SYSTEMROOT;
   if (!windowsForegroundAvailable() || !systemRoot)
@@ -30,6 +63,11 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
     throw new ChatError(400, 'PowerShell 前台命令时限需在 1 到 60 秒之间');
 
   const scope = files.commandScope(input.outputDirectory);
+  for (const text of [command, scope.cwd, scope.outputDirectory ?? '']) {
+    const visible = text.replaceAll('\r\n', '\n').replaceAll(/[\n\t]/g, '');
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(visible))
+      throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
+  }
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return {
     cwd: scope.cwd,
@@ -102,12 +140,11 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
           signal.addEventListener('abort', cancel, { once: true });
           try {
             const streams = [child.standardOutput, child.standardError].filter((s) => s !== null);
-            for (const stream of streams) stream.setEncoding('utf8').on('data', onData);
+            const output = streams.map((stream) =>
+              publishOutput(stream.setEncoding('utf8'), onData),
+            );
             if (signal.aborted) cancel();
-            const [result] = await Promise.all([
-              child.wait(),
-              ...streams.map((stream) => finished(stream, { cleanup: true })),
-            ]);
+            const [result] = await Promise.all([child.wait(), ...output]);
             if (terminationFailed) throw new ChatError(503, 'MXC 报告终止请求失败');
             if (signal.aborted) return { state: 'cancelled' };
             if (result.timedOut) return { state: 'timed-out' };

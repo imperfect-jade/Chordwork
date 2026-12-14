@@ -276,6 +276,11 @@
   max-height: 220px;
   overflow: auto;
 }
+.commandCard > pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .commandActions {
   display: flex;
   justify-content: flex-end;

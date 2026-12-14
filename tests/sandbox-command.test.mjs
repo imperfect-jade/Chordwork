@@ -16,7 +16,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { localFolders, ProjectFiles, prepareWindowsCommand } from '@chordwork/adapters';
+import {
+  localFolders,
+  ProjectFiles,
+  prepareWindowsCommand,
+  windowsForegroundAvailable,
+} from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -59,6 +64,23 @@ test('command scopes reject project-root writes, private paths, and stale direct
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
 const runCli = promisify(execFile);
 
+test('T151 invisible command and output path controls are refused before approval', {
+  skip: !windowsForegroundAvailable(),
+}, (t) => {
+  const { root, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const control of ['\u202e', '\u200b', '\r', '\u001b']) {
+    assert.throws(() => prepareWindowsCommand(files, { command: `Get-Location${control}` }), {
+      status: 400,
+    });
+  }
+  assert.throws(
+    () => prepareWindowsCommand(files, { command: 'Get-Location', outputDirectory: 'build\u2066' }),
+    { status: 400 },
+  );
+  assert.doesNotThrow(() => prepareWindowsCommand(files, { command: 'Get-Location\r\nGet-Date' }));
+});
+
 test('T143 Windows Pi commands share one-time approvals and isolated output across Web and CLI', {
   skip: !live,
   timeout: 45000,
@@ -87,6 +109,10 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
     "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
     "try { Get-Content -LiteralPath 'app data/private.txt' -ErrorAction Stop } catch { Write-Output 'app-data-blocked' }",
     "[Console]::Error.WriteLine('stderr-marker')",
+    "[Console]::Write('API_KEY=')",
+    'Start-Sleep -Milliseconds 150',
+    "[Console]::WriteLine(('fixture-' + 'stdout-local'))",
+    "[Console]::Error.Write(('password=' + 'fixture-' + 'stderr-local'))",
     'exit 7',
   ].join('; ');
   const mock = await modelServer((body) =>
@@ -138,6 +164,10 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
         });
       if (event.type !== 'turn' || event.turn.id !== turnId) continue;
       const entry = event.turn.commands?.[0];
+      assert.doesNotMatch(
+        entry?.output ?? '',
+        /API_KEY=|fixture-stdout-local|fixture-stderr-local/,
+      );
       if (entry?.state === 'waiting' && !approved) {
         approved = true;
         assert.equal(existsSync(artifact), false);
@@ -165,6 +195,10 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
       if (event.turn.status !== 'running') {
         assert.equal(event.turn.status, 'completed');
         assert.ok(approved);
+        assert.doesNotMatch(
+          JSON.stringify(await web.history(chatId)),
+          /fixture-stdout-local|fixture-stderr-local/,
+        );
         return { entry, streamed };
       }
     }
@@ -182,6 +216,9 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.match(approved.entry.output, /write-alias-blocked/);
   assert.match(approved.entry.output, /app-data-blocked/);
   assert.match(approved.entry.output, /stderr-marker/);
+  assert.equal(approved.entry.output.match(/疑似凭据/g)?.length, 2);
+  assert.match(mock.requests.at(-1).body.messages.at(-1).content, /疑似凭据/);
+  assert.doesNotMatch(JSON.stringify(mock.requests), /fixture-stdout-local|fixture-stderr-local/);
   assert.doesNotMatch(approved.entry.output, /outside-content|app-contents/);
   assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
   assert.equal(readFileSync(source, 'utf8'), 'original');
