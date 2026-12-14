@@ -44,7 +44,7 @@ export default function FileReview(props: Props) {
   if (change.applied)
     return (
       <Diff
-        key={change.applied.turnId + change.applied.version}
+        key={`${change.applied.turnId}:${change.applied.version}:${change.path}`}
         {...props}
         turnId={change.applied.turnId}
       />
@@ -110,8 +110,11 @@ function Diff({
       <ReviewHeading title="文件差异" back={back} close={close} />
       <div className="comparePath">
         <strong>{change.path}</strong>
-        <small>{change.version === null ? '新增' : '修改'}</small>
+        <small>
+          {change.applied?.version === null ? '删除' : change.version === null ? '新增' : '修改'}
+        </small>
       </div>
+      {change.applied?.command && <p>包含命令执行期间的变化，可能有外部编辑。撤销前请核对差异。</p>}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -150,7 +153,11 @@ function Diff({
           disabled={patch === undefined || busy || undone || historical}
           onClick={undo}
         >
-          {change.version === null ? '撤销新建' : '撤销本次修改'}
+          {change.applied?.version === null
+            ? '恢复已删除文件'
+            : change.version === null
+              ? '撤销新建'
+              : '撤销本次修改'}
         </button>
       </div>
     </aside>

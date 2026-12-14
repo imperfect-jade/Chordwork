@@ -95,10 +95,18 @@ export interface CommandOptions {
 export type CommandResult =
   { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out' };
 
+// Host only. File contents never travel in the command result sent to Pi.
+export interface CommandChanges {
+  partial: boolean;
+  files: { path: string; before: TextFile | null; after: TextFile | null }[];
+}
+
 export interface PreparedCommand {
   cwd: string;
   outputDirectory?: string | undefined;
-  run(options: CommandOptions): Promise<CommandResult>;
+  run(
+    options: CommandOptions & { onChanges?(changes: CommandChanges): void },
+  ): Promise<CommandResult>;
 }
 
 export type ToolEvent = {

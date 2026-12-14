@@ -1,4 +1,10 @@
-import { ChatClient, type FileChange, type Project, type RecoveryTarget } from '@chordwork/client';
+import {
+  ChatClient,
+  changeLabel,
+  type FileChange,
+  type Project,
+  type RecoveryTarget,
+} from '@chordwork/client';
 import {
   ArrowUp,
   ChevronDown,
@@ -598,15 +604,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         >
                           <FileText />
                           <span>{change.path}</span>
-                          <small>
-                            {change.applied?.undone
-                              ? '已撤销'
-                              : !change.applied
-                                ? '建议'
-                                : change.version === null
-                                  ? '新增'
-                                  : '修改'}
-                          </small>
+                          <small>{changeLabel(change)}</small>
                         </button>
                       </li>
                     ))}

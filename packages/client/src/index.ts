@@ -1,8 +1,33 @@
 export * from './chat.js';
 
-import { HEALTH_PATH, parseServiceHealth, type ServiceHealth } from '@chordwork/contracts';
+import {
+  type CommandRecord,
+  type FileChange,
+  HEALTH_PATH,
+  parseServiceHealth,
+  type ServiceHealth,
+} from '@chordwork/contracts';
 
 export { localAddress, SERVER_PORT_FILE, type ServiceHealth } from '@chordwork/contracts';
+
+export function commandFileStatus(command: CommandRecord) {
+  if (!command.outputDirectory || command.state === 'denied') return '';
+  if (command.state === 'waiting')
+    return '可覆盖或删除目录内的已有文件。通过检查的文本变更将随会话保存在本机。敏感、二进制或超限内容等可能无法撤销。';
+  if (command.state === 'running') return '正在跟踪输出目录，请避免同时编辑。';
+  const tracking = command.tracking;
+  if (!tracking || tracking.state === 'unavailable')
+    return '没有可靠的命令文件记录，请手动核对输出目录。';
+  const summary = `执行期间记录了 ${tracking.files} 个文件的变化。`;
+  return tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary;
+}
+
+export function changeLabel(change: FileChange) {
+  if (!change.applied) return '建议';
+  if (change.applied.undone) return '已撤销';
+  if (change.applied.version === null) return '删除';
+  return change.version === null ? '新增' : '修改';
+}
 
 export async function getHealth(origin: string, signal?: AbortSignal): Promise<ServiceHealth> {
   const response = await fetch(new URL(HEALTH_PATH, origin), {

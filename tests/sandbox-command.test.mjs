@@ -99,6 +99,10 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   writeFileSync(outside, 'outside-content');
   writeFileSync(join(privateRoot, 'private.txt'), 'app-contents');
   writeFileSync(join(output, '.cw-write-pending'), 'unfinished-contents');
+  const oldText = '\uFEFF修改前\r\n';
+  writeFileSync(join(output, 'edit.txt'), oldText);
+  writeFileSync(join(output, 'remove.txt'), 'restore me');
+  writeFileSync(join(output, 'private.txt'), 'API_KEY=fixture-credential-content');
   linkSync(outside, join(project, 'hardlink.txt'));
   linkSync(outside, join(output, 'hardlink.txt'));
   const command = [
@@ -106,6 +110,9 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
     'Write-Output (Get-Location).Path',
     'Start-Sleep -Milliseconds 1000',
     'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
+    "Set-Content -LiteralPath build/edit.txt -Value '修改后' -ErrorAction Stop",
+    'Remove-Item -LiteralPath build/remove.txt -ErrorAction Stop',
+    'Set-Content -LiteralPath build/private.txt -Value harmless -ErrorAction Stop',
     "try { Set-Content -LiteralPath source.txt -Value changed -ErrorAction Stop } catch { Write-Output 'source-blocked' }",
     "try { Get-Content -LiteralPath hardlink.txt -ErrorAction Stop } catch { Write-Output 'hardlink-blocked' }",
     "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
@@ -203,7 +210,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
           JSON.stringify(await web.history(chatId)),
           /fixture-stdout-local|fixture-stderr-local/,
         );
-        return { entry, streamed };
+        return { entry, streamed, turn: event.turn };
       }
     }
     assert.fail('Missing final turn');
@@ -234,6 +241,36 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
   assert.equal(readFileSync(source, 'utf8'), 'original');
   assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
+  const { turn } = approved;
+  assert.deepEqual(turn.changes.map((c) => c.path).sort(), [
+    'build/edit.txt',
+    'build/remove.txt',
+    'build/result.txt',
+  ]);
+  assert.equal(approved.entry.tracking.state, 'partial');
+  assert.equal(denied.turn.changes.length, 0);
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests),
+    /修改前|restore me|fixture-credential-content/,
+  );
+  assert.match(await cli.diffFile(turn.id, 'build/edit.txt'), /修改前/);
+  assert.match(await web.diffFile(turn.id, 'build/remove.txt'), /-restore me/);
+  await assert.rejects(web.diffFile(turn.id, 'build/private.txt'), { status: 404 });
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const preview = await web.previewRecovery(target);
+  assert.ok(preview.warning);
+  assert.ok(preview.confirmation);
+  writeFileSync(join(output, 'remove.txt'), 'user replacement');
+  await assert.rejects(cli.applyRecovery(target, preview.confirmation), { status: 409 });
+  assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'user replacement');
+  assert.match(readFileSync(join(output, 'edit.txt'), 'utf8'), /修改后/);
+  rmSync(join(output, 'remove.txt'));
+  const fresh = await web.previewRecovery(target);
+  assert.equal((await cli.applyRecovery(target, fresh.confirmation)).state, 'completed');
+  assert.equal(readFileSync(join(output, 'edit.txt'), 'utf8'), oldText);
+  assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'restore me');
+  assert.ok(!existsSync(artifact));
+  await assert.rejects(web.applyRecovery(target, fresh.confirmation), { status: 409 });
 });
 
 test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit encoding', {
@@ -256,13 +293,23 @@ test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit enc
     'Get-Content -LiteralPath build/utf16.txt -Raw -Encoding Unicode',
   ].join('; ');
   let output = '';
+  let captured;
   const result = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
     signal: AbortSignal.timeout(20000),
+    onChanges(batch) {
+      captured = batch;
+    },
     onData(text) {
       output += text;
     },
   });
   assert.deepEqual(result, { state: 'exited', exitCode: 0 });
+  assert.equal(captured.partial, true);
+  assert.deepEqual(captured.files.map((f) => f.path).sort(), [
+    'build/redirect.txt',
+    'build/report.txt',
+    'build/result.txt',
+  ]);
   assert.deepEqual(output.trim().split(/\r?\n/), [content, content]);
   assert.deepEqual(readFileSync(source), Buffer.from(content));
   assert.equal(
@@ -293,10 +340,14 @@ test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline'
   const { files, project, root } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const signal = new AbortController();
+  const batches = [];
   const command =
-    'Write-Output started; Start-Sleep -Seconds 12; Set-Content -LiteralPath build/late.txt -Value late';
+    'Add-Content -LiteralPath build/early.txt -Value early; Write-Output started; Start-Sleep -Seconds 12; Set-Content -LiteralPath build/late.txt -Value late';
   const cancelled = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
     signal: signal.signal,
+    onChanges(batch) {
+      batches.push(batch);
+    },
     onData(text) {
       if (text.includes('started')) signal.abort();
     },
@@ -308,8 +359,17 @@ test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline'
     timeout: 3,
   }).run({
     signal: new AbortController().signal,
+    onChanges(batch) {
+      batches.push(batch);
+    },
     onData() {},
   });
   assert.equal(timedOut.state, 'timed-out');
+  assert.deepEqual(
+    batches.map((batch) => batch.files.map((file) => file.path)),
+    [['build/early.txt'], ['build/early.txt']],
+  );
+  assert.equal(batches[0].files[0].before, null);
+  assert.equal(batches[0].files[0].after.version, batches[1].files[0].before.version);
   assert.equal(existsSync(join(project, 'build', 'late.txt')), false);
 });

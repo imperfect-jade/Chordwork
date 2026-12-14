@@ -1,4 +1,10 @@
-import type { CommandRecord, RecoveryTarget, Turn } from '@chordwork/client';
+import {
+  type CommandRecord,
+  changeLabel,
+  commandFileStatus,
+  type RecoveryTarget,
+  type Turn,
+} from '@chordwork/client';
 import { Check, Copy, FileDiff } from 'lucide-react';
 import { memo, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -67,7 +73,7 @@ function CommandCard({
         <dt>运行限制</dt>
         <dd>网络已禁用 · {command.timeout} 秒</dd>
       </dl>
-      {command.outputDirectory && <p>命令可覆盖或删除该目录内的已有文件。命令改动不支持撤销。</p>}
+      {command.outputDirectory && command.state !== 'denied' && <p>{commandFileStatus(command)}</p>}
       {command.state === 'waiting' && decide && (
         <div className="commandActions">
           <button
@@ -197,7 +203,7 @@ const Message = memo(function Message({
                 {change.applied?.undone
                   ? '已撤销 · 查看差异'
                   : change.applied
-                    ? '查看差异'
+                    ? `${changeLabel(change)} · 查看差异`
                     : change.version === null
                       ? '查看新建建议'
                       : '查看修改建议'}{' '}

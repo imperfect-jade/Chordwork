@@ -11,7 +11,7 @@ import { ChatError, requireProjectBinding } from '@chordwork/core';
 type AppliedChange = Extract<FileChange, { applied: object }>;
 interface RestoreFile {
   path: string;
-  version: string;
+  version: string | null;
   identity: string;
   before: string | null;
   turns: string[];
@@ -36,7 +36,7 @@ export class FileRecoveryService {
     chatId: string,
     turnId: string,
     path: string,
-    version: string | undefined,
+    version: string | null | undefined,
     bindingVersion?: number,
   ) {
     const { files, steps, preview } = this.plan({
@@ -102,6 +102,15 @@ export class FileRecoveryService {
     const files = this.projectFiles(projectId);
     const selected =
       target.mode === 'turn' ? history.turns.slice(index, index + 1) : history.turns.slice(index);
+    const commands = selected
+      .flatMap((turn) => turn.commands ?? [])
+      .filter((command) => command.outputDirectory && command.state !== 'denied');
+    const warning = commands.length
+      ? '仅恢复已记录的文件。命令执行期间可能有外部修改，请先核对差异。' +
+        (commands.some((command) => command.tracking?.state !== 'tracked')
+          ? '部分输出未纳入撤销范围。'
+          : '')
+      : undefined;
     const groups = new Map<string, AppliedChange[]>();
     for (const turn of selected.reverse()) {
       for (const change of turn.changes ?? []) {
@@ -147,7 +156,7 @@ export class FileRecoveryService {
             )
             .digest('hex')
         : null;
-    return { files, steps, preview: { entries, confirmation } };
+    return { files, steps, preview: { entries, confirmation, warning } };
   }
 
   private planFile(files: ProjectFiles, projectId: string, path: string, edits: AppliedChange[]) {

@@ -47,6 +47,12 @@ const commandSchema = z.object({
   command: z.string(),
   cwd: z.string(),
   outputDirectory: z.string().optional(),
+  tracking: z
+    .object({
+      state: z.enum(['tracked', 'partial', 'unavailable']),
+      files: count,
+    })
+    .optional(),
   state: z.enum([
     'waiting',
     'running',

@@ -188,7 +188,7 @@ export class ChatClient {
   async diffFile(turnId: string, path: string): Promise<string> {
     return (await this.request('files/diff', { turnId, path })).json();
   }
-  async undoFile(turnId: string, path: string, version: string, bindingVersion?: number) {
+  async undoFile(turnId: string, path: string, version: string | null, bindingVersion?: number) {
     await this.request('files/undo', { turnId, path, version, bindingVersion });
   }
   async previewRecovery(target: RecoveryTarget, signal?: AbortSignal) {

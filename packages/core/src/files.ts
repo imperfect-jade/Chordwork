@@ -1,6 +1,12 @@
-import type { FileChange, TextFile } from '@chordwork/contracts';
+import type { CommandRecord, FileChange, TextFile } from '@chordwork/contracts';
 import { ChatError } from './error.js';
-import type { FileEdit, ProjectSource, TaskWorkspace, WorkspaceFile } from './workspace.js';
+import type {
+  CommandChanges,
+  FileEdit,
+  ProjectSource,
+  TaskWorkspace,
+  WorkspaceFile,
+} from './workspace.js';
 
 export interface FileTask {
   workspace: TaskWorkspace;
@@ -53,12 +59,53 @@ export function prepareFiles(
   project: ProjectSource,
   editable: boolean,
   turnId: string,
-  record: (changes: FileChange[], edit: FileEdit) => void,
-): TaskWorkspace {
+  record: (changes: FileChange[], edits: FileEdit[]) => void,
+) {
   const cwd = project.checkAvailable();
   const observed = new Map<string, Observation>();
   const pending = new Map<string, { version: string; length: number; pages: Page[] }>();
   const changes = new Map<string, FileChange>();
+  // Both writers preserve the first baseline and the final version for each
+  // path. SQLite stores the diff text. A null version records absence.
+  function merge(
+    path: string,
+    before: TextFile | null,
+    after: TextFile | null,
+    command: boolean,
+  ): FileEdit {
+    const prior = changes.get(path);
+    const version = prior ? prior.version : (before?.version ?? null);
+    const final = after?.version ?? null;
+    if (version === final) changes.delete(path);
+    else
+      changes.set(path, {
+        path,
+        version,
+        applied: {
+          turnId,
+          version: final,
+          ...((command || prior?.applied?.command) && { command: true }),
+        },
+      });
+    return { path, before: before ? raw(before) : null, after: after ? raw(after) : '' };
+  }
+
+  function recordCommand(entry: CommandRecord, batch: CommandChanges) {
+    const edits: FileEdit[] = [];
+    let partial = batch.partial;
+    for (const { path, before, after } of batch.files) {
+      pending.delete(path);
+      observed.delete(path);
+      const prior = changes.get(path);
+      if (prior && prior.applied?.version !== (before?.version ?? null)) {
+        partial = true;
+        continue;
+      }
+      edits.push(merge(path, before, after, true));
+    }
+    entry.tracking = { state: partial ? 'partial' : 'tracked', files: edits.length };
+    record([...changes.values()], edits);
+  }
   function open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
     if (!editable && mode !== 'read') throw new ChatError(403, '目录只读');
     const seen = observed.get(path);
@@ -98,7 +145,7 @@ export function prepareFiles(
       async replace({ before, after }, signal) {
         signal.throwIfAborted();
         const previous = changes.get(path);
-        if (previous && previous.applied?.version !== expected)
+        if (previous && previous.applied?.version !== (expected ?? null))
           throw new ChatError(409, '本轮修改后文件又被外部改动，请核对后在下一轮继续');
         if (before !== (file?.text ?? '')) return 'conflict';
         if (file && before === after) return 'applied';
@@ -109,16 +156,14 @@ export function prepareFiles(
           pages: [],
           knownText: mode === 'write' || !!seen?.knownText,
         });
-        const version = previous ? previous.version : (expected ?? null);
-        if (version === saved.version) changes.delete(path);
-        else changes.set(path, { path, version, applied: { turnId, version: saved.version } });
-        record([...changes.values()], { path, before: file ? raw(file) : null, after: raw(saved) });
+        const edit = merge(path, file ?? null, saved, false);
+        record([...changes.values()], [edit]);
         return 'applied';
       },
     };
   }
 
-  return {
+  const workspace: TaskWorkspace = {
     cwd,
     editable,
     open,
@@ -137,4 +182,5 @@ export function prepareFiles(
     list: (path) => project.list(path),
     searchTarget: (path, allowFile) => project.searchTarget(path, allowFile),
   };
+  return { workspace, recordCommand };
 }

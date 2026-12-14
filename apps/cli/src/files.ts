@@ -1,4 +1,4 @@
-import type { ChatClient, RecoveryTarget, Turn } from '@chordwork/client';
+import { type ChatClient, changeLabel, type RecoveryTarget, type Turn } from '@chordwork/client';
 import { getProject } from './projects.js';
 
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
@@ -95,6 +95,7 @@ export async function fileCommand(
     return output(
       preview,
       [
+        ...(preview.warning ? [preview.warning] : []),
         ...(preview.entries.length ? [] : ['所选范围没有待恢复的文件']),
         ...preview.entries.map(
           (entry) =>
@@ -160,7 +161,12 @@ export async function fileCommand(
       }
       if (action !== 'review') throw new Error('本次修改已写入工作区');
       const diff = await client.diffFile(turnId, value);
-      return output({ change, diff }, diff);
+      return output(
+        { change, diff },
+        change.applied.command
+          ? `${changeLabel(change)} · 包含命令执行期间的变化，请核对是否有外部编辑。\n${diff}`
+          : diff,
+      );
     }
     if (action === 'undo' || turn?.status !== 'completed')
       throw new Error('此回合没有可撤销的直接写入');
@@ -211,7 +217,7 @@ export function fileSummary(turn: Turn) {
     ) ?? []),
     ...(turn.changes?.map((c) =>
       c.applied
-        ? `${c.applied.undone ? '已撤销' : '已写入'}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`
+        ? `${changeLabel(c)}${c.applied.command ? ' · 含命令期间变更' : ''}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`
         : `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
     ) ?? []),
     ...(turn.recoveries?.map((recovery) =>

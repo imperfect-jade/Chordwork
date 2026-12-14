@@ -8,6 +8,7 @@ import type {
   Project,
   Turn,
 } from '@chordwork/client';
+import { commandFileStatus } from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
   chatPermission,
@@ -41,9 +42,7 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
     command.command,
     `工作目录 ${command.cwd}`,
     `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
-    ...(command.outputDirectory
-      ? ['命令可覆盖或删除该目录内的已有文件。命令改动不支持撤销。']
-      : []),
+    ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
     ...(command.state === 'waiting'
       ? [`在另一个终端运行 npm run cli -- command ${chatId} ${turnId} ${command.id} allow 或 deny`]
       : []),
@@ -173,6 +172,8 @@ export async function exchange(
                 `\nPowerShell · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
               ),
             );
+            const status = commandFileStatus(command);
+            if (status) console.error(status);
           }
         }
         commandUpdates.set(command.id, {

@@ -217,7 +217,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     });
   }
 
-  save(chat: Chat, turn: Turn, edit?: FileEdit, context?: SavedContext) {
+  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext) {
     this.transaction(() => {
       this.db
         .prepare(
@@ -235,15 +235,17 @@ export class ChatStore implements ConversationStore, ProjectStore {
             'INSERT INTO context_checkpoints VALUES(?,?) ON CONFLICT(chat) DO UPDATE SET data=excluded.data',
           )
           .run(chat.id, JSON.stringify(context));
-      if (edit && !turn.changes?.some((change) => change.path === edit.path))
-        this.db.prepare('DELETE FROM file_edits WHERE turn=? AND path=?').run(turn.id, edit.path);
-      else if (edit)
-        this.db
-          .prepare(
-            `INSERT INTO file_edits VALUES(?,?,?,?) ON CONFLICT(turn,path) DO UPDATE SET
-             edited=excluded.edited,rowid=(SELECT max(rowid)+1 FROM file_edits)`,
-          )
-          .run(turn.id, edit.path, edit.before, edit.after);
+      if (!edits?.length) return;
+      const active = new Set(turn.changes?.map((change) => change.path));
+      const remove = this.db.prepare('DELETE FROM file_edits WHERE turn=? AND path=?');
+      const write = this.db.prepare(
+        `INSERT INTO file_edits VALUES(?,?,?,?) ON CONFLICT(turn,path) DO UPDATE SET
+         edited=excluded.edited,rowid=(SELECT max(rowid)+1 FROM file_edits)`,
+      );
+      for (const edit of edits) {
+        if (!active.has(edit.path)) remove.run(turn.id, edit.path);
+        else write.run(turn.id, edit.path, edit.before, edit.after);
+      }
     });
   }
 

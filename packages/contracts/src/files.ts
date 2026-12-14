@@ -9,7 +9,13 @@ export const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const changeBase = z.object({ path, version: fileVersion.nullable() });
 export const fileChangeSchema = z.union([
   changeBase.extend({
-    applied: z.object({ turnId: z.uuid(), version: fileVersion, undone: z.boolean().optional() }),
+    applied: z.object({
+      turnId: z.uuid(),
+      // Null represents a deleted file, distinct from the hash of empty text.
+      version: fileVersion.nullable(),
+      command: z.boolean().optional(),
+      undone: z.boolean().optional(),
+    }),
     text: z.never().optional(),
   }),
   changeBase.extend({ text: z.string(), applied: z.never().optional() }),
@@ -17,7 +23,7 @@ export const fileChangeSchema = z.union([
 export const editRefSchema = z.strictObject({
   turnId: z.uuid(),
   path,
-  version: fileVersion.optional(),
+  version: fileVersion.nullable().optional(),
   bindingVersion: bindingVersionSchema.optional(),
 });
 const recoveryMode = z.enum(['turn', 'checkpoint']);
@@ -35,6 +41,7 @@ export const recoveryApplyRequestSchema = z.strictObject({
 });
 export const recoveryPreviewSchema = z.object({
   confirmation: fileVersion.nullable(),
+  warning: z.string().optional(),
   entries: z.array(
     z.object({
       path,

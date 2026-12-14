@@ -33,7 +33,7 @@ export interface ConversationStore {
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
   context(id: string): SavedContext | undefined;
-  save(chat: Chat, turn: Turn, edit?: FileEdit, context?: SavedContext): void;
+  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext): void;
 }
 
 type Open = (
@@ -188,13 +188,13 @@ export class Conversations {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
       const { files, prepareCommand } = this.access(project);
       turn.changes = [];
-      const workspace = prepareFiles(files, editable, id, (changes, edit) => {
+      const { workspace, recordCommand } = prepareFiles(files, editable, id, (changes, edits) => {
         turn.changes = changes;
-        this.store.save(chat, turn, edit);
+        this.store.save(chat, turn, edits);
       });
       if (prepareCommand)
         workspace.command = (request, options) =>
-          this.runCommand(job, prepareCommand, request, options);
+          this.runCommand(job, prepareCommand, recordCommand, request, options);
       task = { workspace, maxRequests: input.maxRequests ?? 10 };
     }
     this.store.save(chat, turn);
@@ -232,6 +232,7 @@ export class Conversations {
   private async runCommand(
     job: Job,
     prepareCommand: NonNullable<ProjectAccess['prepareCommand']>,
+    recordCommand: ReturnType<typeof prepareFiles>['recordCommand'],
     request: CommandRequest,
     options: CommandOptions,
   ) {
@@ -270,9 +271,11 @@ export class Conversations {
         throw new ChatError(403, '用户拒绝运行这条命令');
       }
       entry.state = 'running';
+      if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
       this.publish(job);
       const result = await prepared.run({
         signal: options.signal,
+        onChanges: (batch) => recordCommand(entry, batch),
         onData: (text) => {
           const output = entry.output + text;
           entry.output = output.slice(-16000);

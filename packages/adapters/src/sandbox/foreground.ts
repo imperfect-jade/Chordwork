@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ChatError, type CommandRequest, type PreparedCommand } from '@chordwork/core';
 import { containsSecret } from '../sensitive.js';
+import { trackOutput } from '../storage/command-changes.js';
 import type { ProjectFiles } from '../storage/files.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
 import { runMxc } from './process.js';
@@ -63,7 +64,7 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
   return {
     cwd: scope.cwd,
     outputDirectory: scope.outputDirectory,
-    async run({ signal, onData }) {
+    async run({ signal, onData, onChanges }) {
       signal.throwIfAborted();
       // Two commands may inspect a project, but writes through the same project serialize.
       const key = scope.cwd.toLowerCase();
@@ -119,13 +120,25 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
           configureContainerUi(request);
           request.timeoutMs = timeout * 1000;
           const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
-          return await runMxc({
-            request,
-            signal,
-            verify: scope.verify,
-            stdout: publish,
-            stderr: publish,
-          });
+          let tracker: ReturnType<typeof trackOutput> | undefined;
+          try {
+            const result = await runMxc({
+              request,
+              signal,
+              verify() {
+                scope.verify();
+                if (onChanges && input.outputDirectory && scope.outputDirectory)
+                  tracker = trackOutput(files, input.outputDirectory, scope.outputDirectory);
+              },
+              stdout: publish,
+              stderr: publish,
+            });
+            const changes = await tracker?.finish();
+            if (changes) onChanges?.(changes);
+            return result;
+          } finally {
+            tracker?.close();
+          }
         } finally {
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }

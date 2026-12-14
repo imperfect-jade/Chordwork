@@ -9,6 +9,7 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  opendirSync,
   openSync,
   readSync,
   realpathSync,
@@ -31,6 +32,7 @@ import {
   type TextFile,
 } from '@chordwork/core';
 import { searchProject } from '../pi/search.js';
+import { noteFileWrite } from './command-changes.js';
 import { localFolders } from './folders.js';
 
 const maxBytes = 1024 * 1024;
@@ -256,7 +258,7 @@ export class ProjectFiles {
     };
   }
 
-  private snapshot(path: string) {
+  private snapshot(path: string, budget?: { remaining: number }) {
     const full = this.locate(path, 'file');
     const fd = openSync(
       full,
@@ -268,6 +270,11 @@ export class ProjectFiles {
       if (stat.dev !== current.dev || stat.ino !== current.ino)
         throw new ChatError(409, '读取时文件已被替换');
       if (stat.size > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
+      if (budget) {
+        if (stat.size > budget.remaining) throw new ChatError(413, '超出本次命令的文本记录上限');
+        // Count bytes even when decoding later rejects the file.
+        budget.remaining -= Number(stat.size);
+      }
       const buffer = Buffer.alloc(Number(stat.size));
       let offset = 0;
       while (offset < buffer.length) {
@@ -300,9 +307,14 @@ export class ProjectFiles {
     }
   }
 
-  verifyUndo(path: string, version: string) {
+  verifyUndo(path: string, version: string | null) {
     try {
       requireWritablePath(path);
+      if (version === null) {
+        const parent = dirname(this.locate(path, 'new'));
+        accessSync(parent, constants.W_OK | constants.X_OK);
+        return identity(lstatSync(parent, { bigint: true }));
+      }
       const file = this.snapshot(path);
       if (file.file.version !== version) throw new ChatError(409, '磁盘文件已变化');
       if (file.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
@@ -314,12 +326,16 @@ export class ProjectFiles {
     }
   }
 
-  undo(path: string, version: string, before: string | null, expectedIdentity: string) {
+  undo(path: string, version: string | null, before: string | null, expectedIdentity: string) {
     try {
       if (this.verifyUndo(path, version) !== expectedIdentity)
         throw new ChatError(409, '文件已被替换，请重新预览');
       if (before !== null) this.commit(path, before, version, true, expectedIdentity);
-      else unlinkSync(this.locate(path, 'file'));
+      else if (version !== null) {
+        const full = this.locate(path, 'file');
+        unlinkSync(full);
+        noteFileWrite(full);
+      }
     } catch (error) {
       return ioError(error);
     }
@@ -370,8 +386,15 @@ export class ProjectFiles {
         moved = true;
       } else {
         // Unlike rename, link fails if another writer has created the destination.
-        linkSync(tmp, this.locate(path, 'new'));
+        const target = this.locate(path, 'new');
+        if (
+          expectedIdentity &&
+          identity(lstatSync(dirname(target), { bigint: true })) !== expectedIdentity
+        )
+          throw new ChatError(409, '父目录已被替换，请重新预览');
+        linkSync(tmp, target);
       }
+      noteFileWrite(full);
       return saved;
     } finally {
       if (!moved) unlinkSync(tmp);
@@ -384,6 +407,49 @@ export class ProjectFiles {
 
   checkNew(path: string) {
     this.locate(path, 'new');
+  }
+
+  // Only called after approval. Do not infer deletion from an incomplete walk.
+  // Null marks a known but unsupported file, never an absent one.
+  outputSnapshot(output: string) {
+    const directories = new Map<string, string>();
+    const entries = new Map<string, TextFile | null>();
+    const pending = [output];
+    const budget = { remaining: 8 * maxBytes };
+    let remaining = 512;
+    while (pending.length) {
+      const path = pending.pop() as string;
+      const directory = this.locate(path, 'directory');
+      directories.set(path, identity(lstatSync(directory, { bigint: true })));
+      const dir = opendirSync(directory);
+      try {
+        for (let item = dir.readSync(); item; item = dir.readSync()) {
+          if (--remaining < 0) return;
+          const name = `${path}/${item.name}`;
+          if (item.isDirectory() && !item.isSymbolicLink()) {
+            pending.push(name);
+            continue;
+          }
+          let text: TextFile | null = null;
+          if (item.isFile() && name.length <= 4096) {
+            try {
+              const { file } = this.snapshot(name, budget);
+              if (file.eol !== 'mixed' && !file.readOnly) text = file;
+            } catch (error) {
+              if (!(error instanceof ChatError) || error.status >= 500) throw error;
+            }
+          }
+          entries.set(name, text);
+        }
+      } finally {
+        dir.closeSync();
+      }
+    }
+    for (const [path, expected] of directories) {
+      if (identity(lstatSync(this.locate(path, 'directory'), { bigint: true })) !== expected)
+        return;
+    }
+    return { directories, entries };
   }
 
   searchTarget(path: string, allowFile: boolean): SearchTarget {
