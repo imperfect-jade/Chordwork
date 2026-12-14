@@ -1195,8 +1195,8 @@ test('directory patch requires a read, rejects ambiguous matches and rereads the
   );
   assert.equal(requests[5].body.messages.at(-1).content, 'src/render.ts:9003: let size = 1024;');
   assert.equal(
-    requests[6].body.messages.at(-1).content.split('\n\n[')[0],
-    'let size = 512;\n// shadow\nlet size = 1024;',
+    requests[6].body.messages.at(-1).content,
+    'let size = 512;\n// shadow\nlet size = 1024;\n',
   );
   assert.doesNotMatch(JSON.stringify(requests), /untouched/);
   assert.equal(turn.changes.length, 1);
@@ -1543,6 +1543,67 @@ test('T148 Pi byte truncation and an external change invalidate incomplete page 
   assert.equal(readFileSync(join(dir, 'length.txt'), 'utf8'), 'external\nsecond');
 });
 
+test('T153 a terminal newline ends line 130, EOF never grants read coverage', async (t) => {
+  const path = 'src/big.txt';
+  const read = (offset, limit) => ({ tool: 'read', args: { path, offset, limit } });
+  const write = { tool: 'write', args: { path, content: 'updated' } };
+  const steps = [read(131, 1), read(1, 40), write, read(41, 90), write, { parts: ['done'] }];
+  const { dir, run, requests, cli } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const disk = join(dir, 'big.txt');
+  const original = Array.from(
+    { length: 130 },
+    (_, i) => `line ${String(i + 1).padStart(3, '0')}\n`,
+  ).join('');
+  assert.equal(Buffer.byteLength(original), 1170);
+  writeFileSync(disk, original);
+  const turn = await run();
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.match(result(1), /EOF/);
+  assert.match(result(2), /90 more lines.*offset=41/);
+  assert.equal(result(4), original.slice(40 * 9));
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['failed', 'completed', 'denied', 'completed', 'completed'],
+  );
+  assert.equal(readFileSync(disk, 'utf8'), 'updated');
+  await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
+  assert.equal(readFileSync(disk, 'utf8'), original);
+});
+
+test('T154 blank lines, whitespace pages, CRLF, and no final newline stay distinct', async (t) => {
+  const path = 'src/blank.txt';
+  const read = (offset, limit = 1, name = path) => ({
+    tool: 'read',
+    args: { path: name, offset, limit },
+  });
+  const write = { tool: 'write', args: { path, content: 'ok' } };
+  const steps = [
+    read(1, 2),
+    write,
+    read(3),
+    write,
+    read(1, 1, 'src/only.txt'),
+    read(2, 1, 'src/only.txt'),
+    read(1, 1, 'src/last.txt'),
+    read(2, 1, 'src/last.txt'),
+    { parts: ['done'] },
+  ];
+  const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  writeFileSync(join(dir, 'blank.txt'), '\uFEFFone\r\n  \r\n\r\n');
+  writeFileSync(join(dir, 'only.txt'), '\n');
+  writeFileSync(join(dir, 'last.txt'), 'last');
+  const turn = await run();
+  const result = (n) => requests[n].body.messages.at(-1).content;
+  assert.match(result(1), /1 more line.*offset=3/);
+  assert.equal(turn.tools[1].state, 'denied');
+  assert.match(result(3), /空白行/);
+  assert.equal(turn.tools[3].state, 'completed');
+  assert.match(result(5), /空白行/);
+  assert.match(result(6), /EOF/);
+  assert.equal(result(7), 'last');
+  assert.match(result(8), /EOF/);
+});
+
 test('write after a successful read can fill an empty file', async (t) => {
   const path = 'src/empty.ts';
   const steps = [
@@ -1550,9 +1611,10 @@ test('write after a successful read can fill an empty file', async (t) => {
     { tool: 'write', args: { path, content: 'hello' } },
     { parts: ['done'] },
   ];
-  const { dir, run, web, id } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const { dir, run, web, id, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
   const { version } = await web.saveFile(id, path, '', null);
   const turn = await run();
+  assert.match(requests[1].body.messages.at(-1).content, /空文件/);
   assert.equal(turn.changes[0].version, version);
   assert.equal(readFileSync(join(dir, 'empty.ts'), 'utf8'), 'hello');
 });

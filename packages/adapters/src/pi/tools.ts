@@ -3,6 +3,8 @@ import {
   createEditToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
   defineTool,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
@@ -19,6 +21,16 @@ const filePath = Type.String({
 
 function snapshot(text: string) {
   return { access: async () => {}, readFile: async () => Buffer.from(text) };
+}
+
+// Pi's buffer reader splits on LF and counts the empty field after a final
+// separator. Omit that separator only in the read view, never in edit input.
+function readView(text: string) {
+  const terminated = text.endsWith('\n');
+  const body = terminated ? text.slice(0, -1) : text;
+  let lines = text ? 1 : 0;
+  for (let i = body.indexOf('\n'); i !== -1; i = body.indexOf('\n', i + 1)) lines++;
+  return { body, lines, terminated };
 }
 
 export function workspaceTools(
@@ -101,29 +113,33 @@ export function workspaceTools(
             if (n !== undefined && (!Number.isSafeInteger(n) || n < 1))
               throw new ChatError(400, '行号和行数必须为正整数');
           const file = open(args.path, 'read');
-          const tool = createReadToolDefinition(cwd, {
-            operations: snapshot(await safeText(await file.read(signal))),
-          });
-          const result = await tool
-            .execute(
-              id,
-              { ...args, path: 'snapshot', limit: args.limit ?? 100 },
-              signal,
-              update,
-              ctx,
-            )
-            .catch((error: unknown) => {
-              if (error instanceof Error && error.message.startsWith('Offset '))
-                throw new ChatError(416, '起始行超出文件范围');
-              throw error;
-            });
+          const view = readView(await safeText(await file.read(signal)));
+          const offset = args.offset ?? 1;
+          const limit = Math.min(args.limit ?? 100, DEFAULT_MAX_LINES);
+          if (offset > Math.max(1, view.lines))
+            throw new ChatError(416, `EOF：起始行超出文件范围，文件共 ${view.lines} 行`);
+          const tool = createReadToolDefinition(cwd, { operations: snapshot(view.body) });
+          const result = await tool.execute(
+            id,
+            { path: 'snapshot', offset, limit },
+            signal,
+            update,
+            ctx,
+          );
           if (result.details?.truncation?.firstLineExceedsLimit)
             throw new ChatError(413, '单行超出 Pi 读取上限，请用正文搜索定位或跳到下一行');
           signal.throwIfAborted();
-          file.confirmRead?.(
-            args.offset ?? 1,
-            result.details?.truncation?.outputLines ?? args.limit ?? 100,
-          );
+          const block = result.content[0];
+          if (block?.type !== 'text') throw new ChatError(502, 'Pi 未返回文件文本');
+          const count = result.details?.truncation?.outputLines ?? limit;
+          if (!view.lines) block.text = '[空文件 · 0 行]';
+          else if (offset + count - 1 >= view.lines) {
+            if (view.terminated && Buffer.byteLength(block.text) < DEFAULT_MAX_BYTES)
+              block.text += '\n';
+            if (!block.text.trim()) block.text += `[空白行 · 第 ${offset} 至 ${view.lines} 行]`;
+          }
+          result.structuredContent = block.text;
+          file.confirmRead?.(offset, count);
           return result;
         },
         args.path,

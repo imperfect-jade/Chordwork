@@ -26,12 +26,12 @@ interface Observation {
   knownText: boolean;
 }
 
-// Positions are in the same normalized string Pi receives, including the final empty line.
+// A final LF terminates the last line. The EOF sentinel also covers an empty file.
 function lineStart(text: string, first: number, lines: number) {
   let position = first;
   for (let i = 0; i < lines; i++) {
     const newline = text.indexOf('\n', position);
-    if (newline < 0) return text.length + 1;
+    if (newline < 0 || newline === text.length - 1) return text.length + 1;
     position = newline + 1;
   }
   return position;
