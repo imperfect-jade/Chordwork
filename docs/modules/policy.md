@@ -92,6 +92,8 @@ MXC 使用隔离桌面并禁用剪贴板和输入注入。应用数据与项目�
 
 PowerShell 前台命令默认限时 30 秒，可申请 1 至 60 秒。取消回合也向沙箱进程发送终止请求。服务重启保留历史记录并标记等待中或运行中的命令为中断。当前仅开放通过运行环境门槛的 Windows ProcessContainer。搜索仍有独立的执行路径。见[本地沙箱选型与验证](../06-沙箱实现调研.md#5-验证阶段)。
 
+Windows PowerShell 5.1 的控制台编码和文件编码相互独立。Pi 的执行回调把命令交给 MXC，适配器按[微软的默认编码设置](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1#changing-the-default-encoding)，只在本次进程内用 `$PSDefaultParameterValues` 将 Get-Content、Set-Content、Add-Content、Out-File 设为 UTF-8。文件重定向也使用 Out-File 的默认值。显式编码优先，5.1 新建 UTF-8 文本可能含 BOM。已有其他编码的文件须显式指定匹配的编码。外部程序自行决定文件格式。
+
 ## 预算与并行工作流
 
 - **预算。** 按同一币种比较，费用用整数最小计量单位存储，保存价目来源和版本。可限价调用满足“已结算 + 全部未结预留 + 本次上界 ≤ 上限”才放行。上界包括输入、最大输出、图片及已知额外计费项。并发任务争用同一余额时原子预留。以返回用量和价目估算结算，账单可核对时更新。断流且用量未知时不释放预留。预估与实际账单分开展示。

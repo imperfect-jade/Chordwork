@@ -225,6 +225,56 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
 });
 
+test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit encoding', {
+  skip: !live,
+  timeout: 30000,
+}, async (t) => {
+  const { root, files, project } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(project, '中文 源文件.txt');
+  const content = '中文注释 · 和弦 🎼';
+  writeFileSync(source, content, 'utf8');
+  const command = [
+    "$text = Get-Content -LiteralPath '中文 源文件.txt' -Raw -ErrorAction Stop",
+    'Write-Output $text',
+    'Set-Content -LiteralPath build/result.txt -Value $text -NoNewline',
+    "Add-Content -LiteralPath build/result.txt -Value '完成' -NoNewline",
+    '$text | Out-File -LiteralPath build/report.txt -NoNewline',
+    '$text > build/redirect.txt',
+    'Set-Content -LiteralPath build/utf16.txt -Value $text -Encoding Unicode -NoNewline',
+    'Get-Content -LiteralPath build/utf16.txt -Raw -Encoding Unicode',
+  ].join('; ');
+  let output = '';
+  const result = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
+    signal: AbortSignal.timeout(20000),
+    onData(text) {
+      output += text;
+    },
+  });
+  assert.deepEqual(result, { state: 'exited', exitCode: 0 });
+  assert.deepEqual(output.trim().split(/\r?\n/), [content, content]);
+  assert.deepEqual(readFileSync(source), Buffer.from(content));
+  assert.equal(
+    new TextDecoder('utf-8', { fatal: true })
+      .decode(readFileSync(join(project, 'build', 'redirect.txt')))
+      .trimEnd(),
+    content,
+  );
+  for (const [name, expected] of [
+    ['result.txt', `${content}完成`],
+    ['report.txt', content],
+  ]) {
+    assert.equal(
+      new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(project, 'build', name))),
+      expected,
+    );
+  }
+  assert.deepEqual(
+    readFileSync(join(project, 'build', 'utf16.txt')),
+    Buffer.from(`\uFEFF${content}`, 'utf16le'),
+  );
+});
+
 test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline', {
   skip: !live,
   timeout: 40000,

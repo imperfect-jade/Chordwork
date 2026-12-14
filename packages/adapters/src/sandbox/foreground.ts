@@ -94,6 +94,12 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
           const script = [
             '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
             '$OutputEncoding = [Console]::OutputEncoding',
+            // Windows PowerShell 5.1 treats file encoding separately from
+            // console encoding. Defaults apply only to this foreground process.
+            "$PSDefaultParameterValues['Get-Content:Encoding'] = 'utf8'",
+            "$PSDefaultParameterValues['Set-Content:Encoding'] = 'utf8'",
+            "$PSDefaultParameterValues['Add-Content:Encoding'] = 'utf8'",
+            "$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'",
             "$ProgressPreference = 'SilentlyContinue'",
             `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}'))))`,
             'if ($?) { exit 0 }',

@@ -19,7 +19,7 @@ export function foregroundTool(
   return defineTool({
     ...definition,
     description:
-      'Run Windows PowerShell after one-time approval. Project read-only except an explicitly approved output directory. No network. Never include credentials.',
+      'Run Windows PowerShell 5.1 after one-time approval. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. No network. Never include credentials.',
     promptSnippet: 'Run approved PowerShell commands in the project with network blocked.',
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 8000 }),
