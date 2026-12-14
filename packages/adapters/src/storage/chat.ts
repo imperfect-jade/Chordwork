@@ -196,7 +196,12 @@ export class ChatStore implements ConversationStore, ProjectStore {
   saveRecovery(
     anchor: string,
     recovery: FileRecovery | undefined,
-    restored?: { path: string; turns: string[] },
+    restored?: {
+      path: string;
+      turns: string[];
+      afterTurn: number;
+      action: 'restore' | 'delete' | 'unchanged';
+    },
   ) {
     this.transaction(() => {
       for (const id of new Set([anchor, ...(restored?.turns ?? [])])) {
@@ -206,6 +211,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
           const change = turn.changes?.find((entry) => entry.path === restored.path);
           if (!change?.applied) throw new Error('Missing file recovery edit');
           change.applied.undone = true;
+          change.applied.recovery = {
+            mode: recovery?.mode ?? 'file',
+            action: restored.action,
+            afterTurn: restored.afterTurn,
+          };
         }
         if (id === anchor && recovery)
           turn.recoveries = [

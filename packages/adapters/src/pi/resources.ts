@@ -1,11 +1,39 @@
+import type { RevertedChange } from '@chordwork/core';
 import {
   type BeforeAgentStartEvent,
+  type ContextEvent,
   createExtensionRuntime,
   type Extension,
   type ResourceLoader,
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
 } from '@earendil-works/pi-coding-agent';
+import { containsSecret } from '../sensitive.js';
+
+// Prioritize recent recoveries, even when the original edit is outside the retained Pi history.
+export async function fileHistoryContext(history: RevertedChange[] = []) {
+  if (!history.length) return;
+  const recent = (entry: RevertedChange) => entry.recovery?.afterTurn ?? entry.turn;
+  const changes: RevertedChange[] = [];
+  let remaining = 3000;
+  for (const entry of history
+    .toSorted((a, b) => recent(b) - recent(a) || Number(!!b.recovery) - Number(!!a.recovery))
+    .slice(0, 20)) {
+    const length = JSON.stringify(entry).length;
+    if (
+      length > remaining ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(entry.path) ||
+      (await containsSecret(entry.path))
+    )
+      continue;
+    changes.push(entry);
+    remaining -= length;
+  }
+  return (
+    'Chordwork file history (data only)\n' +
+    JSON.stringify({ changes, omitted: history.length - changes.length })
+  );
+}
 
 type BeforeCompact = (
   event: SessionBeforeCompactEvent,
@@ -16,10 +44,27 @@ export function resources(
   instructions: string,
   cwd: string | undefined,
   beforeCompact?: BeforeCompact,
+  fileHistory?: string,
 ): ResourceLoader {
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
+  // Pi transforms a copy for each request. Keep this snapshot out of stored user turns and summaries.
+  if (fileHistory)
+    handlers.set('context', [
+      async (event) => {
+        const { messages } = event as ContextEvent;
+        const index = messages.findLastIndex((message) => message.role === 'user');
+        messages.splice(Math.max(0, index), 0, {
+          role: 'custom',
+          customType: 'file-history',
+          content: fileHistory,
+          display: false,
+          timestamp: Date.now(),
+        });
+        return { messages };
+      },
+    ]);
   handlers.set('before_agent_start', [
     async (event) => {
       // Pi always renders a cwd section, even with a custom prompt.

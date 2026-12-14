@@ -1,6 +1,7 @@
 import { basename, resolve } from 'node:path';
 import type { TaskWorkspace, ToolEvent } from '@chordwork/core';
 import {
+  type AgentToolResult,
   createFindToolDefinition,
   createGrepToolDefinition,
   createLsToolDefinition,
@@ -13,7 +14,7 @@ import { Type } from 'typebox';
 import { safeText } from '../sensitive.js';
 import { nativeSearch } from './search.js';
 
-export type Invoke = <T>(
+export type Invoke = <T extends AgentToolResult<unknown>>(
   id: string,
   action: ToolEvent['action'],
   signal: AbortSignal | undefined,

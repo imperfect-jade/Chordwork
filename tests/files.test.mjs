@@ -419,7 +419,12 @@ test('T101 replacing a directory closes inherited and overridden file access and
     createFolder: false,
   });
   const responses = [
-    { tool: 'write', args: { path: 'fixture.txt', content: 'identical bytes' } },
+    {
+      calls: [
+        { tool: 'write', args: { path: 'fixture.txt', content: 'identical bytes' } },
+        { tool: 'write', args: { path: 'previous-undo.txt', content: 'old' } },
+      ],
+    },
     { parts: ['回答引用旧目录资料'] },
     { parts: ['兄弟会话'] },
     { parts: ['不读取文件'] },
@@ -444,6 +449,7 @@ test('T101 replacing a directory closes inherited and overridden file access and
     initialPermission: 'workspace-write',
   };
   const turn = await runTurn(web, input);
+  await web.undoFile(turn.id, 'previous-undo.txt', turn.changes[1].applied.version, 0);
   const sibling = await runTurn(cli, {
     ...input,
     chatId: crypto.randomUUID(),
@@ -521,6 +527,7 @@ test('T101 replacing a directory closes inherited and overridden file access and
   await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
   await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
   assert.equal(mock.requests[5].body.messages.at(-1).content, 'identical bytes');
+  assert.equal(fileHistory(mock.requests[4]), undefined);
   assert.equal(promptCwd(mock.requests[5]), rebound.root.replaceAll('\\', '/'));
   assert.equal(readFileSync(join(copy, 'fixture.txt'), 'utf8'), 'identical bytes');
   const independent = await runTurn(web, {
@@ -593,6 +600,73 @@ test('T101 a running project conversation prevents rebinding until it settles', 
   assert.equal(turns[0].id, turn.id);
 });
 
+function messageText({ content }) {
+  return typeof content === 'string' ? content : content.map((part) => part.text).join('');
+}
+
+function fileHistory(request) {
+  const prefix = 'Chordwork file history (data only)\n';
+  const context = request.body.messages.find(
+    (m) => m.role === 'user' && messageText(m).startsWith(prefix),
+  );
+  return context && JSON.parse(messageText(context).slice(prefix.length));
+}
+
+test('T187 Pi sees host file capabilities and a single undo without replaying files or granting tools', async (t) => {
+  const path = 'src/undo-me.txt';
+  const { web, cli, run, input, requests } = await directoryTurn(
+    t,
+    (_, n) =>
+      n === 1
+        ? { tool: 'write', args: { path, content: 'private-body-marker' } }
+        : { parts: ['ok'] },
+    true,
+  );
+  const first = await run();
+  const prompt = requests[0].body.messages.find((m) => m.role === 'system').content;
+  assert.match(prompt, /independent of Git/);
+  for (const label of ['查看差异', '撤销本次修改', '撤销本轮', '将文件恢复到本轮之前'])
+    assert.ok(prompt.includes(label));
+  assert.match(requests[1].body.messages.at(-1).content, /recorded in Chordwork file history/i);
+  const next = (version, permission = 'workspace-write') =>
+    runTurn(cli, {
+      ...input,
+      version,
+      id: crypto.randomUUID(),
+      permission,
+      input: 'check the workspace',
+      maxRequests: permission === 'none' ? undefined : 12,
+    });
+  await next(1);
+  assert.equal(fileHistory(requests[2]), undefined);
+  assert.doesNotMatch(JSON.stringify(requests[2].body), /undo-me|private-body-marker/);
+  await cli.undoFile(first.id, path, first.changes[0].applied.version);
+  await web.setPermission({ chatId: input.chatId, mode: 'read-only' });
+  await next(2, 'read-only');
+  const request = requests[3];
+  assert.deepEqual(fileHistory(request).changes, [
+    {
+      turn: 1,
+      path,
+      change: 'created',
+      undone: true,
+      recovery: { mode: 'file', action: 'delete', afterTurn: 2 },
+    },
+  ]);
+  assert.equal(messageText(request.body.messages.at(-1)), 'check the workspace');
+  assert.deepEqual(
+    request.body.tools.map((tool) => tool.function.name).sort(),
+    [...readOnlyTools].sort(),
+  );
+  assert.doesNotMatch(JSON.stringify(request.body), /private-body-marker|[a-f0-9]{64}/);
+  assert.equal((await cli.history(input.chatId)).turns[0].answer, 'ok');
+  await web.setPermission({ chatId: input.chatId, mode: 'none' });
+  await next(3, 'none');
+  await runTurn(web, { ...input, id: crypto.randomUUID(), chatId: crypto.randomUUID() });
+  for (const r of requests.slice(4))
+    assert.doesNotMatch(JSON.stringify(r.body), /undo-me|private-body-marker/);
+});
+
 for (const mode of ['turn', 'checkpoint']) {
   test(`T126 ${mode} recovers only its own scope and preserves the cross-client conversation`, async (t) => {
     const file = 'src/画质设置.txt';
@@ -653,6 +727,14 @@ for (const mode of ['turn', 'checkpoint']) {
     assert.equal(!!history.turns[1].changes[0].applied.undone, mode === 'checkpoint');
     assert.equal(await cli.diffFile(first.id, file), diff);
     await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 2 });
+    const snapshot = fileHistory(requests[5]);
+    const settings = snapshot.changes.find((c) => c.path === file);
+    assert.deepEqual(settings.recovery, { mode, action: 'restore', afterTurn: 2 });
+    const output = snapshot.changes.find((c) => c.path === generated);
+    assert.equal(output?.undone === true, mode === 'checkpoint');
+    if (mode === 'turn') assert.doesNotMatch(JSON.stringify(requests[5].body), /result\.txt/);
+    assert.equal(output?.recovery?.action, mode === 'checkpoint' ? 'delete' : undefined);
+    assert.doesNotMatch(JSON.stringify(snapshot), /texture|renderer|quality/);
     assert.match(requests[6].body.messages.at(-1).content, /quality=low/);
   });
 }
@@ -727,7 +809,11 @@ test('a recovery interrupted by a filesystem error records its completed paths a
     { tool: 'write', args: { path: 'src/b.txt', content: 'agent b' } },
     { parts: ['完成'] },
   ];
-  const { web, cli, dir, run } = await directoryTurn(t, (_, n) => responses[n - 1], true);
+  const { web, cli, dir, run, input, requests } = await directoryTurn(
+    t,
+    (_, n) => responses[n - 1] ?? { parts: ['ok'] },
+    true,
+  );
   const turn = await run();
   const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn' };
   const { confirmation } = await web.previewRecovery(target);
@@ -744,6 +830,13 @@ test('a recovery interrupted by a filesystem error records its completed paths a
   assert.equal(existsSync(join(dir, 'a.txt')), false);
   assert.equal(existsSync(join(dir, 'b.txt')), true);
   assert.deepEqual((await cli.history(turn.chatId)).turns[0].recoveries, [result]);
+  await runTurn(web, { ...input, id: crypto.randomUUID(), version: 1 });
+  const { changes } = fileHistory(requests[3]);
+  assert.equal(changes.find((c) => c.path === 'src/a.txt').recovery.action, 'delete');
+  assert.equal(
+    changes.some((c) => c.path === 'src/b.txt'),
+    false,
+  );
   const remaining = await cli.previewRecovery(target);
   assert.deepEqual(remaining.entries, [{ path: 'src/b.txt', action: 'delete' }]);
   assert.equal((await web.applyRecovery(target, remaining.confirmation)).state, 'completed');
@@ -932,6 +1025,13 @@ test('same-name files retain separate versions and only net edits survive a succ
     turn.tools.map((result) => result.state),
     ['denied', 'completed', 'completed', 'conflict', 'completed', 'completed', 'completed'],
   );
+  const recorded = (index) =>
+    /recorded in Chordwork file history/i.test(mock.requests[index].body.messages.at(-1).content);
+  assert.equal(recorded(1), false);
+  assert.equal(recorded(3), true);
+  assert.equal(recorded(4), false);
+  assert.equal(recorded(6), true);
+  assert.equal(recorded(7), false);
   assert.deepEqual(
     turn.changes.map((c) => c.path),
     [paths[1]],

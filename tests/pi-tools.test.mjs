@@ -217,6 +217,33 @@ test('T26 read-only sessions cannot invoke editing tools even if the model reque
   assert.match(mock.requests[1].body.messages.at(-1).content, /not found|unknown|not available/i);
 });
 
+test('T188 history sent to Pi is bounded, filters sensitive paths and prioritizes recent recoveries', async (t) => {
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(() => mock.close());
+  const fileHistory = Array.from({ length: 30 }, (_, index) => ({
+    path: `src/file-${index}.txt`,
+    change: 'created',
+    turn: index + 1,
+    undone: true,
+  }));
+  fileHistory[0].recovery = { mode: 'file', action: 'delete', afterTurn: 30 };
+  fileHistory[28].path = 'token=fixture-sensitive-name.txt';
+  fileHistory[27].path = 'unsafe\u202e.txt';
+  fileHistory[26].path = 'long-'.repeat(700);
+  const session = await createPiRuntime(mock.config).open({
+    instructions: 'test',
+    budget: new RequestBudget(1),
+    workspace: { ...projectWorkspace({}, false), fileHistory },
+  });
+  t.after(() => session.close());
+  await session.run('check', () => {});
+  const payload = JSON.stringify(mock.requests[0].body.messages);
+  assert.match(payload, /file-0\.txt/);
+  assert.match(payload, /file-25\.txt/);
+  assert.match(payload, /omitted/);
+  assert.doesNotMatch(payload, /file-1\.txt|fixture-sensitive-name|unsafe|long-long/);
+});
+
 test('T60 compression after a tool call does not replay a write', async (t) => {
   let applied = 0;
   const mock = await modelServer(
@@ -236,13 +263,16 @@ test('T60 compression after a tool call does not replay a write', async (t) => {
   }).open({
     instructions: '修改',
     budget: new RequestBudget(5),
-    workspace: projectWorkspace({
-      read: async () => defaults(80),
-      replace: async () => {
-        applied++;
-        return 'applied';
-      },
-    }),
+    workspace: {
+      ...projectWorkspace({
+        read: async () => defaults(80),
+        replace: async () => {
+          applied++;
+          return 'applied';
+        },
+      }),
+      fileHistory: [{ turn: 1, path: 'undo-history-marker', change: 'created', undone: true }],
+    },
   });
   t.after(() => session.close());
   const events = [];
@@ -253,4 +283,8 @@ test('T60 compression after a tool call does not replay a write', async (t) => {
   assert.equal((await session.run('继续', collect)).status, 'completed');
   assert.equal(applied, 1);
   assert.equal(mock.requests.length, 5);
+  for (const [index, request] of mock.requests.entries()) {
+    const matches = JSON.stringify(request.body.messages).match(/undo-history-marker/g) ?? [];
+    assert.equal(matches.length, index === 3 ? 0 : 1);
+  }
 });

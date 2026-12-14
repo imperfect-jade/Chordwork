@@ -193,6 +193,23 @@ export class Conversations {
         turn.changes = changes;
         this.store.save(chat, turn, edits);
       });
+      // Only share reversals. Never replay ordinary edits or records from another directory.
+      workspace.fileHistory = [];
+      for (const [index, prior] of (saved?.turns ?? []).entries()) {
+        if (index < contextStart || (prior.bindingVersion ?? 0) < (project.fileHistoryFrom ?? 0))
+          continue;
+        for (const { path, version, applied } of prior.changes ?? []) {
+          if (!applied?.undone) continue;
+          workspace.fileHistory.push({
+            turn: index + 1,
+            path,
+            change:
+              version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
+            undone: true,
+            recovery: applied.recovery,
+          });
+        }
+      }
       if (prepareCommand) {
         if (commandTools) workspace.commandTools = commandTools;
         workspace.command = (request, options) =>

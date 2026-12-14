@@ -54,6 +54,11 @@ export function workspaceTools(
       const result = await run(signal, (summary) => {
         search = summary;
       });
+      if (name && (action === 'edit' || action === 'write') && workspace.hasRecordedChange?.(name))
+        result.content.push({
+          type: 'text',
+          text: 'Net change recorded in Chordwork file history for this turn.',
+        });
       signal.throwIfAborted();
       report('completed');
       return result;

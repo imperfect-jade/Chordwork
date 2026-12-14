@@ -16,7 +16,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
-import { resources } from './resources.js';
+import { fileHistoryContext, resources } from './resources.js';
 import { workspaceTools } from './tools.js';
 
 export type { PiConnection } from './connection.js';
@@ -161,6 +161,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
             return { cancel: true };
           }
         },
+    await fileHistoryContext(options.workspace?.fileHistory),
   );
   const { session } = await createAgentSession({
     ...connection,

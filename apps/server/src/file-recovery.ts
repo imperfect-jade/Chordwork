@@ -11,6 +11,7 @@ import { ChatError, requireProjectBinding } from '@chordwork/core';
 type AppliedChange = Extract<FileChange, { applied: object }>;
 interface RestoreFile {
   path: string;
+  afterTurn: number;
   version: string | null;
   identity: string;
   before: string | null;
@@ -127,7 +128,7 @@ export class FileRecoveryService {
       try {
         const group = groups.get(path);
         if (!group) throw new ChatError(409, '这次修改已经撤销或没有可恢复记录');
-        const step = this.planFile(files, projectId, path, group);
+        const step = this.planFile(files, projectId, path, group, history.chat.version);
         steps.push(step);
         entries.push({ path, action: step.action });
       } catch (error) {
@@ -159,7 +160,13 @@ export class FileRecoveryService {
     return { files, steps, preview: { entries, confirmation, warning } };
   }
 
-  private planFile(files: ProjectFiles, projectId: string, path: string, edits: AppliedChange[]) {
+  private planFile(
+    files: ProjectFiles,
+    projectId: string,
+    path: string,
+    edits: AppliedChange[],
+    afterTurn: number,
+  ) {
     const [latest, ...earlier] = edits;
     const oldest = earlier.at(-1) ?? latest;
     if (!latest || !oldest) throw new ChatError(409, '没有可恢复的文件记录');
@@ -182,6 +189,7 @@ export class FileRecoveryService {
       oldest.version === version ? 'unchanged' : original.before === null ? 'delete' : 'restore';
     return {
       path,
+      afterTurn,
       version,
       identity,
       before: original.before,

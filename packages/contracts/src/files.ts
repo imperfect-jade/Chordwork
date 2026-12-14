@@ -15,6 +15,13 @@ export const fileChangeSchema = z.union([
       version: fileVersion.nullable(),
       command: z.boolean().optional(),
       undone: z.boolean().optional(),
+      recovery: z
+        .object({
+          mode: z.enum(['file', 'turn', 'checkpoint']),
+          action: z.enum(['restore', 'delete', 'unchanged']),
+          afterTurn: z.int().nonnegative(),
+        })
+        .optional(),
     }),
     text: z.never().optional(),
   }),

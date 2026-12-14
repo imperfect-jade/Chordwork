@@ -166,6 +166,7 @@ export function prepareFiles(
   const workspace: TaskWorkspace = {
     cwd,
     editable,
+    hasRecordedChange: (path) => changes.has(path),
     open,
     acceptReads() {
       for (const [path, batch] of pending) {

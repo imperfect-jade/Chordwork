@@ -1,4 +1,4 @@
-import type { CommandRecord, Listing, TextFile, Turn } from '@chordwork/contracts';
+import type { CommandRecord, FileChange, Listing, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 // Only for the model's confirmed turn. User file actions and one-time
@@ -70,7 +70,17 @@ export interface WorkspaceFile {
     signal: AbortSignal,
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
+export interface RevertedChange {
+  turn: number;
+  path: string;
+  change: 'created' | 'modified' | 'deleted';
+  undone: true;
+  recovery?: NonNullable<FileChange['applied']>['recovery'];
+}
+
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  fileHistory?: RevertedChange[];
+  hasRecordedChange?(path: string): boolean;
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   editable: boolean;
