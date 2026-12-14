@@ -17,14 +17,14 @@ import { windowsToolchain } from './toolchain.js';
 
 const writing = new Set<string>();
 
-// As in Pi's Windows PowerShell tool, inspect $? in the user's script, before
-// invoking the block resets it. Keep the native exit code for command review.
+// Capture $? inside the block as in Pi, but defer exit until the formatter
+// finishes. Windows PowerShell 5.1 otherwise discards buffered table rows.
 const exitStatus = [
   ';',
-  'if ($?) { exit 0 }',
-  'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
-  'if (($LASTEXITCODE -eq 0) -and ($Error[0].FullyQualifiedErrorId -like "NativeCommandError*")) { exit 0 }',
-  'exit 1',
+  'if ($?) { $global:chordworkExitCode = 0 }',
+  'elseif ($LASTEXITCODE) { $global:chordworkExitCode = $LASTEXITCODE }',
+  'elseif (($LASTEXITCODE -eq 0) -and ($Error[0].FullyQualifiedErrorId -like "NativeCommandError*")) { $global:chordworkExitCode = 0 }',
+  'else { $global:chordworkExitCode = 1 }',
 ].join('\n');
 
 // The event stream, SQLite history and Pi must only receive checked output.
@@ -124,7 +124,9 @@ export function prepareWindowsCommand(
             ...(toolchain.tools.some((tool) => tool.name === 'npm.cmd')
               ? ['Set-Alias npm npm.cmd']
               : []),
-            `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}'))))`,
+            `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}')))) | Out-String -Stream -Width 4096`,
+            'if (!$? -and $null -eq $global:chordworkExitCode) { exit 1 }',
+            'exit $global:chordworkExitCode',
           ].join('; ');
           const deniedPaths = await scope.deniedPaths(signal);
           signal.throwIfAborted();

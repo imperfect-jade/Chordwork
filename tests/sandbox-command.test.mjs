@@ -267,6 +267,107 @@ test('T180 failed offline test scripts return their exit code and cannot write t
   assert.ok(!existsSync(join(project, 'unapproved.txt')));
 });
 
+test('T185 Windows MXC flushes the default PowerShell table before reporting success', {
+  skip: !live,
+}, async (t) => {
+  const { root, project, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let output = '';
+  const result = await prepareWindowsCommand(files, { command: 'Get-Location' }).run({
+    signal: AbortSignal.timeout(15000),
+    onData(text) {
+      output += text;
+    },
+  });
+  assert.deepEqual(result, { state: 'exited', exitCode: 0 });
+  assert.ok(output.includes(project), JSON.stringify(output));
+});
+
+test('T186 Pi requests separate approvals in order and returns each PowerShell result by call ID', {
+  skip: !live,
+  timeout: 40000,
+}, async (t) => {
+  const { root, project, privateRoot } = fixture();
+  writeFileSync(join(project, 'probe.txt'), 'abc');
+  const commands = [
+    'Get-ChildItem | Select-Object Name,Length',
+    'Write-Output should-not-run',
+    "Write-Output '  '",
+  ];
+  const mock = await modelServer((body) =>
+    body.messages.at(-1).role === 'tool'
+      ? { parts: ['done'] }
+      : { calls: commands.map((command) => ({ tool: 'powershell', args: { command } })) },
+  );
+  const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
+  const server = createLocalServer(api);
+  t.after(async () => {
+    mock.close();
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+  const { baseUrl, model, apiKey } = mock.config;
+  const connection = await client.configure({ baseUrl, model, apiKey });
+  const bound = await client.createProject({
+    id: crypto.randomUUID(),
+    name: 'fixture',
+    root: project,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  const chatId = crypto.randomUUID();
+  const turnId = crypto.randomUUID();
+  const decisions = new Set();
+  for await (const event of client.events(AbortSignal.timeout(30000))) {
+    if (event.type === 'ready')
+      await client.send({
+        chatId,
+        id: turnId,
+        projectId: bound.id,
+        modelKey: connection.key,
+        input: 'fixture',
+        permission: 'read-only',
+        bindingVersion: 0,
+        version: 0,
+      });
+    if (event.type !== 'turn' || event.turn.id !== turnId) continue;
+    const records = event.turn.commands ?? [];
+    const pending = records.filter((c) => c.state === 'waiting');
+    assert.ok(pending.length <= 1);
+    const entry = pending[0];
+    if (entry && !decisions.has(entry.id)) {
+      assert.equal(entry.command, commands[decisions.size]);
+      assert.ok(records.every((c) => c.state !== 'running'));
+      decisions.add(entry.id);
+      await client.decideCommand({ chatId, turnId, id: entry.id, allow: decisions.size !== 2 });
+    }
+    if (event.turn.status !== 'running') {
+      assert.equal(event.turn.status, 'completed');
+      break;
+    }
+  }
+  assert.equal(decisions.size, 3);
+  const records = (await client.history(chatId)).turns[0].commands;
+  assert.deepEqual(
+    records.map((c) => c.state),
+    ['completed', 'denied', 'completed'],
+  );
+  assert.match(records[0].output, /probe\.txt\s+3/);
+  const results = mock.requests.at(-1).body.messages.filter((m) => m.role === 'tool');
+  assert.deepEqual(
+    results.map((m) => m.tool_call_id),
+    ['call_1', 'call_1_1', 'call_1_2'],
+  );
+  assert.match(results[0].content, /probe\.txt\s+3/);
+  assert.match(results[1].content, /用户拒绝/);
+  assert.match(results[2].content, /exit code 0.*no (?:visible )?output/i);
+});
+
 test('T151 invisible command and output path controls are refused before approval', {
   skip: !windowsForegroundAvailable(),
 }, (t) => {

@@ -19,8 +19,9 @@ export function foregroundTool(
   const definition = createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
   return defineTool({
     ...definition,
+    executionMode: 'sequential',
     description:
-      'Run Windows PowerShell 5.1 after one-time approval. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. No network. Never include credentials.' +
+      'Run Windows PowerShell 5.1. Batches containing this tool run sequentially, with separate approval for each command. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
       (tools
         ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
         : ''),
@@ -75,12 +76,14 @@ export function foregroundTool(
               maxBytes: DEFAULT_MAX_BYTES - 100,
               maxLines: DEFAULT_MAX_LINES - 3,
             });
-            if (tail.content || omitted || tail.truncated)
+            if (tail.content.trim() || omitted || tail.truncated)
               options.onData(
                 Buffer.from(
                   `${omitted || tail.truncated ? '[Earlier output omitted]\n' : ''}${tail.content}`,
                 ),
               );
+            else if (result.state === 'exited')
+              options.onData(Buffer.from(`[Exit code ${result.exitCode}. No visible output.]`));
             if (result.state === 'exited') return { exitCode: result.exitCode };
             throw new Error(
               result.state === 'cancelled' ? 'aborted' : `timeout:${args.timeout ?? 30}`,
