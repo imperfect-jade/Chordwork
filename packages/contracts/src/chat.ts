@@ -46,6 +46,9 @@ const commandSchema = z.object({
   id,
   command: z.string(),
   cwd: z.string(),
+  toolchain: z
+    .array(z.object({ name: z.enum(['node', 'npm.cmd', 'git']), path: z.string() }))
+    .optional(),
   outputDirectory: z.string().optional(),
   tracking: z
     .object({

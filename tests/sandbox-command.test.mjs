@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -20,6 +21,7 @@ import {
   localFolders,
   ProjectFiles,
   prepareWindowsCommand,
+  projectAccess,
   windowsForegroundAvailable,
 } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
@@ -63,6 +65,207 @@ test('command scopes reject project-root writes, private paths, and stale direct
 
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
 const runCli = promisify(execFile);
+
+test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC workspace', {
+  skip: !live,
+  timeout: 45000,
+}, async (t) => {
+  const { root, files, project, privateRoot } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(project, '.git', 'objects'), { recursive: true });
+  mkdirSync(join(project, '.git', 'refs'));
+  writeFileSync(join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  // Exercise npm's normal local .bin resolution with the locked compiler.
+  for (const part of ['.bin/tsc.cmd', 'typescript/bin', 'typescript/lib']) {
+    cpSync(
+      new URL(`../node_modules/${part}`, import.meta.url),
+      join(project, 'node_modules', part),
+      { recursive: true },
+    );
+  }
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({
+      name: 'offline-project',
+      version: '1.0.0',
+      scripts: {
+        test: 'node --test example.test.cjs',
+        build: 'tsc --target es2022 --lib es2022 --outDir build result.ts',
+      },
+    }),
+  );
+  writeFileSync(join(privateRoot, 'private.txt'), 'private');
+  writeFileSync(
+    join(project, 'example.test.cjs'),
+    `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    require('node:test')('isolated child', () => {
+      assert.equal(process.env.CHORDWORK_FIXTURE_MARKER, undefined);
+      assert.throws(() => fs.readFileSync('app data/private.txt'));
+      assert.throws(() => fs.writeFileSync('outside.txt','forbidden'));
+      assert.equal(process.env.npm_config_offline, 'true');
+      console.log('passed-inside');
+    });
+  `,
+  );
+  writeFileSync(join(project, 'result.ts'), 'export const result: string = "构建完成";');
+  const command = [
+    '$ErrorActionPreference = "Stop"',
+    'node --version',
+    'git --version',
+    'git status --short',
+    'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+    'git diff --no-index -- package.json result.ts',
+    'if ($LASTEXITCODE -ne 1) { exit 23 }',
+    'npm.cmd --version',
+    'npm test',
+    'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+    'npm.cmd run build',
+  ].join('; ');
+  let output = '';
+  let changes;
+  const previous = process.env.CHORDWORK_FIXTURE_MARKER;
+  process.env.CHORDWORK_FIXTURE_MARKER = 'host-only';
+  try {
+    const result = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
+      signal: AbortSignal.timeout(35000),
+      onData(text) {
+        output += text;
+      },
+      onChanges(batch) {
+        changes = batch;
+      },
+    });
+    assert.deepEqual(result, { state: 'exited', exitCode: 0 }, output);
+    assert.ok(output.includes(process.version), output);
+    assert.match(output, /git version/);
+    assert.match(output, /\?\? package\.json/);
+    assert.match(output, /diff --git a\/package.json b\/result.ts/);
+    assert.match(output, /passed-inside/);
+    assert.equal(existsSync(join(project, 'outside.txt')), false);
+    assert.match(
+      readFileSync(join(project, 'build', 'result.js'), 'utf8'),
+      /const result = "构建完成"/,
+    );
+    assert.deepEqual(
+      changes.files.map((f) => f.path),
+      ['build/result.js'],
+    );
+  } finally {
+    if (previous === undefined) delete process.env.CHORDWORK_FIXTURE_MARKER;
+    else process.env.CHORDWORK_FIXTURE_MARKER = previous;
+  }
+});
+
+function fakeGit(root) {
+  const cmd = join(root, 'cmd');
+  const bin = join(root, 'mingw64', 'bin');
+  mkdirSync(cmd, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(cmd, 'git.exe'), 'fixture');
+  writeFileSync(join(bin, 'git.exe'), 'fixture');
+  writeFileSync(join(bin, 'neighbor.txt'), 'unrelated');
+  return { cmd, bin };
+}
+
+function withPath(path, files) {
+  const previous = process.env.PATH;
+  process.env.PATH = path;
+  try {
+    return projectAccess(files);
+  } finally {
+    process.env.PATH = previous;
+  }
+}
+
+test('T178 tool discovery ignores project PATH entries and preserves PowerShell without Git', {
+  skip: !windowsForegroundAvailable(),
+}, (t) => {
+  const { root, files, project } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const untrusted = fakeGit(project);
+  const access = withPath(untrusted.cmd, files);
+  assert.ok(!access.commandTools.includes('git'));
+  assert.ok(access.commandTools.includes('node'));
+  assert.equal(access.prepareCommand({ command: 'Get-Location' }).cwd, project);
+});
+
+test('T179 installation directories are enumerable but unrelated files stay unreadable and replacements invalidate approvals', {
+  skip: !live,
+  timeout: 40000,
+}, async (t) => {
+  const { root, files, project } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { cmd, bin } = fakeGit(join(root, 'test tools'));
+  const access = withPath(cmd, files);
+  assert.ok(access.commandTools.includes('git'));
+  writeFileSync(
+    join(project, 'check.cjs'),
+    `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    const bin = process.env.PATH.split(';').at(-1);
+    assert.ok(fs.readdirSync(bin).includes('neighbor.txt'));
+    assert.throws(()=>fs.readFileSync(require('node:path').join(bin,'neighbor.txt')));
+    console.log('enumeration-only');
+  `,
+  );
+  const run = access.prepareCommand({ command: 'node check.cjs' });
+  let output = '';
+  const result = await run.run({
+    signal: AbortSignal.timeout(20000),
+    onData(text) {
+      output += text;
+    },
+  });
+  assert.deepEqual(result, { state: 'exited', exitCode: 0 }, output);
+  assert.match(output, /enumeration-only/);
+  const pending = access.prepareCommand({
+    command: 'Write-Output ready',
+    outputDirectory: 'build',
+  });
+  renameSync(join(bin, 'git.exe'), join(bin, 'previous'));
+  writeFileSync(join(bin, 'git.exe'), 'replacement');
+  await assert.rejects(pending.run({ signal: AbortSignal.timeout(15000), onData() {} }), {
+    status: 409,
+  });
+  assert.equal(existsSync(join(project, 'build')), false);
+});
+
+test('T180 failed offline test scripts return their exit code and cannot write the project by default', {
+  skip: !live,
+  timeout: 30000,
+}, async (t) => {
+  const { root, files, project } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ name: 'failed-test', version: '1.0.0', scripts: { test: 'node fail.cjs' } }),
+  );
+  writeFileSync(
+    join(project, 'fail.cjs'),
+    `
+    const fs = require('node:fs');
+    require('node:assert/strict').throws(()=>fs.writeFileSync('unapproved.txt','blocked'));
+    console.error('failed-inside');
+    process.exitCode=17;
+  `,
+  );
+  let output = '';
+  const result = await prepareWindowsCommand(files, { command: 'npm.cmd test' }).run({
+    signal: AbortSignal.timeout(25000),
+    onData(text) {
+      output += text;
+    },
+    onChanges() {
+      assert.fail('No writable directory');
+    },
+  });
+  assert.deepEqual(result, { state: 'exited', exitCode: 17 }, output);
+  assert.match(output, /failed-inside/);
+  assert.ok(!existsSync(join(project, 'unapproved.txt')));
+});
 
 test('T151 invisible command and output path controls are refused before approval', {
   skip: !windowsForegroundAvailable(),
@@ -108,6 +311,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   const command = [
     "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
     'Write-Output (Get-Location).Path',
+    'node --version',
     'Start-Sleep -Milliseconds 1000',
     'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
     "Set-Content -LiteralPath build/edit.txt -Value '修改后' -ErrorAction Stop",
@@ -183,6 +387,11 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
         assert.equal(existsSync(artifact), false);
         assert.equal(entry.outputDirectory, output);
         assert.equal(entry.cwd, bound.root);
+        assert.deepEqual(
+          entry.toolchain.map((tool) => tool.name),
+          ['node', 'npm.cmd', 'git'],
+        );
+        assert.equal(entry.toolchain[0].path, process.execPath);
         assert.equal(entry.command, command);
         assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
         const decision = { chatId, turnId, id: entry.id, allow };
@@ -219,8 +428,12 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.equal(denied.entry.state, 'denied');
   assert.equal(existsSync(artifact), false);
   const approved = await execute(true);
+  const spec = mock.requests[0].body.tools.find((t) => t.function.name === 'powershell').function;
+  assert.match(spec.description, /node, npm\.cmd, git/);
+  for (const tool of approved.entry.toolchain) assert.ok(!spec.description.includes(tool.path));
   assert.ok(approved.streamed);
   assert.ok(approved.entry.output.includes(bound.root));
+  assert.ok(approved.entry.output.includes(process.version));
   assert.ok(
     mock.requests[0].body.messages[0].content.includes(
       `<cwd>\n${bound.root.replaceAll('\\', '/')}\n</cwd>`,

@@ -6,9 +6,8 @@ import {
   inspectHost,
   localFolders,
   ProjectFiles,
-  prepareWindowsCommand,
+  projectAccess,
   type systemCredentials,
-  windowsForegroundAvailable,
 } from '@chordwork/adapters';
 import {
   type ChatEvent,
@@ -120,15 +119,7 @@ export class ChatApi {
         });
       },
       (e) => this.broadcast(e),
-      (project) => {
-        const files = this.files(project.id, project);
-        return {
-          files,
-          prepareCommand: windowsForegroundAvailable()
-            ? (request) => prepareWindowsCommand(files, request)
-            : undefined,
-        };
-      },
+      (project) => projectAccess(this.files(project.id, project)),
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);

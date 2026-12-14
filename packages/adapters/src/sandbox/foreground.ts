@@ -1,14 +1,31 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { ChatError, type CommandRequest, type PreparedCommand } from '@chordwork/core';
+import { dirname, join } from 'node:path';
+import {
+  ChatError,
+  type CommandRequest,
+  type PreparedCommand,
+  type ProjectAccess,
+} from '@chordwork/core';
 import { containsSecret } from '../sensitive.js';
 import { trackOutput } from '../storage/command-changes.js';
 import type { ProjectFiles } from '../storage/files.js';
+import { contains } from '../storage/paths.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
 import { runMxc } from './process.js';
+import { windowsToolchain } from './toolchain.js';
 
 const writing = new Set<string>();
+
+// As in Pi's Windows PowerShell tool, inspect $? in the user's script, before
+// invoking the block resets it. Keep the native exit code for command review.
+const exitStatus = [
+  ';',
+  'if ($?) { exit 0 }',
+  'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+  'if (($LASTEXITCODE -eq 0) -and ($Error[0].FullyQualifiedErrorId -like "NativeCommandError*")) { exit 0 }',
+  'exit 1',
+].join('\n');
 
 // The event stream, SQLite history and Pi must only receive checked output.
 // Drain a blocked stream to EOF so the child cannot stall on a full pipe.
@@ -43,7 +60,21 @@ async function publishOutput(stream: AsyncIterable<string>, onData: (text: strin
   if (!hidden && pending) await publish(pending);
 }
 
-export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest): PreparedCommand {
+export function projectAccess(files: ProjectFiles): ProjectAccess {
+  if (!windowsForegroundAvailable() || !process.env.SYSTEMROOT) return { files };
+  const toolchain = windowsToolchain(files.checkAvailable());
+  return {
+    files,
+    commandTools: toolchain.tools.map((tool) => tool.name),
+    prepareCommand: (request) => prepareWindowsCommand(files, request, toolchain),
+  };
+}
+
+export function prepareWindowsCommand(
+  files: ProjectFiles,
+  input: CommandRequest,
+  toolchain = windowsToolchain(files.checkAvailable()),
+): PreparedCommand {
   const systemRoot = process.env.SYSTEMROOT;
   if (!windowsForegroundAvailable() || !systemRoot)
     throw new ChatError(503, '当前主机缺少 Windows MXC 实时执行所需的运行环境');
@@ -63,6 +94,7 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return {
     cwd: scope.cwd,
+    toolchain: toolchain.tools,
     outputDirectory: scope.outputDirectory,
     async run({ signal, onData, onChanges }) {
       signal.throwIfAborted();
@@ -73,16 +105,12 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
       if (scope.outputDirectory) writing.add(key);
       try {
         const base = await realpath(tmpdir());
-        const tempFromProject = relative(scope.cwd, base);
-        if (
-          !isAbsolute(tempFromProject) &&
-          tempFromProject !== '..' &&
-          !tempFromProject.startsWith(`..${sep}`)
-        )
+        if (contains(scope.cwd, base))
           throw new ChatError(403, '系统临时目录位于项目内，无法为命令创建独立临时空间');
         const scratch = await mkdtemp(join(base, 'chordwork-command-'));
         try {
-          const payload = Buffer.from(command, 'utf16le').toString('base64');
+          const body = command.endsWith('`') ? command : `${command}\n${exitStatus}`;
+          const payload = Buffer.from(body, 'utf16le').toString('base64');
           const script = [
             '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
             '$OutputEncoding = [Console]::OutputEncoding',
@@ -93,10 +121,10 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
             "$PSDefaultParameterValues['Add-Content:Encoding'] = 'utf8'",
             "$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'",
             "$ProgressPreference = 'SilentlyContinue'",
+            ...(toolchain.tools.some((tool) => tool.name === 'npm.cmd')
+              ? ['Set-Alias npm npm.cmd']
+              : []),
             `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}'))))`,
-            'if ($?) { exit 0 }',
-            'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
-            'exit 1',
           ].join('; ');
           const deniedPaths = await scope.deniedPaths(signal);
           signal.throwIfAborted();
@@ -105,7 +133,7 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
             `"${powershell}" -NoLogo -NoProfile -NonInteractive -Command "${script}"`,
             scope.cwd,
             {
-              readonlyPaths: [scope.cwd, powershell],
+              readonlyPaths: [scope.cwd, powershell, ...toolchain.readonlyPaths],
               readwritePaths: [scratch, ...(scope.outputDirectory ? [scope.outputDirectory] : [])],
               deniedPaths,
             },
@@ -114,10 +142,10 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
               LOCALAPPDATA: scratch,
               TEMP: scratch,
               TMP: scratch,
-              PATH: join(systemRoot, 'System32'),
+              ...toolchain.environment(systemRoot, scratch),
             },
           );
-          configureContainerUi(request);
+          configureContainerUi(request, toolchain.enumeratePaths);
           request.timeoutMs = timeout * 1000;
           const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
           let tracker: ReturnType<typeof trackOutput> | undefined;
@@ -126,6 +154,7 @@ export function prepareWindowsCommand(files: ProjectFiles, input: CommandRequest
               request,
               signal,
               verify() {
+                toolchain.verify();
                 scope.verify();
                 if (onChanges && input.outputDirectory && scope.outputDirectory)
                   tracker = trackOutput(files, input.outputDirectory, scope.outputDirectory);

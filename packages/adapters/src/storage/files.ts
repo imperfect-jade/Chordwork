@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import {
   ChatError,
   type FileEntry,
@@ -34,14 +34,10 @@ import {
 import { searchProject } from '../pi/search.js';
 import { noteFileWrite } from './command-changes.js';
 import { localFolders } from './folders.js';
+import { contains } from './paths.js';
 
 const maxBytes = 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-function contains(root: string, path: string) {
-  const rel = relative(root, path);
-  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
 
 function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
   return [stat.dev, stat.ino, stat.birthtimeNs].join(':');

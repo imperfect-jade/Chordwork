@@ -18,11 +18,12 @@ export function mxcBackend(platform = process.platform) {
 
 type Backend = NonNullable<ReturnType<typeof mxcBackend>>;
 
-export function configureContainerUi(request: ContainerRequest) {
+export function configureContainerUi(request: ContainerRequest, enumeratePaths?: string[]) {
   request.ui = { disable: false, clipboard: 'none', allowInputInjection: false };
   request.containment = {
     type: 'processcontainer',
     config: {
+      ...(enumeratePaths?.length && { filesystem: { enumeratePaths } }),
       ui: {
         isolation: 'container',
         desktopSystemControl: false,

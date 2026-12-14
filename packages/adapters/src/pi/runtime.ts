@@ -52,7 +52,9 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
   if (options.workspace?.command)
-    customTools.push(foregroundTool(cwd, options.workspace.command, active));
+    customTools.push(
+      foregroundTool(cwd, options.workspace.command, active, options.workspace.commandTools),
+    );
   const sessionManager = SessionManager.inMemory(cwd);
   const userSequences = new Map<string, number>();
   let firstUserId: string | undefined;

@@ -67,6 +67,8 @@
 
 ## 前台 PowerShell
 
+审批与历史显示检测到的 Node.js、npm 和 Git 程序位置。执行 `npm test` 或 `npm.cmd run build` 前请核对项目脚本和实际写入目录。沙箱保持离线，依赖需要预先安装。见[工具链验收](../../docs/16-Windows沙箱开发工具链验收.md)。
+
 在支持实时 MXC 的 Windows 服务上，有文件访问权限的普通项目对话可申请执行一次 PowerShell。终端会显示待执行命令、实际路径和回合 ID。可在 Web 审批，也可在另一个终端运行 `npm run cli -- command 对话ID 回合ID 命令ID allow`。将末尾改为 `deny` 即可拒绝。审批与运行状态可用 `history 对话ID` 查看。执行时项目只读，单次批准可授予指定子目录的写权限。用 `cancel 对话ID` 或交互终端的 Ctrl+C 请求停止当前回合和运行中的命令。
 
 ## 独立对话

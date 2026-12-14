@@ -6,6 +6,8 @@
 
 ## 单 Agent 项目文件
 
+Windows 实机 T143、T177 至 T180 的环境要求见[开发工具链验收](../docs/16-Windows沙箱开发工具链验收.md)。需要 Node.js 自带 npm、Git for Windows 和仓库已有的 TypeScript 依赖。
+
 命令变化与撤销见[专项验收](../docs/15-命令变更追踪与撤销验收.md)。`command-changes.test.mjs` 使用合成文件、真实本地历史和可控的写入时序。Windows 设置 `CHORDWORK_TEST_MXC=1` 后，`sandbox-command.test.mjs` 覆盖真实 PowerShell 退出、取消与超时。
 
 在项目外准备 fd（或 fdfind）和 rg。运行 `npm run build` 生成搜索执行器，再运行 `node --test tests/files.test.mjs tests/pi-tools.test.mjs tests/projects.test.mjs tests/sandbox-search.test.mjs`。文件搜索用例在支持的主机上会实际运行 MXC，Windows 可能发送微软要求的执行诊断。其他测试使用临时项目与回环模型。设置 `CHORDWORK_TEST_MXC=1` 强制验收搜索后端并开启读取边界和终止测试，详见[验收说明](../docs/12-搜索进程沙箱接入与验收.md)。

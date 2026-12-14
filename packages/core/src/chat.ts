@@ -186,15 +186,17 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand } = this.access(project);
+      const { files, prepareCommand, commandTools } = this.access(project);
       turn.changes = [];
       const { workspace, recordCommand } = prepareFiles(files, editable, id, (changes, edits) => {
         turn.changes = changes;
         this.store.save(chat, turn, edits);
       });
-      if (prepareCommand)
+      if (prepareCommand) {
+        if (commandTools) workspace.commandTools = commandTools;
         workspace.command = (request, options) =>
           this.runCommand(job, prepareCommand, recordCommand, request, options);
+      }
       task = { workspace, maxRequests: input.maxRequests ?? 10 };
     }
     this.store.save(chat, turn);
@@ -243,6 +245,7 @@ export class Conversations {
       id: crypto.randomUUID(),
       command: request.command,
       cwd: prepared.cwd,
+      toolchain: prepared.toolchain,
       outputDirectory: prepared.outputDirectory,
       state: 'waiting',
       output: '',

@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ChatError, type SearchTarget } from '@chordwork/core';
 import {
@@ -8,6 +8,7 @@ import {
   type GrepToolInput,
   getAgentDir,
 } from '@earendil-works/pi-coding-agent';
+import { contains } from '../storage/paths.js';
 import {
   configureContainerUi,
   mxcBackend,
@@ -27,8 +28,7 @@ async function searchBinary(tool: 'find' | 'grep', project: string) {
       if (!isAbsolute(dir)) continue;
       try {
         const file = await realpath(join(dir, name + (process.platform === 'win32' ? '.exe' : '')));
-        const rel = relative(project, file);
-        if (!isAbsolute(rel) && !rel.startsWith(`..${sep}`)) continue;
+        if (contains(project, file)) continue;
         await access(file, constants.X_OK);
         if ((await stat(file)).isFile()) return file;
       } catch {

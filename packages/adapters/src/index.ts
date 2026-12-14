@@ -1,7 +1,7 @@
 export { generateUnifiedPatch } from '@earendil-works/pi-coding-agent';
 export { inspectHost } from './harnesses/inspect.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';
-export { prepareWindowsCommand } from './sandbox/foreground.js';
+export { prepareWindowsCommand, projectAccess } from './sandbox/foreground.js';
 export { windowsForegroundAvailable } from './sandbox/mxc.js';
 export { inspectSandbox, verifySandbox } from './sandbox/verify.js';
 export { ChatStore } from './storage/chat.js';

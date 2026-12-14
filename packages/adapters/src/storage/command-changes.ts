@@ -1,7 +1,8 @@
-import { isAbsolute, relative, sep } from 'node:path';
+import { sep } from 'node:path';
 import type { CommandChanges } from '@chordwork/core';
 import { containsSecret } from '../sensitive.js';
 import type { ProjectFiles } from './files.js';
+import { childPath } from './paths.js';
 
 // Other Chordwork writers can modify this folder during a command. Do not
 // attribute their writes to the command, including writes from nested projects.
@@ -10,11 +11,6 @@ const observers = new Set<{
   overlap: boolean;
   observe(absolute: string): void;
 }>();
-
-function childPath(directory: string, absolute: string) {
-  const child = relative(directory, absolute);
-  if (!isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`)) return child;
-}
 
 export function noteFileWrite(absolute: string) {
   for (const observer of observers) observer.observe(absolute);

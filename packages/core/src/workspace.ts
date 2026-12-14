@@ -1,4 +1,4 @@
-import type { Listing, TextFile, Turn } from '@chordwork/contracts';
+import type { CommandRecord, Listing, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 // Only for the model's confirmed turn. User file actions and one-time
@@ -49,6 +49,7 @@ export interface ProjectSource {
 /** Files and command preparation must refer to the same project binding. */
 export interface ProjectAccess {
   files: ProjectSource;
+  commandTools?: string[];
   prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
 }
 
@@ -78,6 +79,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   acceptReads?(): void;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
+  commandTools?: string[];
   command?(request: CommandRequest, options: CommandOptions): Promise<CommandResult>;
 }
 
@@ -103,6 +105,7 @@ export interface CommandChanges {
 
 export interface PreparedCommand {
   cwd: string;
+  toolchain?: CommandRecord['toolchain'];
   outputDirectory?: string | undefined;
   run(
     options: CommandOptions & { onChanges?(changes: CommandChanges): void },

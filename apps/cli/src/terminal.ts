@@ -41,6 +41,14 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
     command.command,
     `工作目录 ${command.cwd}`,
+    ...(command.toolchain
+      ? [
+          ...command.toolchain.map((tool) => `开发工具 ${tool.path}`),
+          command.toolchain.length
+            ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
+            : '未检测到支持的开发工具',
+        ]
+      : []),
     `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
     ...(command.state === 'waiting'

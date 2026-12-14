@@ -68,6 +68,19 @@ function CommandCard({
       <dl>
         <dt>工作目录</dt>
         <dd>{command.cwd}</dd>
+        {command.toolchain && (
+          <>
+            <dt>开发工具</dt>
+            <dd>
+              {command.toolchain.map((tool) => (
+                <div key={tool.name}>{tool.path}</div>
+              ))}
+              {command.toolchain.length
+                ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
+                : '未检测到支持的安装'}
+            </dd>
+          </>
+        )}
         <dt>可写目录</dt>
         <dd>{command.outputDirectory ?? '项目只读'}</dd>
         <dt>运行限制</dt>

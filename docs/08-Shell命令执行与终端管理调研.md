@@ -86,7 +86,7 @@
 
 ### Windows 前台命令验收
 
-Windows 实时管道使用 MXC SDK `spawn`。Windows 服务需运行在支持该接口的 Node 24.21+ 或 26.8+。当前使用内置 Windows PowerShell 5.1，提供 System32 和隔离临时目录，第三方 Node、Python、Conda、编译器等工具链仍需单独接入与验收。
+Windows 实时管道使用 MXC SDK `spawn`。Windows 服务需运行在支持该接口的 Node 24.21+ 或 26.8+。内置 Windows PowerShell 5.1 使用隔离临时目录。已接入服务使用的 Node、配套 npm 与 Git for Windows。下方完整实机用例需要安装这三项，详见[开发工具链验收](16-Windows沙箱开发工具链验收.md)。Python、Conda 和其他宿主编译器仍需单独接入。
 
 在仓库根目录执行以下 PowerShell 命令。测试使用合成项目和本地模拟模型，Windows MXC 运行时可能产生微软要求的执行诊断。
 

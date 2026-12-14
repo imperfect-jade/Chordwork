@@ -14,12 +14,16 @@ export function foregroundTool(
   cwd: string,
   run: NonNullable<TaskWorkspace['command']>,
   active: () => boolean,
+  tools?: string[],
 ): ToolDefinition {
   const definition = createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
   return defineTool({
     ...definition,
     description:
-      'Run Windows PowerShell 5.1 after one-time approval. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. No network. Never include credentials.',
+      'Run Windows PowerShell 5.1 after one-time approval. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. No network. Never include credentials.' +
+      (tools
+        ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
+        : ''),
     promptSnippet: 'Run approved PowerShell commands in the project with network blocked.',
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 8000 }),
