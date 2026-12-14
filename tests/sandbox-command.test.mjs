@@ -102,6 +102,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   linkSync(outside, join(output, 'hardlink.txt'));
   const command = [
     "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
+    'Write-Output (Get-Location).Path',
     'Start-Sleep -Milliseconds 1000',
     'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
     "try { Set-Content -LiteralPath source.txt -Value changed -ErrorAction Stop } catch { Write-Output 'source-blocked' }",
@@ -172,6 +173,7 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
         approved = true;
         assert.equal(existsSync(artifact), false);
         assert.equal(entry.outputDirectory, output);
+        assert.equal(entry.cwd, bound.root);
         assert.equal(entry.command, command);
         assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
         const decision = { chatId, turnId, id: entry.id, allow };
@@ -209,6 +211,12 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
   assert.equal(existsSync(artifact), false);
   const approved = await execute(true);
   assert.ok(approved.streamed);
+  assert.ok(approved.entry.output.includes(bound.root));
+  assert.ok(
+    mock.requests[0].body.messages[0].content.includes(
+      `<cwd>\n${bound.root.replaceAll('\\', '/')}\n</cwd>`,
+    ),
+  );
   assert.equal(approved.entry.state, 'failed');
   assert.equal(approved.entry.exitCode, 7);
   assert.match(approved.entry.output, /source-blocked/);

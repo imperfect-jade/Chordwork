@@ -25,7 +25,7 @@ export interface SearchTarget {
 
 /** Operations resolve under the authorized root, including at the point of write. */
 export interface ProjectSource {
-  checkAvailable(): void;
+  checkAvailable(): string;
   read(path: string): TextFile;
   save(path: string, text: string, version: string | null): TextFile;
   checkNew(path: string): void;
@@ -51,6 +51,8 @@ export interface WorkspaceFile {
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
+  readonly cwd?: string;
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
   /** Only a subsequent model response can act on previously returned pages. */

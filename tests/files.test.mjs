@@ -260,7 +260,7 @@ test('T101 moving the original directory keeps conversation ownership, context a
   const turn = await runTurn(web, input);
   const oldRecovery = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
   const oldPreview = await cli.previewRecovery(oldRecovery);
-  const moved = join(root, '已移动的 项目');
+  const moved = join(root, '已移动的 项目 & 资料');
   renameSync(dir, moved);
   assert.equal((await cli.projects()).find((p) => p.id === project.id).status, 'missing');
   await assert.rejects(web.readFile(project.id, 'fixture.txt'), { status: 409 });
@@ -296,6 +296,8 @@ test('T101 moving the original directory keeps conversation ownership, context a
   );
   assert.equal(mock.requests.length, 2);
   await runTurn(cli, { ...next, bindingVersion: 1 });
+  assert.equal(promptCwd(mock.requests[0]), project.root.replaceAll('\\', '/'));
+  assert.equal(promptCwd(mock.requests[2]), moved.replaceAll('\\', '/').replaceAll('&', '&amp;'));
   assert.match(JSON.stringify(mock.requests[2].body.messages), /保留原工程的验证规则/);
   const recovery = { ...oldRecovery, bindingVersion: 1 };
   const recoveryPreview = await web.previewRecovery(recovery);
@@ -414,9 +416,11 @@ test('T101 replacing a directory closes inherited and overridden file access and
     /旧目录专用约束|回答引用旧目录资料/,
   );
   assert.equal(mock.requests[3].body.tools?.length ?? 0, 0);
+  assert.equal(promptCwd(mock.requests[3]), undefined);
   await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
   await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
   assert.equal(mock.requests[5].body.messages.at(-1).content, 'identical bytes');
+  assert.equal(promptCwd(mock.requests[5]), rebound.root.replaceAll('\\', '/'));
   assert.equal(readFileSync(join(copy, 'fixture.txt'), 'utf8'), 'identical bytes');
   const independent = await runTurn(web, {
     id: crypto.randomUUID(),
@@ -981,7 +985,66 @@ test('Pi native searches enforce the project root and exclude private data from 
     JSON.stringify(requests),
     /private_marker|fixture_private|fixture_outside|internal\.txt/,
   );
-  assert.ok(!JSON.stringify(requests).includes(JSON.stringify(root).slice(1, -1)));
+  for (const request of requests) {
+    const results = request.body.messages.filter((m) => m.role === 'tool');
+    assert.ok(!JSON.stringify(results).includes(JSON.stringify(root).slice(1, -1)));
+    assert.ok(!JSON.stringify(results).includes(root.replaceAll('\\', '/')));
+  }
+});
+
+function promptCwd(request) {
+  const prompt = request.body.messages.find((m) => m.role === 'system').content;
+  return /<cwd>\n([^\n]+)\n<\/cwd>/.exec(prompt)?.[1];
+}
+
+test('T156 only authorized project turns send the verified root to Pi', async (t) => {
+  const { root, web, cli, input, run, requests } = await directoryTurn(t, () => ({
+    parts: ['ok'],
+  }));
+  writeFileSync(join(root, 'AGENTS.md'), 'untrusted-instructions-marker');
+  await run();
+  const absolute = root.replaceAll('\\', '/');
+  assert.equal(promptCwd(requests[0]), absolute);
+  assert.doesNotMatch(JSON.stringify(requests[0].body), /untrusted-instructions-marker/);
+  await web.setPermission({ chatId: input.chatId, mode: 'none' });
+  await runTurn(cli, {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 1,
+    permission: 'none',
+    maxRequests: undefined,
+  });
+  await runTurn(web, {
+    id: crypto.randomUUID(),
+    chatId: crypto.randomUUID(),
+    modelKey: input.modelKey,
+    version: 0,
+    input: 'solo',
+  });
+  const discussion = await web.discuss({
+    id: crypto.randomUUID(),
+    projectId: input.projectId,
+    modelKey: input.modelKey,
+    name: 'discussion',
+  });
+  await runTurn(cli, {
+    id: crypto.randomUUID(),
+    chatId: discussion.id,
+    modelKey: input.modelKey,
+    version: 0,
+    input: 'discuss',
+    projectId: input.projectId,
+  });
+  assert.equal(requests.length, 4);
+  for (const request of requests.slice(1)) {
+    assert.equal(promptCwd(request), undefined);
+    assert.doesNotMatch(
+      JSON.stringify(request.body),
+      /<cwd>|\/chordwork|untrusted-instructions-marker/,
+    );
+    assert.ok(!JSON.stringify(request.body).includes(absolute));
+    assert.equal(request.body.tools?.length ?? 0, 0);
+  }
 });
 
 test('T145 provider schemas and search history describe real scope, filtering and truncation', async (t) => {

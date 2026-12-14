@@ -40,7 +40,9 @@ export default function ProjectSettings(props: Props) {
             disabled={disabled}
             change={props.changeDefault}
           />
-          <small>修改对跟随项目的会话生效。</small>
+          <small>
+            修改对跟随项目的会话生效。开启文件访问后，发送消息会向模型提供项目绝对路径。
+          </small>
         </dd>
         {props.permission && props.permission !== 'none' && (
           <>

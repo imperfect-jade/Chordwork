@@ -39,6 +39,7 @@
 - `projects add 名称 绝对路径 --permission read-only` 创建默认只读项目。已有项目用 `projects permission 项目ID workspace-write` 修改默认值。
 - `send new "审查项目" --project 项目ID --permission read-only` 单独设置新会话权限。省略权限时跟随项目。
 - `permission 对话ID none` 关闭此会话的文件访问。用 `permission 对话ID inherit` 恢复跟随。可选 `read-only` 或 `workspace-write`。
+- 文件权限为只读或可写时，普通项目对话将工作目录绝对路径发给所选模型，文件工具仍使用项目相对路径。独立对话、关闭文件访问及工作流讨论不附带工作目录。历史消息中的路径不会自动删除。
 - 交互终端用 `/permission` 查看权限，通过 `/permission read-only` 或 `/project-permission workspace-write` 调整。
 
 普通项目对话按当前权限使用项目根目录。脚本可用 `send new "找出渲染入口" --project 项目ID --permission read-only --requests 8` 设置新会话为只读并限制请求次数。启用文件工具后默认每轮最多 10 次请求，`--requests` 支持 1 到 12。

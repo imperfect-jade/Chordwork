@@ -43,8 +43,10 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       ? undefined
       : (usage) => current?.emit({ type: 'cache-usage', ...usage }),
   );
-  // Keep host paths out of the session. Only scoped tools receive resolved search targets.
-  const cwd = '/chordwork';
+  // Never use a project's files as Pi configuration. Sessions without a
+  // workspace still need an internal SDK directory, omitted from the prompt.
+  const agentDir = '/chordwork';
+  const cwd = options.workspace?.cwd ?? agentDir;
   const active = () => !!current && !current.cancelled && !current.failure;
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
@@ -112,6 +114,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   });
   const resourceLoader = resources(
     instructions,
+    options.workspace?.cwd,
     sequence === undefined
       ? undefined
       : async ({ preparation, signal }) => {
@@ -160,7 +163,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const { session } = await createAgentSession({
     ...connection,
     cwd,
-    agentDir: cwd,
+    agentDir,
     sessionManager,
     thinkingLevel: 'off',
     resourceLoader,

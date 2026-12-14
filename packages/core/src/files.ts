@@ -55,7 +55,7 @@ export function prepareFiles(
   turnId: string,
   record: (changes: FileChange[], edit: FileEdit) => void,
 ): TaskWorkspace {
-  project.checkAvailable();
+  const cwd = project.checkAvailable();
   const observed = new Map<string, Observation>();
   const pending = new Map<string, { version: string; length: number; pages: Page[] }>();
   const changes = new Map<string, FileChange>();
@@ -119,6 +119,7 @@ export function prepareFiles(
   }
 
   return {
+    cwd,
     editable,
     open,
     acceptReads() {

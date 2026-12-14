@@ -368,7 +368,7 @@ export class ProjectFiles {
   }
 
   checkAvailable() {
-    this.locate('', 'directory');
+    return this.locate('', 'directory');
   }
 
   checkNew(path: string) {
