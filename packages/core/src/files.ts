@@ -437,7 +437,25 @@ export function prepareFiles(
         } catch {
           throw new ChatError(409, '目标已写入，源文件未移除，请核对两处路径');
         }
-        publishFile(source, input, null, null, { movedTo: destination, movedVersion: version });
+        // Only the original baseline may be recovered from a moved file. When a
+        // destination is moved again, its overwritten baseline is a different file.
+        let origin = source;
+        for (const change of changes.values()) {
+          const prior = change.applied;
+          if (prior?.movedTo !== source || prior.movedVersion !== input.version) continue;
+          prior.movedTo = destination;
+          prior.movedVersion = version;
+          origin = change.path;
+        }
+        const final = changes.get(destination)?.applied;
+        if (final?.operation === 'move') final.source = origin;
+        publishFile(
+          source,
+          input,
+          null,
+          null,
+          previousSource ? {} : { movedTo: destination, movedVersion: version },
+        );
       }
       return move
         ? 'File moved. Use file_history for net changes.'

@@ -607,6 +607,30 @@ test('T210 directory approval rejects changed trees, skipped links and denial wi
   assert.ok(existsSync(join(dir, 'empty')));
 });
 
+test('T211 chained moves follow the surviving original and never substitute an overwritten target', async (t) => {
+  const steps = [
+    { tool: 'move', args: { source: 'src/a', destination: 'src/b' } },
+    { tool: 'move', args: { source: 'src/b', destination: 'src/c' } },
+    { tool: 'move', args: { source: 'src/c', destination: 'src/end' } },
+    { parts: ['done'] },
+  ];
+  const { web, dir, run } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const original = Buffer.alloc(2097153, 1);
+  writeFileSync(join(dir, 'a'), original);
+  writeFileSync(join(dir, 'b'), Buffer.alloc(2097153, 2));
+  const turn = await run();
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const preview = await web.previewRecovery(target);
+  assert.equal(preview.entries.find((e) => e.path === 'src/b').action, 'conflict');
+  assert.equal(preview.entries.find((e) => e.path === 'src/a').action, 'restore');
+  target.paths = ['src/a', 'src/end'];
+  const selected = await web.previewRecovery(target);
+  assert.ok(selected.confirmation, JSON.stringify(selected.entries));
+  assert.equal((await web.applyRecovery(target, selected.confirmation)).state, 'completed');
+  assert.deepEqual(readFileSync(join(dir, 'a')), original);
+  assert.deepEqual(readdirSync(dir), ['a']);
+});
+
 test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
   const path = 'src/version.txt';
   const steps = [
