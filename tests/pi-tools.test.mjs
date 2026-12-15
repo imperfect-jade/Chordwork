@@ -319,6 +319,64 @@ test('T194 Pi reports scoped tracking gaps even when a turn has no visible patch
   assert.doesNotMatch(JSON.stringify(mock.requests), /private-host-output/);
 });
 
+test('T199 command deletion uses an absent baseline and reads only the bound historical path', async (t) => {
+  const path = 'build/deleted.txt';
+  const reads = [];
+  const review = prepareReview(
+    {
+      checkAvailable() {},
+      readForDiff(name) {
+        reads.push(name);
+        return 'restored\n';
+      },
+    },
+    [
+      {
+        id: 'previous',
+        changes: [{ path, version: 'initial', applied: { version: null, command: true } }],
+        commands: [
+          {
+            state: 'completed',
+            outputDirectory: 'build',
+            tracking: { state: 'partial', files: 1 },
+          },
+        ],
+      },
+    ],
+    { changes: [] },
+    0,
+    0,
+    () => ({ before: 'restored\n', after: '' }),
+  );
+  const diff = (compare, target = path) => ({
+    tool: 'diff',
+    args: { turn: 1, path: target, compare },
+  });
+  const steps = [
+    diff('recorded'),
+    diff('before_to_disk'),
+    diff('after_to_disk'),
+    diff('after_to_disk', 'build/unrecorded.txt'),
+    { parts: ['ok'] },
+  ];
+  const mock = await modelServer((_, i) => steps[i - 1]);
+  t.after(() => mock.close());
+  const session = await createPiRuntime(mock.config).open({
+    instructions: 'test',
+    budget: new RequestBudget(steps.length),
+    workspace: { ...projectWorkspace({}, false), review },
+  });
+  t.after(() => session.close());
+  await session.run('review', () => {});
+  const page = (n) => mock.requests[n].body.messages.at(-1).content;
+  assert.match(page(1), /deleted file mode/);
+  assert.match(page(2), /"diskChange":"unchanged"/);
+  assert.match(page(3), /"tracking":"partial".*"diskChange":"created"/);
+  assert.match(page(3), /new file mode 100644[\s\S]*\+restored/);
+  assert.match(page(4), /Disk not compared/);
+  assert.deepEqual(reads, [path, path]);
+});
+
 test('T192 file history hides sensitive paths and diff checks both complete snapshots before paging', async (t) => {
   const secret = 'API_KEY=fixture-credential-marker';
   const steps = [

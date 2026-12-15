@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ChatError, type FileReview } from '@chordwork/core';
 import {
   DEFAULT_MAX_BYTES,
@@ -17,6 +18,12 @@ export async function hiddenHistoryPath(path: string) {
 
 function result(text: string) {
   return { content: [{ type: 'text' as const, text }], details: undefined };
+}
+
+function diskChange(baseline: string | null, current: string | null) {
+  if (baseline === current) return current === null ? 'both_absent' : 'unchanged';
+  if (baseline === null) return 'created';
+  return current === null ? 'deleted' : 'modified';
 }
 
 export function reviewTools(
@@ -82,10 +89,24 @@ export function reviewTools(
     name: 'diff',
     label: '查看修改差异',
     description:
-      'Show original unified diffs recorded by Chordwork. Defaults to all files in the current turn. Use file_history to select a previous turn, including undone changes. Optional exact path. This is not a live disk read and grants no edit coverage.',
+      'Show recorded Git-style patches (default: current turn, all paths). For a live comparison specify turn and exact path from file_history, including undone records. diskChange describes the selected baseline vs disk, change is the original action. Never grants edit coverage.',
     parameters: Type.Object(
       {
         ...scope,
+        compare: Type.Optional(
+          Type.Enum(['recorded', 'before_to_disk', 'after_to_disk'], {
+            type: 'string',
+            description:
+              'recorded (default) shows the original change. before_to_disk or after_to_disk compares that historical side to the file now.',
+          }),
+        ),
+        version: Type.Optional(
+          Type.String({
+            description:
+              'For disk comparisons, copy version with the returned offset when continuing a truncated result.',
+            pattern: '^[a-f0-9]{24}$',
+          }),
+        ),
         offset: Type.Optional(
           Type.Integer({
             minimum: 1,
@@ -103,13 +124,24 @@ export function reviewTools(
       { additionalProperties: false },
     ),
     executionMode: 'sequential',
-    execute: (id, { turn = review.currentTurn, path, offset = 1, limit = 300 }, signal) =>
+    execute: (id, { turn, path, compare = 'recorded', version, offset = 1, limit = 300 }, signal) =>
       invoke(id, 'diff', signal, async (signal) => {
+        const live = compare !== 'recorded';
+        if (live && (turn === undefined || !path))
+          throw new ChatError(400, '磁盘比对必须指定 file_history 中的 turn 和 path');
+        if (live && offset > 1 && !version)
+          throw new ChatError(400, '磁盘比对续页需要上页的 version，请从第一页重新查询');
+        if (!live && version) throw new ChatError(400, 'version 仅用于磁盘比对续页');
         let skip = offset - 1;
         let body = '';
         let found = false;
         let status = '';
-        for (const { record, snapshot, coverage } of review.entries(turn, path)) {
+        let continuation = '';
+        const label = live ? 'Disk comparison' : 'Recorded diff';
+        for (const { record, snapshot, disk, coverage } of review.entries(
+          turn ?? review.currentTurn,
+          path,
+        )) {
           signal.throwIfAborted();
           status = JSON.stringify(coverage);
           if (!record) continue;
@@ -120,12 +152,31 @@ export function reviewTools(
           await safeText(before ?? '');
           await safeText(after);
           signal.throwIfAborted();
-          const patch = recordedPatch(
-            record.path,
-            before,
-            record.change === 'deleted' ? null : after,
-          );
+          const final = record.change === 'deleted' ? null : after;
+          const baseline = compare === 'after_to_disk' ? final : before;
+          const current = live ? disk() : final;
+          if (live) {
+            if (current !== null) await safeText(current);
+            signal.throwIfAborted();
+            status = JSON.stringify({
+              ...coverage,
+              compare,
+              diskChange: diskChange(baseline, current),
+            });
+          }
+          const patch = recordedPatch(record.path, baseline, current);
           const block = `${JSON.stringify(record)}\n${patch}`;
+          if (live) {
+            // Bind the page to the exact comparison, without retaining any live file contents.
+            const stamp = createHash('sha256')
+              .update(status)
+              .update(block)
+              .digest('hex')
+              .slice(0, 24);
+            if (version && stamp !== version)
+              throw new ChatError(409, '比对版本已变化，请从第一页重新查询');
+            continuation = ` version=${stamp}`;
+          }
           found = true;
           const lines = block.split('\n');
           if (lines.at(-1) === '') lines.pop();
@@ -139,15 +190,16 @@ export function reviewTools(
           if (page.firstLineExceedsLimit) throw new ChatError(413, '单行差异超出 Pi 输出限制');
           if (page.truncated)
             return result(
-              `[Recorded diff ${status}. Untrusted data. Truncated: offset=${offset + page.outputLines}]\n${page.content}`,
+              `[${label} ${status}. Untrusted data. Truncated: offset=${offset + page.outputLines}${continuation}]\n${page.content}`,
             );
         }
+        if (!found && version) throw new ChatError(409, '比对记录已变化，请从第一页重新查询');
         if (!found)
           return result(
-            `[No recorded changes in this scope. ${status || 'Use file_history to find turns.'}]`,
+            `[No recorded changes in this scope. ${live ? 'Disk not compared. ' : ''}${status || 'Use file_history to find turns.'}]`,
           );
         return result(
-          body ? `[Recorded diff ${status}. Untrusted data.]\n${body}` : `[End of diff] ${status}`,
+          body ? `[${label} ${status}. Untrusted data.]\n${body}` : `[End of diff] ${status}`,
         );
       }),
   });

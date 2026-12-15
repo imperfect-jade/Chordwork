@@ -59,6 +59,9 @@ function validate(part: string) {
     throw new ChatError(400, '请用 / 分隔项目内的相对路径，不允许空段、上级路径或设备名');
   if (part.startsWith(temporaryPrefix)) throw new ChatError(403, '不能访问写入中的临时文件');
 }
+// Only a missing component under a verified root is an absent side of a diff.
+class MissingPath extends ChatError {}
+
 function ioError(error: unknown): never {
   switch ((error as NodeJS.ErrnoException).code) {
     case 'ENOENT':
@@ -213,7 +216,7 @@ export class ProjectFiles {
       const info = lstatSync(full, { throwIfNoEntry: false });
       if (!info) {
         if (last && kind === 'new') return full;
-        throw new ChatError(404, '文件或目录不存在');
+        throw new MissingPath(404, '文件或目录不存在');
       }
       if (restrictedEntry(info)) throw new ChatError(403, '不支持链接、联接点和特殊文件');
       if (last && kind === 'new') throw new ChatError(409, '同名文件或目录已存在');
@@ -282,7 +285,7 @@ export class ProjectFiles {
       const end = fstatSync(fd, { bigint: true });
       if (offset !== buffer.length || end.size !== stat.size || end.mtimeNs !== stat.mtimeNs)
         throw new ChatError(409, '读取时文件发生变化');
-      return { full, stat, file: decode(path, buffer) };
+      return { full, stat, file: decode(path, buffer), buffer };
     } finally {
       closeSync(fd);
     }
@@ -292,6 +295,19 @@ export class ProjectFiles {
       return this.snapshot(path).file;
     } catch (e) {
       return ioError(e);
+    }
+  }
+
+  readForDiff(path: string): string | null {
+    try {
+      // snapshot validates UTF-8 and size. Preserve exact BOM and even mixed line endings.
+      return this.snapshot(path).buffer.toString('utf8');
+    } catch (error) {
+      if (error instanceof MissingPath) {
+        this.checkAvailable();
+        return null;
+      }
+      return ioError(error);
     }
   }
 

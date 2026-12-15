@@ -40,6 +40,7 @@ export interface SearchTarget {
 export interface ProjectSource {
   checkAvailable(): string;
   read(path: string): TextFile;
+  readForDiff(path: string): string | null;
   save(path: string, text: string, version: string | null): TextFile;
   checkNew(path: string): void;
   list(path: string): Promise<Listing>;
@@ -89,8 +90,12 @@ export interface TurnTracking {
 }
 
 type ReviewEntry = { coverage: TurnTracking } & (
-  | { record: RecordedChange; snapshot(): Pick<FileEdit, 'before' | 'after'> }
-  | { record?: never; snapshot?: never }
+  | {
+      record: RecordedChange;
+      snapshot(): Pick<FileEdit, 'before' | 'after'>;
+      disk(): string | null;
+    }
+  | { record?: never; snapshot?: never; disk?: never }
 );
 
 export interface FileReview {

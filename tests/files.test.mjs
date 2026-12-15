@@ -434,6 +434,7 @@ test('T101 replacing a directory closes inherited and overridden file access and
       calls: [
         { tool: 'file_history', args: {} },
         { tool: 'diff', args: { turn: 1 } },
+        { tool: 'diff', args: { turn: 1, path: 'fixture.txt', compare: 'after_to_disk' } },
         { tool: 'read', args: { path: 'fixture.txt' } },
       ],
     },
@@ -535,9 +536,10 @@ test('T101 replacing a directory closes inherited and overridden file access and
   await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
   await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
   assert.equal(mock.requests[5].body.messages.at(-1).content, 'identical bytes');
-  const [listed, patch] = mock.requests[5].body.messages.filter((m) => m.role === 'tool');
+  const [listed, patch, live] = mock.requests[5].body.messages.filter((m) => m.role === 'tool');
   assert.match(listed.content, /No recorded changes/);
   assert.match(patch.content, /No recorded changes/);
+  assert.match(live.content, /Disk not compared/);
   assert.equal(fileHistory(mock.requests[4]), undefined);
   assert.equal(promptCwd(mock.requests[5]), rebound.root.replaceAll('\\', '/'));
   assert.equal(readFileSync(join(copy, 'fixture.txt'), 'utf8'), 'identical bytes');
@@ -748,6 +750,151 @@ test('T190 history is scoped to this chat and cannot grant write coverage', asyn
   assert.match(requests[6].body.messages.at(-1).content, /history-marker/);
   assert.notEqual(next.tools.at(-1).state, 'completed');
   assert.equal(readFileSync(join(dir, 'history.txt'), 'utf8'), 'history-marker');
+});
+
+test('T196 disk diffs compare both historical sides, including undone creations and empty files', async (t) => {
+  const path = 'src/live.txt';
+  const compare = (mode) => ({ tool: 'diff', args: { turn: 1, path, compare: mode } });
+  const steps = [
+    { tool: 'write', args: { path, content: 'first\n' } },
+    compare('after_to_disk'),
+    { parts: ['done'] },
+    compare('before_to_disk'),
+    compare('after_to_disk'),
+    { tool: 'diff', args: { turn: 1, path } },
+    { parts: ['done'] },
+    compare('after_to_disk'),
+    compare('before_to_disk'),
+    { parts: ['done'] },
+  ];
+  const { run, web, cli, dir, input, requests } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    true,
+  );
+  const first = await run();
+  const response = (n) => requests[n].body.messages.at(-1).content;
+  assert.match(response(2), /"diskChange":"unchanged"/);
+  await web.undoFile(first.id, path, first.changes[0].applied.version);
+  await web.setPermission({ chatId: first.chatId, mode: 'read-only' });
+  const next = (version) =>
+    runTurn(cli, { ...input, version, id: crypto.randomUUID(), permission: 'read-only' });
+  await next(1);
+  assert.match(response(4), /"diskChange":"both_absent"/);
+  assert.doesNotMatch(response(4), /diff --git/);
+  assert.match(response(5), /"diskChange":"deleted"/);
+  assert.match(response(5), /"undone":true[\s\S]*deleted file mode 100644[\s\S]*-first/);
+  assert.match(response(6), /new file mode 100644[\s\S]*\+first/);
+  writeFileSync(join(dir, 'live.txt'), '');
+  await next(2);
+  assert.match(response(8), /"diskChange":"modified"[\s\S]*-first/);
+  assert.doesNotMatch(response(8), /deleted file mode/);
+  assert.match(response(9), /"diskChange":"created"[\s\S]*new file mode/);
+  assert.equal(readFileSync(join(dir, 'live.txt'), 'utf8'), '');
+});
+
+test('T197 live comparison preserves bytes, binds pagination to the result and grants no edit coverage', async (t) => {
+  const path = 'src/版本.txt';
+  const original = '\uFEFFold\r\n';
+  const saved = '\uFEFFsaved\r\n';
+  const external = '\uFEFFexternal\r\nsecond\nthird\n';
+  const args = { turn: 1, path, compare: 'after_to_disk' };
+  const diff = (overrides) => ({ tool: 'diff', args: { ...args, ...overrides } });
+  let continuation;
+  const { dir, run, cli, input, requests } = await directoryTurn(
+    t,
+    (body, n) => {
+      if (n === 1) return { tool: 'read', args: { path } };
+      if (n === 2) return { tool: 'write', args: { path, content: 'saved\n' } };
+      if (n === 4) return diff({ compare: 'before_to_disk' });
+      if (n === 5) return diff({ limit: 4 });
+      if (n === 6) {
+        const match = body.messages.at(-1).content.match(/offset=(\d+) version=([a-f0-9]+)/);
+        continuation = { offset: Number(match?.[1] ?? 5), version: match?.[2] };
+        return diff(continuation);
+      }
+      if (n === 7) return diff({ offset: 5 });
+      if (n === 8) {
+        writeFileSync(join(dir, '版本.txt'), 'new-live-marker\n');
+        return diff(continuation);
+      }
+      if (n === 9) return diff();
+      if (n === 10)
+        return {
+          tool: 'edit',
+          args: { path, edits: [{ oldText: 'new-live-marker', newText: 'wrong' }] },
+        };
+      if (n === 11) return { tool: 'write', args: { path, content: 'wrong' } };
+      return { parts: ['done'] };
+    },
+    true,
+  );
+  const file = join(dir, '版本.txt');
+  writeFileSync(file, original);
+  const first = await run();
+  assert.equal(readFileSync(file, 'utf8'), saved);
+  writeFileSync(file, external);
+  const next = await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 1 });
+  const page = (n) => requests[n].body.messages.at(-1).content;
+  assert.ok(page(4).includes(recordedPatch(path, original, external)), page(4));
+  assert.match(page(5), /offset=5 version=/);
+  const body = (n) => page(n).slice(page(n).indexOf('\n') + 1);
+  assert.ok(`${body(5)}\n${body(6)}`.endsWith(recordedPatch(path, saved, external)));
+  assert.match(page(7), /version/);
+  assert.match(page(8), /版本已变化/);
+  assert.doesNotMatch(page(8), /new-live-marker/);
+  assert.match(page(9), /new-live-marker/);
+  assert.deepEqual(next.changes, []);
+  assert.ok(next.tools.slice(-2).every((tool) => tool.state !== 'completed'));
+  assert.equal(readFileSync(file, 'utf8'), 'new-live-marker\n');
+  assert.equal(await cli.diffFile(first.id, path), recordedPatch(path, original, saved));
+});
+
+test('T198 live diff checks the full file and never labels restricted, binary or oversized paths as deleted', async (t) => {
+  const path = 'src/review.txt';
+  const compare = 'after_to_disk';
+  const diff = (args) => ({ tool: 'diff', args });
+  const { run, dir, requests } = await directoryTurn(
+    t,
+    (_, n) => {
+      const file = join(dir, 'review.txt');
+      if (n === 1) return { tool: 'write', args: { path, content: 'original' } };
+      if (n === 2) return diff({ compare, turn: 1 });
+      if (n === 3) return diff({ compare, path });
+      if (n === 4) return diff({ compare, turn: 1, path: 'src/unrecorded.txt' });
+      if (n === 5) writeFileSync(file, `${'line\n'.repeat(400)}API_KEY=private-disk-marker`);
+      if (n === 6) writeFileSync(file, Buffer.from([0, 1]));
+      if (n === 7) writeFileSync(file, 'a'.repeat(1024 * 1024 + 1));
+      if (n === 8) {
+        writeFileSync(file, 'link-contents');
+        linkSync(file, join(dir, 'linked.txt'));
+      }
+      if (n === 9) {
+        rmSync(file);
+        mkdirSync(file);
+      }
+      if (n === 10) return diff({ turn: 1, path, compare: 'recorded' });
+      if (n === 11) return { parts: ['done'] };
+      return diff({ turn: 1, path, compare, limit: 1 });
+    },
+    true,
+  );
+  writeFileSync(join(dir, 'unrecorded.txt'), 'not-in-this-history');
+  await run();
+  const page = (n) => requests[n].body.messages.at(-1).content;
+  assert.match(page(2), /turn.*path/);
+  assert.match(page(3), /turn.*path/);
+  assert.match(page(4), /Disk not compared/);
+  assert.match(page(5), /疑似凭据/);
+  assert.match(page(6), /二进制/);
+  assert.match(page(7), /1 MiB/);
+  assert.match(page(8), /链接/);
+  assert.match(page(9), /类型不匹配/);
+  assert.match(page(10), /new file mode 100644/);
+  assert.doesNotMatch(
+    JSON.stringify(requests),
+    /private-disk-marker|not-in-this-history|link-contents|deleted file mode/,
+  );
 });
 
 test('T191 diff pages reconstruct the exact historical patch with explicit EOF', async (t) => {

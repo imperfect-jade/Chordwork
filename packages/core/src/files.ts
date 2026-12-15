@@ -77,6 +77,8 @@ export function prepareReview(
               if (!edit) throw new ChatError(409, '缺少文件历史，无法核对差异');
               return edit;
             },
+            // Bound to the authorized record. Never update the edit/read observations.
+            disk: () => project.readForDiff(path),
           };
         }
         // A command can leave no recoverable text, even when its capture failed.
