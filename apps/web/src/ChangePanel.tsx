@@ -5,10 +5,11 @@ import {
   summarizeChanges,
   type Turn,
 } from '@chordwork/client';
-import { ChevronDown, ChevronRight, ChevronsDownUp, FolderTree, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, FolderTree, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { FileCounts, PathLabel, quantity, type Review, Totals } from './Changes.js';
 import { Diff, LegacyFileReview } from './FileReview.js';
+import { GitReview, type GitView, gitViews } from './GitReview.js';
 import { PathIcon, ReviewTree } from './ReviewTree.js';
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
   turns: Turn[];
   selected: { turnId: string; path?: string | undefined } | undefined;
   review: Review;
+  gitView: GitView | undefined;
+  selectGit: (view: GitView) => void;
   canUndo: boolean;
   openFile: (path: string) => void;
   close: () => void;
@@ -27,6 +30,8 @@ export default function ChangePanel({
   project,
   turns,
   selected,
+  gitView,
+  selectGit,
   review,
   canUndo,
   openFile,
@@ -48,8 +53,9 @@ export default function ChangePanel({
     })
     .reverse();
   const choice = choices.find((c) => c.turn.id === selected?.turnId) ?? choices[0];
-  const turn = choice?.turn;
-  const historical = !!choice?.earlier;
+  const turn = gitView ? undefined : choice?.turn;
+  const [revision, refresh] = useState(0);
+  const historical = !gitView && !!choice?.earlier;
   const stats = turn && summarizeChanges(turn);
   const changes = turn?.changes ?? [];
   const focused = changes.find((c) => c.path === selected?.path);
@@ -112,30 +118,61 @@ export default function ChangePanel({
   return (
     <aside ref={panel} className="details changePanel" aria-label="文件变更">
       <div className="reviewBar">
-        {turn && stats ? (
-          <div className="reviewScope">
-            <label>
-              {choice?.label}
-              <ChevronDown />
-              <select
-                aria-label="选择变更轮次"
-                value={turn.id}
-                onChange={(e) => review(e.target.value)}
-              >
+        <div className="reviewScope">
+          <label>
+            {gitView ? gitViews[gitView] : (choice?.label ?? '文件变更')}
+            <ChevronDown />
+            <select
+              aria-label="选择变更范围"
+              value={gitView ?? turn?.id ?? ''}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (Object.hasOwn(gitViews, value)) selectGit(value as GitView);
+                else review(value);
+              }}
+            >
+              <optgroup label="对话">
+                {!choices.length && (
+                  <option value="" disabled>
+                    暂无本轮变更
+                  </option>
+                )}
                 {choices.map((c) => (
                   <option key={c.turn.id} value={c.turn.id}>
                     {c.label}
                   </option>
                 ))}
-              </select>
-            </label>
-            <span className="scopeAmount">{quantity(stats)}</span>
-            <Totals stats={stats} />
-          </div>
-        ) : (
-          <strong>文件变更</strong>
-        )}
+              </optgroup>
+              <optgroup label="本地 Git">
+                {Object.entries(gitViews).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          {stats && (
+            <>
+              <span className="scopeAmount">{quantity(stats)}</span>
+              <Totals stats={stats} />
+            </>
+          )}
+        </div>
         <div className="reviewTools">
+          {gitView && (
+            <button
+              type="button"
+              title="刷新 Git 变更"
+              aria-label="刷新 Git 变更"
+              onClick={() => {
+                setExpanded(new Set());
+                refresh((n) => n + 1);
+              }}
+            >
+              <RefreshCw />
+            </button>
+          )}
           <button
             type="button"
             title="折叠全部差异"
@@ -161,69 +198,85 @@ export default function ChangePanel({
           </button>
         </div>
       </div>
-      <div className="reviewBody">
-        <div className="reviewList" ref={list} hidden={narrow && visible && !historical}>
-          {!changes.length && (
-            <p className="panelEmpty">{turn ? '本轮暂无净变更' : '本对话暂无文件变更'}</p>
+      {gitView ? (
+        <GitReview
+          client={client}
+          project={project}
+          view={gitView}
+          revision={revision}
+          tree={visible}
+          narrow={narrow}
+          expanded={expanded}
+          setExpanded={setExpanded}
+          hideTree={() => setTree(false)}
+          openFile={openFile}
+          lastTurn={choice ? () => review(choice.turn.id) : undefined}
+        />
+      ) : (
+        <div className="reviewBody">
+          <div className="reviewList" ref={list} hidden={narrow && visible && !historical}>
+            {!changes.length && (
+              <p className="panelEmpty">{turn ? '本轮暂无净变更' : '本对话暂无文件变更'}</p>
+            )}
+            {turn &&
+              changes.map((change) => {
+                const { path, applied } = change;
+                const open = expanded.has(path);
+                return (
+                  <div key={`${turn.id}:${path}`} className="diffRow">
+                    <button
+                      type="button"
+                      className="diffToggle"
+                      title={`${changeLabel(change)} · ${path}`}
+                      aria-expanded={open}
+                      ref={(el) => {
+                        if (el) rows.current.set(path, el);
+                        else rows.current.delete(path);
+                      }}
+                      onClick={() => {
+                        if (!open) return review(turn.id, path);
+                        setExpanded((current) => {
+                          const next = new Set(current);
+                          next.delete(path);
+                          return next;
+                        });
+                      }}
+                    >
+                      <PathIcon path={path} directory={applied?.directory} />
+                      <PathLabel path={path} />
+                      {open ? <ChevronDown /> : <ChevronRight />}
+                      <FileCounts change={change} />
+                    </button>
+                    {open && applied && (
+                      <Diff
+                        key={applied.version}
+                        client={client}
+                        turnId={turn.id}
+                        bindingVersion={project.bindingVersion}
+                        change={change}
+                        historical={historical}
+                        canUndo={canUndo}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+          {visible && !historical && (
+            <ReviewTree
+              key={version}
+              client={client}
+              project={project}
+              changes={changes}
+              active={focused?.path}
+              reveal={(path) => {
+                if (turn) review(turn.id, path);
+              }}
+              openFile={openFile}
+            />
           )}
-          {turn &&
-            changes.map((change) => {
-              const { path, applied } = change;
-              const open = expanded.has(path);
-              return (
-                <div key={`${turn.id}:${path}`} className="diffRow">
-                  <button
-                    type="button"
-                    className="diffToggle"
-                    title={`${changeLabel(change)} · ${path}`}
-                    aria-expanded={open}
-                    ref={(el) => {
-                      if (el) rows.current.set(path, el);
-                      else rows.current.delete(path);
-                    }}
-                    onClick={() => {
-                      if (!open) return review(turn.id, path);
-                      setExpanded((current) => {
-                        const next = new Set(current);
-                        next.delete(path);
-                        return next;
-                      });
-                    }}
-                  >
-                    <PathIcon path={path} directory={applied?.directory} />
-                    <PathLabel path={path} />
-                    {open ? <ChevronDown /> : <ChevronRight />}
-                    <FileCounts change={change} />
-                  </button>
-                  {open && applied && (
-                    <Diff
-                      key={applied.version}
-                      client={client}
-                      turnId={turn.id}
-                      bindingVersion={project.bindingVersion}
-                      change={change}
-                      historical={historical}
-                      canUndo={canUndo}
-                    />
-                  )}
-                </div>
-              );
-            })}
         </div>
-        {visible && !historical && (
-          <ReviewTree
-            key={version}
-            client={client}
-            project={project}
-            changes={changes}
-            active={focused?.path}
-            reveal={(path) => {
-              if (turn) review(turn.id, path);
-            }}
-            openFile={openFile}
-          />
-        )}
-      </div>
+      )}
     </aside>
   );
 }

@@ -1,13 +1,7 @@
-import {
-  type ChatClient,
-  changeLabel,
-  type FileChange,
-  type Listing,
-  type Project,
-} from '@chordwork/client';
+import type { ChatClient, Listing, Project } from '@chordwork/client';
 import { ChevronRight, FileCode2, FileText, Folder, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { FileCounts, PathLabel } from './Changes.js';
+import { entryLabel, FileCounts, PathLabel, type ReviewEntry } from './Changes.js';
 import { explain } from './useChat.js';
 
 export function PathIcon({ path, directory }: { path: string; directory?: boolean | undefined }) {
@@ -19,10 +13,10 @@ export function PathIcon({ path, directory }: { path: string; directory?: boolea
 
 interface Branch {
   folders: Map<string, Branch>;
-  items: FileChange[];
+  items: ReviewEntry[];
 }
 
-function group(changes: FileChange[]) {
+function group(changes: ReviewEntry[]) {
   const root: Branch = { folders: new Map(), items: [] };
   for (const change of changes) {
     let parent = root;
@@ -58,17 +52,23 @@ function ChangedBranch({ branch, active, reveal }: Selection & { branch: Branch 
           type="button"
           key={change.path}
           aria-current={active === change.path}
-          title={`${changeLabel(change)} · ${change.path}`}
+          title={`${entryLabel(change)} · ${change.path}`}
           onClick={() => reveal(change.path)}
         >
-          <PathIcon path={change.path} directory={change.applied?.directory} />
+          <PathIcon
+            path={change.path}
+            directory={'applied' in change ? change.applied?.directory : undefined}
+          />
           <span className="treeName">{change.path.split('/').at(-1)}</span>
           <FileCounts change={change} />
-          {change.applied && !change.applied.directory && !change.applied.undone && (
-            <span className="treeStatus" data-kind={changeLabel(change)}>
-              {changeLabel(change)}
-            </span>
-          )}
+          {'applied' in change &&
+            change.applied &&
+            !change.applied.directory &&
+            !change.applied.undone && (
+              <span className="treeStatus" data-kind={entryLabel(change)}>
+                {entryLabel(change)}
+              </span>
+            )}
         </button>
       ))}
     </>
@@ -181,15 +181,24 @@ function MatchingFiles({ client, project, query, openFile }: BrowserProps & { qu
 
 export function ReviewTree({
   changes,
+  fileFilter,
   active,
   reveal,
   ...browser
-}: BrowserProps & Selection & { changes: FileChange[] }) {
-  const [filter, setFilter] = useState('');
+}: BrowserProps &
+  Selection & {
+    changes?: ReviewEntry[] | undefined;
+    fileFilter?: { value: string; set: (value: string) => void } | undefined;
+  }) {
+  const [localFilter, setLocalFilter] = useState('');
+  const filter = fileFilter?.value ?? localFilter;
+  const setFilter = fileFilter?.set ?? setLocalFilter;
   const [revision, refresh] = useState(0);
   const [browse, setBrowse] = useState(true);
   const query = filter.trim();
-  const matches = changes.filter((c) => c.path.toLowerCase().includes(query.toLowerCase()));
+  const matches = fileFilter
+    ? changes
+    : changes?.filter((c) => c.path.toLowerCase().includes(query.toLowerCase()));
   return (
     <nav className="reviewTree" aria-label="文件树">
       <div className="treeSearch">
@@ -213,17 +222,19 @@ export function ReviewTree({
           <RefreshCw />
         </button>
       </div>
-      <details className="treeSection" open>
-        <summary>
-          <ChevronRight />
-          已更改的文件
-        </summary>
-        {matches.length ? (
-          <ChangedBranch key={query} branch={group(matches)} active={active} reveal={reveal} />
-        ) : (
-          <p>{query ? '无匹配变更' : '暂无变更'}</p>
-        )}
-      </details>
+      {matches && (
+        <details className="treeSection" open>
+          <summary>
+            <ChevronRight />
+            已更改的文件
+          </summary>
+          {matches.length ? (
+            <ChangedBranch key={query} branch={group(matches)} active={active} reveal={reveal} />
+          ) : (
+            <p>{query ? '无匹配变更' : '暂无变更'}</p>
+          )}
+        </details>
+      )}
       <details className="treeSection" open onToggle={(e) => setBrowse(e.currentTarget.open)}>
         <summary>
           <ChevronRight />

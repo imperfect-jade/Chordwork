@@ -1,11 +1,17 @@
-import { changeLabel, type FileChange, summarizeChanges, type Turn } from '@chordwork/client';
+import {
+  changeLabel,
+  type FileChange,
+  type GitResult,
+  summarizeChanges,
+  type Turn,
+} from '@chordwork/client';
 import { ChevronDown, ChevronUp, Diff, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 
 export type Review = (turnId: string, path?: string) => void;
 type Summary = ReturnType<typeof summarizeChanges>;
 
-function LineCounts({ added, removed }: { added: number; removed: number }) {
+export function LineCounts({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="lineCounts" role="img" aria-label={`新增 ${added} 行，删除 ${removed} 行`}>
       <span>+{added}</span> <span>-{removed}</span>
@@ -23,7 +29,31 @@ export function PathLabel({ path }: { path: string }) {
   );
 }
 
-export function FileCounts({ change }: { change: FileChange }) {
+export type ReviewEntry = FileChange | GitResult['entries'][number];
+const gitLabels: Record<string, string> = {
+  M: '修改',
+  A: '新增',
+  D: '删除',
+  R: '改名',
+  C: '复制',
+  U: '冲突',
+  T: '类型变化',
+  '??': '未跟踪',
+};
+export function entryLabel(change: ReviewEntry) {
+  return 'status' in change ? (gitLabels[change.status] ?? change.status) : changeLabel(change);
+}
+export function FileCounts({ change }: { change: ReviewEntry }) {
+  if ('status' in change)
+    return (
+      <span className="gitCounts">
+        {change.lines && <LineCounts {...change.lines} />}
+        <span className="treeStatus" data-kind={entryLabel(change)}>
+          {change.lines === null ? '二进制 · ' : ''}
+          {entryLabel(change)}
+        </span>
+      </span>
+    );
   const { applied } = change;
   if (!applied || applied.undone || applied.directory)
     return <span className="changeState">{changeLabel(change)}</span>;

@@ -1,0 +1,110 @@
+.gitContext,
+.gitBack,
+.gitSearch,
+.gitCounts,
+.gitContext > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gitContext,
+.gitBack {
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.gitContext > :first-child {
+  font-weight: 600;
+  color: #343745;
+}
+.gitTotals {
+  margin-left: auto;
+}
+.gitContext svg,
+.gitSearch svg,
+.gitChoice svg,
+.gitBack svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.gitBack strong,
+.gitChoice b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #30323a;
+  font-weight: 500;
+}
+.gitBack strong {
+  flex: 1;
+  min-width: 80px;
+}
+.gitBack select {
+  max-width: 100%;
+  font-size: 12px;
+}
+.gitSearch {
+  margin: 10px 12px;
+  padding: 5px 10px;
+  color: var(--muted);
+  border-radius: 16px;
+  background: #f6f6f8;
+  border: 1px solid transparent;
+}
+.gitSearch:focus-within {
+  border-color: var(--accent);
+}
+.gitSearch input {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  background: transparent;
+  outline: none;
+}
+.gitList .error,
+.gitWarning,
+.gitOrigin {
+  margin: 8px 14px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.gitWarning {
+  color: #905303;
+}
+.gitOrigin {
+  color: var(--muted);
+}
+.gitCounts {
+  margin-left: auto;
+  flex: none;
+}
+.gitChoice {
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  gap: 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.gitChoice > span {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 13px;
+}
+.gitChoice small {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.gitMore {
+  margin: 8px 14px;
+  font-size: 13px;
+}

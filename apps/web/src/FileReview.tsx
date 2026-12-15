@@ -57,6 +57,41 @@ export function LegacyFileReview(
   return <LegacyReview {...props} change={change} />;
 }
 
+export function PatchLines({
+  visible,
+  full = false,
+}: {
+  visible: string | undefined;
+  full?: boolean;
+}) {
+  return (
+    <pre className="filePatch">
+      {visible
+        ?.replace(/\n$/, '')
+        .split('\n')
+        .map((line, i) => (
+          <span
+            key={String(i) + line.slice(0, 8)}
+            className={
+              full
+                ? ''
+                : line.startsWith('+')
+                  ? 'added'
+                  : line.startsWith('-')
+                    ? 'removed'
+                    : line.startsWith('@@')
+                      ? 'hunk'
+                      : ''
+            }
+          >
+            {line}
+            {'\n'}
+          </span>
+        ))}
+    </pre>
+  );
+}
+
 export function Diff({
   client,
   change,
@@ -121,30 +156,7 @@ export function Diff({
         </div>
       )}
       {patch === undefined && !error && <p role="status">正在加载差异…</p>}
-      <pre className="filePatch">
-        {visible
-          ?.replace(/\n$/, '')
-          .split('\n')
-          .map((line, i) => (
-            <span
-              key={String(i) + line.slice(0, 8)}
-              className={
-                full
-                  ? ''
-                  : line.startsWith('+')
-                    ? 'added'
-                    : line.startsWith('-')
-                      ? 'removed'
-                      : line.startsWith('@@')
-                        ? 'hunk'
-                        : ''
-              }
-            >
-              {line}
-              {'\n'}
-            </span>
-          ))}
-      </pre>
+      <PatchLines visible={visible} full={full} />
       <div className="fileBottom">
         <span role="status">
           {undone

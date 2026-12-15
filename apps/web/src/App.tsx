@@ -23,6 +23,7 @@ import { Mark, Pair } from './Access.js';
 import { ChangePill } from './Changes.js';
 import { ApprovalCard } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
+import type { GitView } from './GitReview.js';
 import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
@@ -102,7 +103,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [models, setModels] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
-  const [details, setDetails] = useState<boolean | SelectedChange>(false);
+  const [details, setDetails] = useState<boolean | SelectedChange | GitView>(false);
   const reviewFile = useCallback(
     (turnId: string, path?: string) => setDetails({ turnId, path }),
     [],
@@ -566,7 +567,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               }
             >
               <ChangePanel
-                key={`${project.id}:${project.bindingVersion}`}
+                key={`${project.id}:${project.bindingVersion}:${typeof details === 'object' ? 'turn' : details}`}
+                gitView={
+                  typeof details === 'object' ? undefined : details === true ? 'unstaged' : details
+                }
+                selectGit={setDetails}
                 client={client}
                 project={project}
                 turns={c.turns}
