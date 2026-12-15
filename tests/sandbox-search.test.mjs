@@ -1,25 +1,17 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { localFolders, ProjectFiles } from '@chordwork/adapters';
 import { prepareSearch, sandboxSearch } from '../packages/adapters/dist/sandbox/search.js';
 import { confirmHostLoopback } from '../packages/adapters/dist/sandbox/verify.js';
+import { projectTemp } from './support/project-temp.mjs';
 
 const live = process.env.CHORDWORK_TEST_MXC === '1';
 function fixture(t) {
-  const base = mkdtempSync(join(tmpdir(), 'cw-search-'));
+  const base = projectTemp('cw-search-');
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const project = join(base, '项目 & spaces');
   const hidden = join(project, 'private[1]');

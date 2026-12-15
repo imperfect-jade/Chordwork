@@ -6,13 +6,11 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -28,9 +26,10 @@ import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
+import { projectTemp } from './support/project-temp.mjs';
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'cw-command-'));
+  const root = projectTemp('cw-command-');
   const project = join(root, 'test project');
   const privateRoot = join(project, 'app data');
   mkdirSync(privateRoot, { recursive: true });

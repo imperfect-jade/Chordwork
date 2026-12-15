@@ -6,7 +6,6 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -15,7 +14,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ProjectFiles, recordedPatch, windowsForegroundAvailable } from '@chordwork/adapters';
@@ -24,6 +22,7 @@ import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
 import { modelServer } from './support/model.mjs';
+import { projectTemp } from './support/project-temp.mjs';
 
 // Live acceptance must fail if the requested backend is missing. Ordinary
 // development on unsupported hosts can still exercise the other file tools.
@@ -45,7 +44,7 @@ const readOnlyTools = [
 ];
 
 async function setup(t) {
-  const home = mkdtempSync(join(tmpdir(), 'cw-disk-'));
+  const home = projectTemp('cw-disk-');
   const root = join(home, '游戏');
   mkdirSync(root);
   const dir = join(root, 'src');

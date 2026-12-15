@@ -1,14 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ChatStore, localFolders, ProjectFiles } from '@chordwork/adapters';
@@ -16,9 +7,10 @@ import { Projects } from '@chordwork/core';
 import { FileRecoveryService } from '../apps/server/dist/file-recovery.js';
 import { trackOutput } from '../packages/adapters/dist/storage/command-changes.js';
 import { prepareFiles } from '../packages/core/dist/files.js';
+import { projectTemp } from './support/project-temp.mjs';
 
 function fixture(t) {
-  const base = mkdtempSync(join(tmpdir(), 'cw-output-'));
+  const base = projectTemp('cw-output-');
   const root = join(base, 'project');
   const output = join(root, 'build');
   const db = join(base, 'private', 'history.sqlite');
