@@ -192,8 +192,16 @@ header strong,
   margin-left: auto;
   background: var(--accent);
 }
+@media (max-width: 760px) {
+  .debugShortcut {
+    display: none;
+  }
+}
 .settings {
   margin-top: 14px;
+}
+.settings + .settings {
+  margin-top: 2px;
 }
 .settings span {
   margin-left: auto;

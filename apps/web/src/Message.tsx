@@ -77,7 +77,7 @@ const Message = memo(function Message({
     interrupted: '服务中断，未自动重发',
   }[turn.status];
   return (
-    <article>
+    <article id={`turn-${turn.id}`}>
       <div className="user">
         {turn.input}
         {openRecovery && canCheckpoint && (

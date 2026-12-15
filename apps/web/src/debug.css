@@ -1,0 +1,351 @@
+.debug {
+  width: min(1040px, 94vw);
+  height: min(810px, 91dvh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  color: inherit;
+  box-shadow: 0 24px 90px #20203b33;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.debug[open] {
+  display: flex;
+  flex-direction: column;
+}
+.debug::backdrop {
+  background: #17172b52;
+}
+.debugTop,
+.debugTop h2,
+.debugTop label,
+.debugScope,
+.debugNotice,
+.debugTabs,
+.debugLegend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.debugTop {
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.debugTop h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+.debugTop h2 svg {
+  color: var(--accent);
+  width: 21px;
+  height: 21px;
+}
+.debugTop label {
+  cursor: pointer;
+  gap: 4px;
+}
+.debugTop input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.debugTop button {
+  gap: 5px;
+}
+.debugBody {
+  overflow: auto;
+  padding: 20px 28px 28px;
+  scrollbar-gutter: stable;
+}
+.debugNotice {
+  background: #fff6e6;
+  color: #885510;
+  padding: 9px 22px;
+  flex-wrap: wrap;
+}
+.debugNotice button {
+  background: #fff;
+  border: 1px solid #efdab8;
+}
+.debugNotice .danger {
+  background: #ae3838;
+  color: white;
+}
+.debugScope {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.debug select {
+  font: inherit;
+  background: #fff;
+  border: 1px solid #dddde6;
+  color: inherit;
+  border-radius: 9px;
+  padding: 7px 10px;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.debugScope:first-child select {
+  width: min(540px, 75%);
+  font-weight: 550;
+}
+.debug small,
+.debugNote,
+.debugLegend,
+.debugInspector p {
+  font-size: 12px;
+  color: #656978;
+  overflow-wrap: anywhere;
+}
+.debugScope small {
+  margin-right: auto;
+}
+.debugScope:first-child small {
+  margin-left: auto;
+  margin-right: 0;
+}
+.debugScope button,
+.debugTable button,
+.debugInspector button {
+  color: var(--accent);
+}
+.debugStatus {
+  border-radius: 6px;
+  background: #f2f3f7;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+.debugTabs {
+  border-bottom: 1px solid var(--line);
+  gap: 20px;
+}
+.debugTabs button {
+  padding: 10px 3px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: #676a76;
+}
+.debugTabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.debugMetrics {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: grid;
+  grid-template-columns: 1.35fr 1.2fr 1fr 1fr;
+  margin: 18px 0 12px;
+  background: linear-gradient(105deg, #f6f5ff, #fcfcfe);
+}
+.debugMetrics div {
+  padding: 15px 18px;
+  font-size: 13px;
+  color: #555a6d;
+  overflow-wrap: anywhere;
+}
+.debugMetrics strong {
+  display: block;
+  font-size: 24px;
+  color: #242639;
+  line-height: 1.45;
+  margin: 2px 0;
+}
+.debugMetrics div:first-child strong {
+  color: var(--accent);
+}
+.debugNote {
+  margin: 9px 0 14px;
+}
+.debugEmpty {
+  padding: 52px 10px;
+  text-align: center;
+  color: var(--muted);
+}
+.debug h3 {
+  font-size: 15px;
+  margin: 16px 0 10px;
+}
+.debugLegend {
+  margin: 20px 0 9px;
+  flex-wrap: wrap;
+  gap: 15px;
+}
+.debugLegend span:before {
+  content: "";
+  display: inline-block;
+  margin-right: 5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #9287ec;
+}
+.debugLegend span:nth-child(2):before {
+  background: #5141b3;
+}
+.debugLegend span:nth-child(3):before {
+  background: repeating-linear-gradient(135deg, #9287ec 0 2px, #e2dfff 2px 4px);
+}
+.debugLegend span:last-child:before {
+  background: #259e89;
+}
+.debugTable {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.debugTable table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.debugTable th,
+.debugTable td {
+  padding: 9px 13px;
+}
+.debugTable th {
+  background: #f7f7fa;
+  color: #636777;
+  font-size: 12px;
+  font-weight: 550;
+}
+.debugTable td {
+  border-top: 1px solid var(--line);
+}
+.debugTable tr:hover {
+  background: #fafaff;
+}
+.debugTable :is(th, td):first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: white;
+}
+.debugTable button {
+  padding: 3px 4px;
+  font-weight: 550;
+  display: flex;
+}
+.debugTable summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.debug svg.debugBars {
+  width: 100%;
+  min-width: 100px;
+  height: 16px;
+  vertical-align: middle;
+}
+.debug svg.debugPattern {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.debugSplit {
+  display: grid;
+  grid-template-columns: minmax(270px, 2fr) 3fr;
+  gap: 16px;
+  align-items: start;
+}
+.debugTimeline {
+  max-height: 330px;
+  overflow: auto;
+  padding: 4px;
+}
+.debugTimeline button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  width: 100%;
+  gap: 1px 8px;
+  padding: 9px 12px;
+}
+.debugTimeline button span:first-child {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.debugTimeline button span:last-child {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  font-size: 12px;
+}
+.debugTimeline button[aria-pressed="true"] {
+  background: var(--pale);
+  color: #5043b5;
+}
+.debugInspector {
+  background: #f8f8fb;
+  padding: 16px 20px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.debugInspector h3 {
+  margin-top: 0;
+}
+.debugInspector h4 {
+  margin: 14px 0 3px;
+  font-size: 13px;
+}
+.debugInspector p {
+  font-size: 13px;
+}
+.debugInspector button {
+  background: white;
+  margin: 3px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .debug {
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+  .debugTop {
+    padding: 11px 9px;
+    gap: 4px;
+  }
+  .debugTop h2 {
+    font-size: 16px;
+    gap: 4px;
+  }
+  .debugTop button {
+    padding: 6px;
+  }
+  .debugBody {
+    padding: 14px;
+    scrollbar-gutter: auto;
+  }
+  .debugMetrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .debugMetrics div {
+    padding: 10px;
+  }
+  .debugMetrics strong {
+    font-size: 20px;
+  }
+  .debugSplit {
+    grid-template-columns: 100%;
+  }
+  .debugTimeline {
+    max-height: 205px;
+  }
+  .debugLegend {
+    gap: 8px;
+  }
+  .debugScope:first-child small {
+    margin-left: 0;
+  }
+  .debugTable th,
+  .debugTable td {
+    padding: 8px;
+  }
+}

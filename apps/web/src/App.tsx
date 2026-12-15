@@ -1,5 +1,6 @@
 import { ChatClient, type Project, type RecoveryTarget } from '@chordwork/client';
 import {
+  Activity,
   ArrowUp,
   ChevronDown,
   CodeXml,
@@ -30,6 +31,7 @@ import RightPanel from './RightPanel.js';
 import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
 
+const Debug = lazy(() => import('./Debug.js'));
 const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
@@ -88,6 +90,11 @@ type SelectedChange = { turnId: string; path?: string | undefined };
 
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
+  const [debug, setDebug] = useState(false);
+  const showDebug = () => {
+    setDebug(true);
+    if (innerWidth <= 760) setNav(false);
+  };
   const [action, setAction] = useState<ProjectAction>();
   const [fileView, viewFiles] = useState<{ project: Project; path?: string }>();
   const { project } = c;
@@ -243,6 +250,10 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 setAction({ kind: 'move', chat });
               }}
             />
+            <button type="button" className="settings" onClick={showDebug}>
+              <Activity />
+              调试
+            </button>
             <button type="button" className="settings" onClick={() => setModels('api')}>
               <Settings2 />
               模型服务<span>{c.index.models.length}</span>
@@ -264,6 +275,17 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               onClick={() => setNav(true)}
             >
               <PanelLeft />
+            </button>
+          )}
+          {!nav && (
+            <button
+              type="button"
+              className="icon debugShortcut"
+              aria-label="调试"
+              title="调试"
+              onClick={showDebug}
+            >
+              <Activity />
             </button>
           )}
           {project && (
@@ -626,6 +648,22 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       {recovery?.chatId === c.id && (
         <Suspense fallback={<span role="status">正在加载恢复预览…</span>}>
           <RecoveryDialog client={client} target={recovery} close={() => setRecovery(undefined)} />
+        </Suspense>
+      )}
+      {debug && (
+        <Suspense fallback={<span role="status">正在加载调试…</span>}>
+          <Debug
+            client={client}
+            chats={c.index.chats}
+            projects={c.projects}
+            current={c.id}
+            openChat={(chat) => {
+              setDebug(false);
+              choose(chat.id, chat.projectId);
+            }}
+            waiting={!!pendingCommand || !!c.running?.fileApproval}
+            close={() => setDebug(false)}
+          />
         </Suspense>
       )}
       {models && (
