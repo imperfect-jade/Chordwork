@@ -13,6 +13,10 @@ export const fileChangeSchema = z.union([
       turnId: z.uuid(),
       // Null represents a deleted file, distinct from the hash of empty text.
       version: fileVersion.nullable(),
+      lines: z
+        .object({ added: z.int().nonnegative(), removed: z.int().nonnegative() })
+        .nullable()
+        .optional(),
       command: z.boolean().optional(),
       directory: z.boolean().optional(),
       source: path.optional(),

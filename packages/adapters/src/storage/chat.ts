@@ -12,6 +12,8 @@ import type {
   Turn,
 } from '@chordwork/core';
 
+import { recordedLines } from '../patch.js';
+
 // Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
@@ -152,7 +154,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
     const turns = this.db
       .prepare('SELECT data FROM turns WHERE chat=? ORDER BY seq')
       .all(id)
-      .map((r) => JSON.parse(String(r.data)));
+      .map((r): Turn => JSON.parse(String(r.data)));
+    for (const turn of turns) {
+      // Upgrade earlier local histories once, without consulting the live workspace.
+      if (this.countLines(turn)) this.updateTurn(turn);
+    }
     return { chat, turns };
   }
 
@@ -247,8 +253,27 @@ export class ChatStore implements ConversationStore, ProjectStore {
     });
   }
 
+  private countLines(turn: Turn, edits?: FileEdit[]) {
+    const pending = edits && new Map(edits.map((edit) => [edit.path, edit]));
+    let updated = false;
+    for (const { path, applied } of turn.changes ?? []) {
+      if (!applied || applied.directory || applied.capture || applied.opaque) continue;
+      const edit = pending?.get(path);
+      if (pending ? !edit : applied.lines !== undefined) continue;
+      const saved = this.edit(turn.id, path);
+      const current = edit ?? saved;
+      // The first original may itself be null (a file created earlier this turn).
+      applied.lines = current
+        ? recordedLines(saved ? saved.before : current.before, current.after)
+        : null;
+      updated = true;
+    }
+    return updated;
+  }
+
   save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext) {
     this.transaction(() => {
+      if (edits?.length) this.countLines(turn, edits);
       this.db
         .prepare(
           'INSERT INTO chats VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,data=excluded.data',

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import test from 'node:test';
 import { ChatStore, localFolders, ProjectFiles } from '@chordwork/adapters';
+import { summarizeChanges } from '@chordwork/client';
 import { Projects } from '@chordwork/core';
 import { FileRecoveryService } from '../apps/server/dist/file-recovery.js';
 import { trackOutput } from '../packages/adapters/dist/storage/command-changes.js';
@@ -89,6 +90,56 @@ function fixture(t) {
   };
 }
 
+test('T212 per-turn line totals follow original snapshots, undo and pre-statistics history', async (t) => {
+  const { turn, output, store } = fixture(t);
+  const item = turn();
+  const file = join(output, 'old.txt');
+  const created = join(output, 'sub/old.txt');
+  writeFileSync(file, 'first\r\nsecond\r\n');
+  await item.run(() => {
+    writeFileSync(file, 'middle');
+    mkdirSync(join(output, 'sub'));
+    writeFileSync(created, 'intermediate');
+    writeFileSync(join(output, 'empty'), '');
+  });
+  await item.run(() => {
+    writeFileSync(file, 'first\r\n+++ literal\r\n--- literal');
+    writeFileSync(created, 'one\ntwo\n');
+  });
+  const { changes, chatId, id } = item.turn;
+  const expected = {
+    files: 3,
+    directories: 1,
+    added: 4,
+    removed: 1,
+    unknown: 0,
+    incomplete: false,
+  };
+  assert.deepEqual(summarizeChanges(item.turn), expected);
+  assert.deepEqual(changes.find((c) => c.path === 'build/empty').applied.lines, {
+    added: 0,
+    removed: 0,
+  });
+  for (const c of changes) delete c.applied.lines;
+  store.save(store.findChat(chatId), item.turn);
+  writeFileSync(created, 'outside edit');
+  assert.deepEqual(summarizeChanges(store.history(chatId).turns[0]), expected);
+  store.saveRecovery(id, undefined, {
+    path: 'build/sub/old.txt',
+    turns: [id],
+    afterTurn: 1,
+    action: 'delete',
+  });
+  const saved = store.findTurn(id);
+  assert.deepEqual(summarizeChanges(saved), { ...expected, files: 2, added: 2 });
+  assert.deepEqual(saved.changes.find((c) => c.applied.undone).applied.lines, {
+    added: 2,
+    removed: 0,
+  });
+  saved.commands[0].tracking.state = 'partial';
+  assert.ok(summarizeChanges(saved).incomplete);
+});
+
 test('T203 binary backups expire at restart but deleted text remains recoverable', async (t) => {
   const { turn, output, store, db, restart } = fixture(t);
   const first = turn();
@@ -101,6 +152,14 @@ test('T203 binary backups expire at restart but deleted text remains recoverable
   writeFileSync(txtPath, text);
   await first.workspace.remove('build/a.bin', signal);
   await first.workspace.remove('build/b.txt', signal);
+  assert.deepEqual(summarizeChanges(first.turn), {
+    files: 2,
+    directories: 0,
+    added: 0,
+    removed: 1,
+    unknown: 1,
+    incomplete: false,
+  });
   const hash = first.turn.changes[0].version;
   assert.deepEqual(Buffer.from(store.captured(first.turn.chatId, hash)), binary);
   assert.equal(store.captured(crypto.randomUUID(), hash), undefined);

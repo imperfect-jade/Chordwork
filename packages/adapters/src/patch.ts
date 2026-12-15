@@ -1,5 +1,18 @@
 import { createHash } from 'node:crypto';
-import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
+import { createTwoFilesPatch, diffLines, FILE_HEADERS_ONLY } from 'diff';
+
+// Use the same line tokens as the unified patch. Don't block a write on an expensive diff.
+export function recordedLines(before: string | null, after: string) {
+  const parts = diffLines(before ?? '', after, { timeout: 80 });
+  if (!parts) return null;
+  let added = 0;
+  let removed = 0;
+  for (const part of parts) {
+    if (part.added) added += part.count;
+    if (part.removed) removed += part.count;
+  }
+  return { added, removed };
+}
 
 // Git blob IDs identify the text in the patch. Recovery uses the stored SHA-256 versions.
 function blobId(text: string | null) {

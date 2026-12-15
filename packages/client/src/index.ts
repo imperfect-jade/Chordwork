@@ -118,3 +118,31 @@ export async function getHealth(origin: string, signal?: AbortSignal): Promise<S
   if (!response.ok) throw new Error(`服务返回 HTTP ${response.status}`);
   return parseServiceHealth(await response.json());
 }
+/** Count the still-applied paths of one turn, never command totals or prior turns. */
+export function summarizeChanges(turn: Turn) {
+  let files = 0;
+  let directories = 0;
+  let added = 0;
+  let removed = 0;
+  let unknown = 0;
+  for (const { applied } of turn.changes ?? []) {
+    if (!applied || applied.undone) continue;
+    if (applied.directory) directories++;
+    else {
+      files++;
+      if (!applied.lines) unknown++;
+      else {
+        added += applied.lines.added;
+        removed += applied.lines.removed;
+      }
+    }
+  }
+  const incomplete = !!turn.commands?.some(
+    (cmd) =>
+      cmd.outputDirectory &&
+      cmd.state !== 'waiting' &&
+      cmd.state !== 'denied' &&
+      cmd.tracking?.state !== 'tracked',
+  );
+  return { files, directories, added, removed, unknown, incomplete };
+}

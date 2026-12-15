@@ -1536,6 +1536,7 @@ test('Pi writes only observed versions, coalesces edits and supports versioned u
   assert.equal(turn.tools.find((e) => e.state === 'denied').action, 'read');
   assert.equal(turn.changes.length, 1);
   assert.equal(turn.changes[0].version, original.version);
+  assert.deepEqual(turn.changes[0].applied.lines, { added: 1, removed: 1 });
   assert.equal(turn.usage.output, 24);
   assert.equal(mock.requests[1].body.messages.at(-1).content, 'volume.ts');
   assert.doesNotMatch(JSON.stringify(mock.requests), /never send this/);
