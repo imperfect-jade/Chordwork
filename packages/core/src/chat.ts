@@ -206,7 +206,7 @@ export class Conversations {
       // Only reversals enter context automatically. Other records require a tool call.
       workspace.fileHistory = [];
       for (const { record } of review.entries()) {
-        if (record.undone) workspace.fileHistory.push({ ...record, undone: true });
+        if (record?.undone) workspace.fileHistory.push({ ...record, undone: true });
       }
       if (prepareCommand) {
         if (commandTools) workspace.commandTools = commandTools;

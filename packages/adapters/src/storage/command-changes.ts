@@ -25,7 +25,12 @@ function capture(files: ProjectFiles, path: string) {
   }
 }
 
-export function trackOutput(files: ProjectFiles, path: string, directory: string) {
+export function trackOutput(
+  files: ProjectFiles,
+  path: string,
+  directory: string,
+  createdRoot = false,
+) {
   const before = capture(files, path);
   const touched = new Set<string>();
   const observer = {
@@ -58,6 +63,7 @@ export function trackOutput(files: ProjectFiles, path: string, directory: string
       }
       // Directories themselves never have a file edit that can restore them.
       const partial =
+        createdRoot ||
         before.directories.size !== after.directories.size ||
         [...before.directories.keys()].some((name) => !after.directories.has(name));
       const result: CommandChanges = { partial, files: [] };

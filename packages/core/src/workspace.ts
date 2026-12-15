@@ -81,15 +81,21 @@ export interface RecordedChange {
 
 export type RevertedChange = RecordedChange & { undone: true };
 
+export interface TurnTracking {
+  turn: number;
+  tracking: NonNullable<CommandRecord['tracking']>['state'];
+  complete: boolean;
+  recordedFiles: number;
+}
+
+type ReviewEntry = { coverage: TurnTracking } & (
+  | { record: RecordedChange; snapshot(): Pick<FileEdit, 'before' | 'after'> }
+  | { record?: never; snapshot?: never }
+);
+
 export interface FileReview {
   currentTurn: number;
-  entries(
-    turn?: number,
-    path?: string,
-  ): Iterable<{
-    record: RecordedChange;
-    snapshot(): Pick<FileEdit, 'before' | 'after'>;
-  }>;
+  entries(turn?: number, path?: string): Iterable<ReviewEntry>;
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {

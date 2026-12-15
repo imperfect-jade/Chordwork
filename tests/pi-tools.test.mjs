@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createPiRuntime } from '@chordwork/adapters';
 import { ChatError, RequestBudget } from '@chordwork/core';
+import { prepareReview } from '../packages/core/dist/files.js';
 import { modelServer } from './support/model.mjs';
 
 const name = '游戏设置.json';
@@ -244,6 +245,80 @@ test('T188 history sent to Pi is bounded, filters sensitive paths and prioritize
   assert.doesNotMatch(payload, /file-1\.txt|fixture-sensitive-name|unsafe|long-long/);
 });
 
+test('T194 Pi reports scoped tracking gaps even when a turn has no visible patch', async (t) => {
+  const output = (state) => ({
+    outputDirectory: 'private-host-output',
+    state: 'completed',
+    tracking: state && { state, files: 0 },
+  });
+  const turn = (...commands) => ({ bindingVersion: 2, changes: [], commands });
+  const previous = [
+    turn(output('partial')),
+    { ...turn(output('partial')), bindingVersion: 1 },
+    turn({ ...output(), state: 'denied' }, { state: 'completed' }),
+    turn(output('tracked')),
+    turn(output('partial'), output('tracked')),
+    turn(output('tracked'), output()),
+  ];
+  const current = turn();
+  const review = prepareReview({ checkAvailable() {} }, previous, current, 1, 2, () => ({
+    before: null,
+    after: 'text',
+  }));
+  current.commands.push(output('partial'));
+  current.changes.push({ path: 'shown.txt', version: null, applied: { version: 'v1' } });
+  const steps = [
+    { tool: 'file_history', args: { limit: 2 } },
+    { tool: 'file_history', args: { offset: 2 } },
+    { tool: 'diff', args: { turn: 5, path: 'missing.txt' } },
+    { tool: 'diff', args: { turn: 6 } },
+    { tool: 'diff', args: { limit: 1 } },
+    { tool: 'diff', args: { offset: 2 } },
+    { tool: 'file_history', args: { turn: 2 } },
+    { parts: ['ok'] },
+  ];
+  const mock = await modelServer((_, i) => steps[i - 1]);
+  t.after(() => mock.close());
+  const session = await createPiRuntime(mock.config).open({
+    instructions: 'test',
+    budget: new RequestBudget(steps.length),
+    workspace: { ...projectWorkspace({}, false), review },
+  });
+  t.after(() => session.close());
+  await session.run('review', () => {});
+  const page = (n) => mock.requests[n].body.messages.at(-1).content;
+  const records = (n) =>
+    page(n)
+      .split('\n')
+      .filter((s) => s.startsWith('{'))
+      .map((s) => JSON.parse(s));
+  assert.match(page(1), /offset=2/);
+  assert.deepEqual(
+    [...records(1), ...records(2)].map((r) => [
+      r.turn,
+      r.tracking,
+      r.complete,
+      r.recordedFiles,
+      r.path,
+    ]),
+    [
+      [7, 'partial', false, 1, 'shown.txt'],
+      [6, 'unavailable', false, 0, undefined],
+      [5, 'partial', false, 0, undefined],
+      [4, 'tracked', true, 0, undefined],
+    ],
+  );
+  assert.match(page(3), /partial/);
+  assert.match(page(3), /No recorded changes/);
+  assert.match(page(4), /unavailable/);
+  assert.match(page(5), /partial.*offset=2/);
+  assert.match(page(6), /partial/);
+  assert.match(page(6), /diff --git/);
+  assert.match(page(7), /No recorded changes/);
+  assert.doesNotMatch(page(7), /partial|unavailable/);
+  assert.doesNotMatch(JSON.stringify(mock.requests), /private-host-output/);
+});
+
 test('T192 file history hides sensitive paths and diff checks both complete snapshots before paging', async (t) => {
   const secret = 'API_KEY=fixture-credential-marker';
   const steps = [
@@ -261,6 +336,7 @@ test('T192 file history hides sensitive paths and diff checks both complete snap
       for (const turn of [1, 2, 3]) {
         if (selected && selected !== turn) continue;
         yield {
+          coverage: { turn, tracking: 'tracked', complete: true, recordedFiles: 1 },
           record: {
             path: turn === 3 ? 'token=hidden-path-marker' : 'safe.txt',
             change: 'modified',

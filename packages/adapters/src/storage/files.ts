@@ -144,6 +144,7 @@ export class ProjectFiles {
     return {
       cwd,
       outputDirectory: target,
+      createsOutputDirectory: !initial,
       deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal, target),
       verify: () => {
         const currentParent = this.locate(parts.slice(0, -1).join('/'), 'directory');

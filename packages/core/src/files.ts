@@ -6,6 +6,7 @@ import type {
   FileReview,
   ProjectSource,
   TaskWorkspace,
+  TurnTracking,
   WorkspaceFile,
 } from './workspace.js';
 
@@ -24,11 +25,15 @@ export function prepareReview(
   load: (turnId: string, path: string) => Pick<FileEdit, 'before' | 'after'> | undefined,
 ): FileReview {
   const currentTurn = history.length + 1;
-  const turns = new Map<number, Pick<Turn, 'id' | 'changes'>>([[currentTurn, current]]);
+  const turns = new Map<number, Turn>([[currentTurn, current]]);
   for (let i = history.length - 1; i >= contextStart; i--) {
     const prior = history[i];
-    if (prior?.changes?.length && (prior.bindingVersion ?? 0) >= fileHistoryFrom)
-      turns.set(i + 1, { id: prior.id, changes: prior.changes });
+    if (
+      prior &&
+      (prior.changes || prior.commands?.length) &&
+      (prior.bindingVersion ?? 0) >= fileHistoryFrom
+    )
+      turns.set(i + 1, prior);
   }
   return {
     currentTurn,
@@ -36,9 +41,28 @@ export function prepareReview(
       project.checkAvailable();
       for (const [turn, source] of turns) {
         if (sequence !== undefined && turn !== sequence) continue;
-        for (const { path, version, applied } of source.changes ?? []) {
+        const commands = source.commands?.filter(
+          (c) => c.outputDirectory && c.state !== 'denied' && c.state !== 'waiting',
+        );
+        // Coverage describes capture for the whole turn, independent of path filters and pagination.
+        const tracking = commands?.some((c) => !c.tracking || c.tracking.state === 'unavailable')
+          ? 'unavailable'
+          : commands?.some((c) => c.tracking?.state === 'partial')
+            ? 'partial'
+            : 'tracked';
+        const changes = source.changes?.filter((c) => c.applied) ?? [];
+        const coverage: TurnTracking = {
+          turn,
+          tracking,
+          complete: tracking === 'tracked',
+          recordedFiles: changes.length,
+        };
+        let matched = false;
+        for (const { path, version, applied } of changes) {
           if (!applied || (target !== undefined && path !== target)) continue;
+          matched = true;
           yield {
+            coverage,
             record: {
               turn,
               path,
@@ -55,6 +79,13 @@ export function prepareReview(
             },
           };
         }
+        // A command can leave no recoverable text, even when its capture failed.
+        if (
+          !matched &&
+          (sequence !== undefined ||
+            (commands?.length && (target === undefined || !coverage.complete)))
+        )
+          yield { coverage };
       }
     },
   };

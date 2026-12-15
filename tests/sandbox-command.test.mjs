@@ -568,7 +568,9 @@ test('T143 Windows Pi commands share one-time approvals and isolated output acro
     /修改前|restore me|fixture-credential-content/,
   );
   assert.match(await cli.diffFile(turn.id, 'build/edit.txt'), /修改前/);
-  assert.match(await web.diffFile(turn.id, 'build/remove.txt'), /-restore me/);
+  const removed = await web.diffFile(turn.id, 'build/remove.txt');
+  assert.match(removed, /deleted file mode 100644[\s\S]*\+\+\+ \/dev\/null\n@@.*\n-restore me/);
+  assert.equal(removed, await cli.diffFile(turn.id, 'build/remove.txt'));
   await assert.rejects(web.diffFile(turn.id, 'build/private.txt'), { status: 404 });
   const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
   const preview = await web.previewRecovery(target);

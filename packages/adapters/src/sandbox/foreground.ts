@@ -159,7 +159,12 @@ export function prepareWindowsCommand(
                 toolchain.verify();
                 scope.verify();
                 if (onChanges && input.outputDirectory && scope.outputDirectory)
-                  tracker = trackOutput(files, input.outputDirectory, scope.outputDirectory);
+                  tracker = trackOutput(
+                    files,
+                    input.outputDirectory,
+                    scope.outputDirectory,
+                    scope.createsOutputDirectory,
+                  );
               },
               stdout: publish,
               stderr: publish,

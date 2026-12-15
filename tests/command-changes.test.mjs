@@ -90,6 +90,20 @@ function fixture(t) {
   };
 }
 
+test('T195 creating the approved output root before capture cannot imply full tracking', async (t) => {
+  const { files } = fixture(t);
+  for (const expected of [true, false]) {
+    const scope = files.commandScope('_out');
+    scope.verify();
+    const tracker = trackOutput(files, '_out', scope.outputDirectory, scope.createsOutputDirectory);
+    try {
+      assert.deepEqual(await tracker.finish(), { partial: expected, files: [] });
+    } finally {
+      tracker.close();
+    }
+  }
+});
+
 test('T170 renamed, deleted, empty and ignored text survive restart and checkpoint restore', async (t) => {
   const { turn, output, restart } = fixture(t);
   const old = join(output, 'ignored.txt');
