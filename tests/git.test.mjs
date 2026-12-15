@@ -105,7 +105,11 @@ test('T223 conflicts, truncated records and arbitrary Git input cannot look clea
   git('commit', '-qam', 'main');
   assert.throws(() => git('merge', 'other'));
   assert.equal((await query(status)).entries[0].status, 'UU');
-  assert.ok((await query(diff('unstaged'))).entries.some((e) => e.status === 'U'));
+  assert.deepEqual(
+    (await query(diff('unstaged'))).entries.map((e) => e.status),
+    ['U'],
+  );
+  await assert.rejects(query(diff('unstaged', 'a')), { status: 415 });
   assert.throws(() => parseStatus(''), { status: 502 });
   assert.throws(() => parseDiff(':bad\0'), { status: 502 });
   assert.equal(gitQuerySchema.safeParse({ ...status, argv: ['add'] }).success, false);

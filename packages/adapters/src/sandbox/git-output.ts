@@ -81,5 +81,13 @@ export function parseDiff(data: string) {
       added === '-' || removed === '-' ? null : { added: Number(added), removed: Number(removed) };
   }
   if (i !== rows.length) malformed();
-  return result;
+  // For an unmerged path, Git may emit U plus a second worktree M record.
+  // Present a single conflict without counting conflict markers as normal edits.
+  const conflicts = new Set<string>();
+  for (const { entry } of result) {
+    if (entry.status !== 'U') continue;
+    conflicts.add(entry.path);
+    delete entry.lines;
+  }
+  return result.filter(({ entry }) => entry.status === 'U' || !conflicts.has(entry.path));
 }
