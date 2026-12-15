@@ -5,6 +5,7 @@ import {
   type FileChange,
   HEALTH_PATH,
   parseServiceHealth,
+  type RecoveryPreview,
   type ServiceHealth,
   type Turn,
 } from '@chordwork/contracts';
@@ -17,7 +18,39 @@ export {
 } from '@chordwork/contracts';
 
 export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
+  if (file.tree) {
+    const files = file.tree.filter((item) => !item.directory);
+    const missing = files.filter((item) =>
+      ['oversized', 'sensitive', 'intermediate'].includes(item.backup),
+    );
+    const temporary = files.filter((item) => item.backup === 'temporary').length;
+    const rows = file.tree.map((item) =>
+      item.directory
+        ? `${item.path}/`
+        : `${item.path} · ${item.bytes.toLocaleString()} 字节 · ${
+            {
+              oversized: '超过 2 MiB，无法恢复',
+              sensitive: '疑似凭据，无法恢复',
+              temporary: '重启后失效',
+              text: '可恢复',
+              intermediate: '本轮中间版本无法恢复',
+            }[item.backup]
+          }`,
+    );
+    return {
+      title: '确认删除整个目录？',
+      summary: `${files.length} 个文件 · ${file.tree.length} 项 · ${file.bytes.toLocaleString()} 字节`,
+      warning: [
+        missing.length ? `${missing.length} 个文件的当前版本无法恢复。` : '',
+        temporary ? `${temporary} 个临时副本将在服务重启后失效。` : '',
+        !missing.length && !temporary ? '目录及已记录文件可从本轮历史恢复。' : '',
+      ].join(''),
+      unavailable: missing.map((item) => item.path),
+      rows,
+    };
+  }
   const warning = {
+    directory: '将删除目录及全部内容。',
     text: '原文将保存在本机文件历史，可撤销。',
     temporary: '仅本次服务运行期间可恢复，重启后临时副本失效。',
     oversized: '超过 2 MiB，不会保存副本。操作后无法通过 Chordwork 恢复原件。',
@@ -51,6 +84,15 @@ export function commandFileStatus(command: CommandRecord) {
     return '没有可靠的命令文件记录，请手动核对输出目录。';
   const summary = `执行期间记录了 ${tracking.files} 个文件${tracking.directories ? `、${tracking.directories} 个目录` : ''}的变化。`;
   return tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary;
+}
+
+export function recoveryLabel(entry: RecoveryPreview['entries'][number]) {
+  return {
+    restore: entry.directory ? '重建目录' : '恢复原内容',
+    delete: entry.directory ? '移除新建目录' : '删除新建文件',
+    unchanged: '已处于目标版本',
+    conflict: '有冲突',
+  }[entry.action];
 }
 
 export function changeLabel(change: FileChange) {

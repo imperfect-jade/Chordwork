@@ -113,7 +113,20 @@ export const turnSchema = z.object({
       source: z.string().optional(),
       operation: z.enum(['move', 'copy']).optional(),
       bytes: count,
-      backup: z.enum(['text', 'temporary', 'oversized', 'sensitive']),
+      backup: z.enum(['text', 'temporary', 'oversized', 'sensitive', 'directory']),
+      tree: z
+        .array(
+          z.discriminatedUnion('directory', [
+            z.object({ path: z.string(), directory: z.literal(true) }),
+            z.object({
+              path: z.string(),
+              directory: z.literal(false),
+              bytes: count,
+              backup: z.enum(['text', 'temporary', 'oversized', 'sensitive', 'intermediate']),
+            }),
+          ]),
+        )
+        .optional(),
       earlier: z.enum(['created', 'modified']).optional(),
       newBytes: count.optional(),
     })

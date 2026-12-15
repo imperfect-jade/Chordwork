@@ -77,6 +77,7 @@ export function ApprovalCard({
   const [busy, setBusy] = useState(false);
   const preview = useRef<HTMLDialogElement>(null);
   const file = turn.fileApproval;
+  const detail = file && fileApprovalDetail(file);
   const id = file?.id ?? command?.id;
   async function submit(allow: boolean) {
     if (busy || !online || !id) return;
@@ -89,19 +90,30 @@ export function ApprovalCard({
   }
   return (
     <section className="commandApproval" aria-label={file ? '文件审批' : '命令审批'}>
-      {file ? (
+      {file && detail ? (
         <>
-          <strong role="status">{fileApprovalDetail(file).title}</strong>
+          <strong role="status">{detail.title}</strong>
           <div className="approvalBody">
             <pre className="commandSource" dir="ltr">
               {file.source && `来源 · ${file.source}\n目标 · `}
               {file.path}
             </pre>
             <span className="commandScope">
-              原文件 {file.bytes.toLocaleString()} 字节
+              {detail.summary ?? `原文件 ${file.bytes.toLocaleString()} 字节`}
               {file.newBytes !== undefined && ` → ${file.newBytes.toLocaleString()} 字节`}
             </span>
-            <p className="commandWarning">{fileApprovalDetail(file).warning}</p>
+            <p className="commandWarning">{detail.warning}</p>
+            {!!detail.unavailable?.length && (
+              <p className="commandWarning">无法恢复 · {detail.unavailable.join('、')}</p>
+            )}
+            {detail.rows && (
+              <details>
+                <summary>查看删除清单</summary>
+                <pre className="commandSource" dir="ltr">
+                  {detail.rows.join('\n')}
+                </pre>
+              </details>
+            )}
           </div>
         </>
       ) : (

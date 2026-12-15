@@ -374,6 +374,7 @@ export function prepareFiles(
     version: string | null,
     after: string | null,
     metadata: Partial<NonNullable<FileChange['applied']>> = {},
+    batch?: FileEdit[],
   ) {
     const prior = changes.get(path);
     const initial = prior ? prior.version : (baseline?.version ?? null);
@@ -394,10 +395,9 @@ export function prepareFiles(
           ...metadata,
         },
       });
-    record(
-      [...changes.values()],
-      [{ path, before: baseline?.original ?? null, after: after ?? '' }],
-    );
+    const edit = { path, before: baseline?.original ?? null, after: after ?? '' };
+    if (batch) batch.push(edit);
+    else record([...changes.values()], [edit]);
   }
   if (editable && confirm && capture) {
     workspace.transfer = async (operation, source, destination, signal) => {
@@ -445,6 +445,59 @@ export function prepareFiles(
     };
     workspace.remove = async (path, signal) => {
       signal.throwIfAborted();
+      const tree = project.deletionTree(path);
+      if (tree) {
+        const manifest: NonNullable<NonNullable<Turn['fileApproval']>['tree']> = [];
+        const originals = new Map<string, FileBaseline>();
+        let bytes = 0;
+        for (const dir of tree.directories) {
+          const prior = changes.get(dir.path);
+          if (prior && (!prior.applied?.directory || prior.applied.version !== dir.version))
+            throw new ChatError(409, '本轮目录已变化，请核对');
+          manifest.push({ directory: true, path: dir.path });
+        }
+        for (const child of tree.files) {
+          signal.throwIfAborted();
+          const file = await project.prepareDeletion(child);
+          const previous = verifyBaseline(child, file);
+          originals.set(child, file);
+          bytes += file.bytes;
+          manifest.push({
+            directory: false,
+            path: child,
+            bytes: file.bytes,
+            backup: previous ? 'intermediate' : file.backup,
+          });
+        }
+        await confirm(
+          { path, action: 'delete', bytes, backup: 'directory', tree: manifest },
+          signal,
+        );
+        signal.throwIfAborted();
+        tree.verify();
+        for (const file of originals.values()) file.verify();
+        for (const [child, file] of originals) {
+          if (file.copy && !changes.has(child)) capture(file.version, file.copy);
+        }
+        const edits: FileEdit[] = [];
+        try {
+          for (const [child, file] of originals) {
+            file.remove();
+            publishFile(child, file, null, null, {}, edits);
+          }
+          for (const dir of tree.directories.reverse()) {
+            project.removeEmptyDirectory(dir.path, dir.version);
+            edits.push(directory({ path: dir.path, before: dir.version, after: null }, false));
+          }
+        } catch (error) {
+          if (edits.length)
+            throw new ChatError(409, '目录仅部分删除，已记录完成的项目，请核对历史');
+          throw error;
+        } finally {
+          if (edits.length) record([...changes.values()], edits);
+        }
+        return `Directory removed (${originals.size} files, ${tree.directories.length} directories). See file_history for net changes and missing backups.`;
+      }
       const deletion = await project.prepareDeletion(path);
       const previous = verifyBaseline(path, deletion);
       const { version, bytes, backup, copy } = deletion;

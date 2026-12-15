@@ -40,9 +40,9 @@ function contextStatus(turn: Turn) {
 function fileApprovalSummary(turn: Turn) {
   const file = turn.fileApproval;
   if (!file) return '';
-  const { title, warning } = fileApprovalDetail(file);
+  const { title, warning, summary, rows } = fileApprovalDetail(file);
   return clean(
-    `${title} ${file.source ? `${file.source} → ` : ''}${file.path} · ${file.bytes} 字节\n${warning}\n在另一个终端运行 npm run cli -- file-decision ${turn.chatId} ${turn.id} ${file.id} allow 或 deny`,
+    `${title} ${file.source ? `${file.source} → ` : ''}${file.path} · ${summary ?? `${file.bytes} 字节`}\n${warning}\n${rows ? `${rows.join('\n')}\n` : ''}在另一个终端运行 npm run cli -- file-decision ${turn.chatId} ${turn.id} ${file.id} allow 或 deny`,
   );
 }
 

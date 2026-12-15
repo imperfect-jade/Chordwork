@@ -152,6 +152,9 @@ test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC
       changes.files.map((f) => f.path),
       ['build/result.js'],
     );
+    assert.deepEqual(changes.directories, [
+      { path: 'build', before: null, after: files.directoryVersion('build') },
+    ]);
   } finally {
     if (previous === undefined) delete process.env.CHORDWORK_FIXTURE_MARKER;
     else process.env.CHORDWORK_FIXTURE_MARKER = previous;

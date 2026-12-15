@@ -1,13 +1,12 @@
-import type { ChatClient, FileRecovery, RecoveryPreview, RecoveryTarget } from '@chordwork/client';
+import {
+  type ChatClient,
+  type FileRecovery,
+  type RecoveryPreview,
+  type RecoveryTarget,
+  recoveryLabel,
+} from '@chordwork/client';
 import { useEffect, useRef, useState } from 'react';
 import { explain } from './useChat.js';
-
-const actionLabels = {
-  restore: '恢复原内容',
-  delete: '删除新建文件',
-  unchanged: '已处于目标版本',
-  conflict: '有冲突',
-};
 
 export default function RecoveryDialog({
   client,
@@ -127,11 +126,7 @@ export default function RecoveryDialog({
                   <span>
                     {entry.path}
                     <small>
-                      {entry.directory && entry.action === 'restore'
-                        ? '重建目录'
-                        : entry.directory && entry.action === 'delete'
-                          ? '移除新建目录'
-                          : actionLabels[entry.action]}
+                      {recoveryLabel(entry)}
                       {entry.reason && ` · ${entry.reason}`}
                     </small>
                   </span>

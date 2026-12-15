@@ -375,6 +375,41 @@ export class ProjectFiles {
       return ioError(error);
     }
   }
+  deletionTree(path: string) {
+    requireWritablePath(path);
+    validate(path.split('/')[0] ?? '');
+    if (lstatSync(this.locate(path, 'search')).isFile()) return;
+    // Never use a filtered listing for a destructive operation.
+    const scan = () => {
+      const pending = [path];
+      const directories: { path: string; version: string }[] = [];
+      const files: string[] = [];
+      for (const current of pending) {
+        if (current.length > 4096 || /[\p{Cf}\p{Zl}\p{Zp}]/u.test(current))
+          throw new ChatError(400, '目录内存在无法在审批中完整显示的路径');
+        const full = this.locate(current, 'search');
+        if (lstatSync(full).isFile()) files.push(current);
+        else {
+          directories.push({ path: current, version: this.directoryVersion(current) });
+          for (const child of readdirSync(full).sort()) pending.push(`${current}/${child}`);
+        }
+      }
+      return { files, directories };
+    };
+    try {
+      const snapshot = scan();
+      return {
+        ...snapshot,
+        verify: () => {
+          if (JSON.stringify(snapshot) !== JSON.stringify(scan()))
+            throw new ChatError(409, '目录清单已变化，请重新确认');
+        },
+      };
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+
   async prepareTransfer(source: string, destination: string, move: boolean) {
     requireWritablePath(destination);
     if (source === destination) throw new ChatError(409, '来源与目标相同');
@@ -639,6 +674,17 @@ export class ProjectFiles {
     }
   }
 
+  removeEmptyDirectory(path: string, version: string) {
+    try {
+      this.verifyDirectoryRemoval(path, version, new Set());
+      const full = this.locate(path, 'directory');
+      rmdirSync(full);
+      noteFileWrite(full);
+    } catch (error) {
+      ioError(error);
+    }
+  }
+
   undoDirectory(path: string, version: string | null, expected: string) {
     try {
       if (version === null) {
@@ -647,10 +693,7 @@ export class ProjectFiles {
         mkdirSync(full, { mode: 0o700 });
         noteFileWrite(full);
       } else {
-        this.verifyDirectoryRemoval(path, version, new Set());
-        const full = this.locate(path, 'directory');
-        rmdirSync(full);
-        noteFileWrite(full);
+        this.removeEmptyDirectory(path, version);
       }
     } catch (error) {
       ioError(error);

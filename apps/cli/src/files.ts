@@ -1,4 +1,10 @@
-import { type ChatClient, changeLabel, type RecoveryTarget, type Turn } from '@chordwork/client';
+import {
+  type ChatClient,
+  changeLabel,
+  type RecoveryTarget,
+  recoveryLabel,
+  type Turn,
+} from '@chordwork/client';
 import { getProject } from './projects.js';
 
 export const fileUsage = `  files list <项目ID> [目录] | files read <项目ID> <路径>
@@ -78,7 +84,7 @@ export async function fileCommand(
       return output(
         result,
         [
-          `已处理 ${result.completed.length} 个文件`,
+          `已处理 ${result.completed.length} 项`,
           ...result.completed,
           ...(result.error ? [result.error] : []),
           ...result.pending.map((entry) => `待核对 · ${entry}`),
@@ -86,12 +92,6 @@ export async function fileCommand(
       );
     }
     const preview = await client.previewRecovery(target);
-    const labels = {
-      restore: '恢复原内容',
-      delete: '删除新建文件',
-      unchanged: '已处于目标版本',
-      conflict: '有冲突',
-    };
     return output(
       preview,
       [
@@ -99,7 +99,7 @@ export async function fileCommand(
         ...(preview.entries.length ? [] : ['所选范围没有待恢复的文件']),
         ...preview.entries.map(
           (entry) =>
-            `${labels[entry.action]} · ${entry.path}${entry.reason ? ` · ${entry.reason}` : ''}`,
+            `${recoveryLabel(entry)} · ${entry.path}${entry.reason ? ` · ${entry.reason}` : ''}`,
         ),
         ...(preview.confirmation
           ? [`确认恢复请在同一命令追加 --confirm ${preview.confirmation}`]
@@ -222,7 +222,7 @@ export function fileSummary(turn: Turn) {
     ) ?? []),
     ...(turn.recoveries?.map((recovery) =>
       [
-        `${recovery.mode === 'turn' ? '撤销本轮' : '恢复历史检查点'} · 已处理 ${recovery.completed.length} 个文件`,
+        `${recovery.mode === 'turn' ? '撤销本轮' : '恢复历史检查点'} · 已处理 ${recovery.completed.length} 项`,
         ...recovery.completed,
         ...recovery.pending.map((path) => `待核对 · ${path}`),
         ...(recovery.error ? [recovery.error] : []),

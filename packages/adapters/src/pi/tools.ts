@@ -302,9 +302,9 @@ export function workspaceTools(
       tools.push(
         defineTool({
           name: 'delete',
-          label: '删除文件',
+          label: '删除文件或目录',
           description:
-            'Delete one existing regular file in the project after the user confirms. No directories. Files over 2 MiB have no backup. Never retry a denied deletion.',
+            'Delete one existing file or directory (including all descendants) after the user confirms the exact scope. Files over 2 MiB have no backup. Never retry a denied deletion.',
           parameters: Type.Object({ path: filePath }, { additionalProperties: false }),
           executionMode: 'sequential',
           execute: (id, { path }, signal) =>

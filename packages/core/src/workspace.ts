@@ -40,13 +40,21 @@ export interface SearchTarget {
 export interface FileBaseline {
   version: string;
   bytes: number;
-  backup: NonNullable<Turn['fileApproval']>['backup'];
+  backup: Exclude<NonNullable<Turn['fileApproval']>['backup'], 'directory'>;
   original: string | null;
   copy?: Uint8Array;
   verify(): void;
   remove(): void;
 }
 export interface ProjectSource {
+  deletionTree(path: string):
+    | {
+        files: string[];
+        directories: { path: string; version: string }[];
+        verify(): void;
+      }
+    | undefined;
+  removeEmptyDirectory(path: string, version: string): void;
   ensureDirectory(path: string, created: (change: DirectoryChange) => void): void;
   prepareDeletion(path: string): Promise<FileBaseline>;
   prepareTransfer(

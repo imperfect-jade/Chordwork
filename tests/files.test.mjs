@@ -540,6 +540,73 @@ test('T208 moves restore large files from an unchanged destination and stale tra
   assert.equal(existsSync(join(dir, 'new')), false);
 });
 
+test('T209 deleting a tree requires one complete approval and restores selected nested items', async (t) => {
+  const steps = [
+    { tool: 'delete', args: { path: 'src/tree' } },
+    { tool: 'file_history', args: {} },
+    { parts: ['done'] },
+  ];
+  const { web, cli, dir, requests, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const tree = join(dir, 'tree');
+  mkdirSync(join(tree, 'd/empty'), { recursive: true });
+  const binary = Buffer.from([255, 0, 65]);
+  writeFileSync(join(tree, 'd/file'), 'hello');
+  writeFileSync(join(tree, 'd/bin'), binary);
+  writeFileSync(join(tree, 'large'), Buffer.alloc(2097153));
+  let count = 0;
+  const turn = await runTurn(web, input, (r) => {
+    count++;
+    assert.equal(r.path, 'src/tree');
+    assert.equal(r.bytes, 2097161);
+    assert.equal(r.tree.filter((e) => !e.directory).length, 3);
+    assert.equal(r.tree.find((e) => e.backup === 'oversized').path, 'src/tree/large');
+    assert.match(fileApprovalDetail(r).warning, /1 .*无法恢复/);
+    assert.ok(existsSync(join(tree, 'd/file')));
+    return true;
+  });
+  assert.equal(count, 1);
+  assert.equal(existsSync(tree), false);
+  assert.equal(turn.changes.length, 6);
+  assert.match(requests[2].body.messages.at(-1).content, /"recordedDirectories":3/);
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  assert.equal((await web.previewRecovery(target)).confirmation, null);
+  target.paths = turn.changes.map((c) => c.path).filter((p) => !p.endsWith('/large'));
+  const preview = await cli.previewRecovery(target);
+  assert.ok(preview.confirmation, JSON.stringify(preview.entries));
+  assert.equal((await web.applyRecovery(target, preview.confirmation)).state, 'completed');
+  assert.deepEqual(readFileSync(join(tree, 'd/bin')), binary);
+  assert.equal(readFileSync(join(tree, 'd/file'), 'utf8'), 'hello');
+  assert.ok(existsSync(join(tree, 'd/empty')));
+  assert.ok(!existsSync(join(tree, 'large')));
+});
+
+test('T210 directory approval rejects changed trees, skipped links and denial without deleting children', async (t) => {
+  const paths = ['src/change', 'src/deny', 'src/link', 'src/empty'];
+  const steps = paths.map((path) => ({ tool: 'delete', args: { path } }));
+  steps.push({ parts: ['done'] });
+  const { web, dir, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  for (const p of paths) mkdirSync(join(dir, p.slice(4)));
+  writeFileSync(join(dir, 'change/a'), 'old');
+  writeFileSync(join(dir, 'deny/a'), 'old');
+  symlinkSync(join(dir, 'deny'), join(dir, 'link/junction'), 'junction');
+  const approvals = [];
+  const turn = await runTurn(web, input, (r) => {
+    approvals.push(r.path);
+    if (r.path === paths[0]) writeFileSync(join(dir, 'change/z'), 'user');
+    return r.path !== paths[1];
+  });
+  assert.deepEqual(approvals, [paths[0], paths[1], paths[3]]);
+  assert.deepEqual(
+    turn.tools.map((t) => t.state),
+    ['conflict', 'denied', 'denied', 'completed'],
+  );
+  assert.equal(readFileSync(join(dir, 'change/a'), 'utf8'), 'old');
+  assert.equal(readFileSync(join(dir, 'deny/a'), 'utf8'), 'old');
+  assert.ok(!existsSync(join(dir, 'empty')));
+  await web.undoFile(turn.id, 'src/empty', null);
+  assert.ok(existsSync(join(dir, 'empty')));
+});
+
 test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
   const path = 'src/version.txt';
   const steps = [

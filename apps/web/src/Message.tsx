@@ -12,7 +12,7 @@ const actions = {
   read: '读取',
   edit: '修改文件',
   write: '写入文件',
-  delete: '删除文件',
+  delete: '删除',
   mkdir: '创建目录',
   move: '移动文件',
   copy: '复制文件',
