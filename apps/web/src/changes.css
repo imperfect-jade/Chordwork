@@ -1,0 +1,389 @@
+.lineCounts {
+  display: inline-flex;
+  gap: 5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  white-space: nowrap;
+}
+.changeState {
+  color: var(--muted);
+  font-size: 12px;
+}
+.changePill,
+.reviewScope {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: #f4f4f6;
+  border: 1px solid #e8e8ec;
+  border-radius: 18px;
+  padding: 5px 11px;
+}
+.changePill {
+  margin: 0 0 8px 3px;
+  color: #545662;
+}
+.changePill:hover {
+  background: #ececf0;
+}
+.changeCard {
+  margin: 14px 0 10px;
+  border: 1px solid #e1e2e7;
+  border-radius: 12px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.5;
+  container-type: inline-size;
+}
+.changeCard button {
+  margin: 0;
+  color: inherit;
+  gap: 5px;
+  padding: 5px 8px;
+}
+.changeCard svg,
+.reviewTree svg,
+.diffToggle svg {
+  width: 15px;
+  height: 15px;
+}
+.changeHead {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  gap: 8px;
+  background: #f8f8fa;
+  border-bottom: 1px solid var(--line);
+}
+.changeTitle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 7px;
+  margin-right: auto;
+  min-width: 0;
+}
+.changeTitle strong {
+  width: 100%;
+  font-weight: 600;
+  font-size: 15px;
+}
+.changeHead button {
+  flex: none;
+  font-size: 13px;
+  font-weight: 550;
+}
+.changeMark {
+  display: grid;
+  place-items: center;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  width: 39px;
+  height: 39px;
+  flex: none;
+  color: #555968;
+  margin-right: 2px;
+}
+.changeMark svg {
+  width: 19px;
+  height: 19px;
+}
+.viewChanges {
+  border: 1px solid #dbdce2;
+  background: white;
+  box-shadow: 0 1px 2px #22233206;
+}
+.changeCard :is(.changeLink, .moreChanges) {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 0;
+  padding: 7px 12px;
+  min-height: 36px;
+}
+:where(.changeLink, .reviewTree) .changePath {
+  flex: 1;
+}
+.changePath {
+  min-width: 0;
+  display: flex;
+}
+.changePath > span,
+.changePath b,
+.treeName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changePath > span {
+  color: #757784;
+  flex: 0 4 auto;
+}
+.changePath b {
+  font-weight: 500;
+  flex: 0 1 auto;
+}
+.moreChanges {
+  font-weight: 550;
+  border-top: 1px solid var(--line);
+}
+@container (max-width: 410px) {
+  .changeMark {
+    display: none;
+  }
+  .changeHead {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 9px;
+  }
+  .changeTitle strong {
+    font-size: 14px;
+  }
+}
+@container (max-width: 290px) {
+  .changeTitle {
+    width: 100%;
+  }
+  .changeTitle strong {
+    width: auto;
+  }
+}
+.changePanel {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  overflow: hidden;
+}
+.reviewBar,
+.reviewBody,
+.reviewTools,
+.treeSearch,
+.treeSearch label,
+.reviewScope label {
+  display: flex;
+  align-items: center;
+}
+.scopeAmount {
+  font-size: 12px;
+  color: #5d606b;
+}
+@container (max-width: 400px) {
+  .scopeAmount {
+    display: none;
+  }
+}
+.reviewBar {
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 9px 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.reviewScope {
+  padding: 4px 9px;
+  border: 0;
+}
+.reviewScope label {
+  position: relative;
+  gap: 4px;
+  font-weight: 600;
+}
+.reviewScope svg {
+  width: 13px;
+}
+.reviewScope select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.reviewScope:focus-within {
+  outline: 2px solid var(--accent);
+}
+.reviewTools button,
+.treeSearch button {
+  padding: 6px;
+  color: #656878;
+}
+.reviewTools button[aria-pressed="true"] {
+  background: var(--pale);
+  color: var(--accent);
+}
+.reviewTools button:where(:last-child) {
+  margin-left: 4px;
+}
+.reviewBody {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+.reviewList {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+}
+.diffRow {
+  border-bottom: 1px solid var(--line);
+}
+.diffToggle {
+  width: 100%;
+  padding: 10px 13px;
+  gap: 7px;
+  min-height: 42px;
+  border-radius: 0;
+  text-align: left;
+  justify-content: flex-start;
+}
+.diffToggle > :last-child {
+  margin-left: auto;
+}
+.diffToggle > svg,
+.reviewTree svg {
+  color: var(--muted);
+}
+.diffToggle[aria-expanded="true"] {
+  background: #f8f8fa;
+}
+.diffToggle[aria-expanded="true"] b {
+  font-weight: 600;
+}
+.recordedDiff p,
+.recordedDiff .error {
+  margin: 6px 14px;
+  font-size: 12px;
+}
+.recordedDiff .filePatch {
+  max-height: 60dvh;
+  line-height: 1.6;
+  font-size: 12px;
+}
+.recordedDiff .fileBottom {
+  padding: 8px 12px;
+  color: var(--muted);
+}
+.recordedDiff .fileBottom span,
+.recordedDiff .fileBottom .linkButton {
+  font-size: 12px;
+}
+.recordedDiff :where(.fileBottom) button {
+  flex: none;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.reviewTree {
+  width: clamp(214px, 33%, 288px);
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  background: #fcfcfd;
+  padding-bottom: 16px;
+}
+.reviewList[hidden] + .reviewTree {
+  width: 100%;
+  border: 0;
+}
+.treeSearch {
+  position: sticky;
+  top: 0;
+  background: #fcfcfd;
+  padding: 8px 6px 6px 8px;
+  z-index: 1;
+  gap: 3px;
+}
+.treeSearch label {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 9px;
+  gap: 4px;
+  border-radius: 16px;
+  border: 1px solid #dbdce2;
+  background: white;
+}
+.treeSearch input {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  outline: 0;
+}
+.treeSearch label:focus-within {
+  border-color: var(--accent);
+}
+.treeSection {
+  padding: 1px 5px 7px;
+}
+.treeSection + .treeSection {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.treeSection details {
+  padding-left: 11px;
+}
+.treeSection button,
+.treeSection summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  justify-content: flex-start;
+  cursor: pointer;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 4px;
+  border-radius: 6px;
+}
+.treeSection button {
+  padding-left: 16px;
+}
+.treeSection > summary {
+  font-weight: 600;
+}
+.treeSection summary svg {
+  width: 13px;
+  height: 13px;
+}
+.reviewTree details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.treeSection summary:hover,
+.treeSection button[aria-current="true"] {
+  background: #eeeef2;
+}
+.treeName {
+  flex: 1;
+}
+.treeSection .lineCounts {
+  gap: 3px;
+}
+.treeStatus {
+  font-size: 10px;
+  color: #2464ad;
+  flex: none;
+}
+.treeSection p {
+  padding: 4px 15px;
+  color: var(--muted);
+}
+.reviewBody .tsFile {
+  color: #1776b7;
+}
+.reviewBody .jsFile {
+  color: #a2730b;
+}
+:is(.changeCard, .reviewBody) button:focus-visible {
+  outline-offset: -2px;
+}
+.lineCounts span:first-child,
+.treeStatus:is([data-kind="新增"], [data-kind="移入"], [data-kind="复制"]) {
+  color: #06834f;
+}
+.lineCounts span:last-child,
+.treeStatus:is([data-kind="删除"], [data-kind="移出"]) {
+  color: #c53735;
+}

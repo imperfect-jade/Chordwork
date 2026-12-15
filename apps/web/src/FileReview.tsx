@@ -39,16 +39,10 @@ function firstDifference(a: string, b: string) {
   return line;
 }
 
-export default function FileReview(props: Props) {
+export function LegacyFileReview(
+  props: Omit<Props, 'change'> & { change: Extract<FileChange, { text: string }> },
+) {
   const { change } = props;
-  if (change.applied)
-    return (
-      <Diff
-        key={`${change.applied.turnId}:${change.applied.version}:${change.path}`}
-        {...props}
-        turnId={change.applied.turnId}
-      />
-    );
   if (props.historical)
     return (
       <aside className="details fileReview" aria-label="历史文件建议">
@@ -63,16 +57,21 @@ export default function FileReview(props: Props) {
   return <LegacyReview {...props} change={change} />;
 }
 
-function Diff({
+export function Diff({
   client,
   change,
   turnId,
-  back,
-  close,
   bindingVersion,
   historical,
-}: Props & { turnId: string }) {
+  canUndo,
+}: Pick<Props, 'client' | 'change' | 'bindingVersion' | 'historical'> & {
+  turnId: string;
+  canUndo: boolean;
+}) {
   const [patch, setPatch] = useState<string>();
+  const [full, showFull] = useState(false);
+  const hunk = patch?.indexOf('\n@@ ') ?? -1;
+  const visible = !full && hunk >= 0 ? patch?.slice(hunk + 1) : patch;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [justUndone, setUndone] = useState(false);
@@ -108,14 +107,7 @@ function Diff({
     }
   }
   return (
-    <aside className="details fileReview" aria-label="文件差异">
-      <ReviewHeading title="文件差异" back={back} close={close} />
-      <div className="comparePath">
-        <strong>{change.path}</strong>
-        <small>
-          {change.applied?.version === null ? '删除' : change.version === null ? '新增' : '修改'}
-        </small>
-      </div>
+    <div className="recordedDiff">
       {change.applied?.source && (
         <p>
           {change.applied.operation === 'move' ? '移动自' : '复制自'} · {change.applied.source}
@@ -128,24 +120,30 @@ function Diff({
           {error}
         </div>
       )}
+      {patch === undefined && !error && <p role="status">正在加载差异…</p>}
       <pre className="filePatch">
-        {patch?.split('\n').map((line, i) => (
-          <span
-            key={String(i) + line.slice(0, 8)}
-            className={
-              line.startsWith('+')
-                ? 'added'
-                : line.startsWith('-')
-                  ? 'removed'
-                  : line.startsWith('@@')
-                    ? 'hunk'
-                    : ''
-            }
-          >
-            {line}
-            {'\n'}
-          </span>
-        ))}
+        {visible
+          ?.replace(/\n$/, '')
+          .split('\n')
+          .map((line, i) => (
+            <span
+              key={String(i) + line.slice(0, 8)}
+              className={
+                full
+                  ? ''
+                  : line.startsWith('+')
+                    ? 'added'
+                    : line.startsWith('-')
+                      ? 'removed'
+                      : line.startsWith('@@')
+                        ? 'hunk'
+                        : ''
+              }
+            >
+              {line}
+              {'\n'}
+            </span>
+          ))}
       </pre>
       <div className="fileBottom">
         <span role="status">
@@ -155,12 +153,22 @@ function Diff({
               ? '原件不可恢复'
               : historical
                 ? '此前的工作文件夹'
-                : '本轮写入记录 · 撤销前将核对磁盘版本'}
+                : '撤销前将核对磁盘版本'}
         </span>
+        {hunk >= 0 && (
+          <button
+            type="button"
+            className="linkButton"
+            aria-pressed={full}
+            onClick={() => showFull(!full)}
+          >
+            {full ? '仅看差异' : '完整补丁'}
+          </button>
+        )}
         <button
           type="button"
           className="outline"
-          disabled={patch === undefined || busy || undone || historical || unavailable}
+          disabled={!canUndo || patch === undefined || busy || undone || historical || unavailable}
           onClick={undo}
         >
           {change.applied?.version === null
@@ -172,7 +180,7 @@ function Diff({
               : '撤销本次修改'}
         </button>
       </div>
-    </aside>
+    </div>
   );
 }
 

@@ -220,33 +220,6 @@
   flex: none;
   margin-left: auto;
 }
-.changeStrip {
-  display: flex;
-  padding: 4px 3px;
-  align-items: center;
-  color: var(--muted);
-  font-size: 12px;
-  gap: 6px;
-}
-.changeStrip button {
-  min-width: 0;
-  padding: 4px;
-  color: var(--accent);
-  gap: 4px;
-}
-.changeStrip span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.markdown .reviewFile {
-  background: var(--pale);
-  color: #574cb4;
-  max-width: 100%;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
 .fileTrace {
   margin-bottom: 10px;
   overflow-wrap: anywhere;
@@ -392,13 +365,6 @@
 .fileTrace div {
   white-space: pre-wrap;
   padding: 2px 12px;
-}
-.markdown .reviewFile {
-  margin-bottom: 7px;
-  text-align: left;
-}
-.markdown .reviewFile:hover {
-  background: #e2defa;
 }
 @media (max-width: 760px) {
   .sheet.fileDialog {

@@ -1,9 +1,10 @@
-import { changeLabel, type RecoveryTarget, type Turn } from '@chordwork/client';
-import { Check, Copy, FileDiff } from 'lucide-react';
+import type { RecoveryTarget, Turn } from '@chordwork/client';
+import { Check, Copy } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
+import { ChangeCard, type Review } from './Changes.js';
 import { CommandHistory } from './Commands.js';
 
 const actions = {
@@ -58,7 +59,7 @@ const Message = memo(function Message({
   canCheckpoint,
 }: {
   turn: Turn;
-  review: (turnId: string, path: string) => void;
+  review: Review;
   openRecovery: ((target: RecoveryTarget) => void) | undefined;
   canCheckpoint: boolean;
 }) {
@@ -127,35 +128,16 @@ const Message = memo(function Message({
             {turn.answer}
           </Markdown>
           <CommandHistory commands={turn.commands ?? []} />
-          {turn.changes?.map((change) => (
-            <div key={change.path}>
-              <button
-                type="button"
-                className="reviewFile"
-                onClick={() => review(turn.id, change.path)}
-              >
-                <FileDiff />
-                {change.applied?.undone
-                  ? '已撤销 · 查看差异'
-                  : change.applied
-                    ? `${changeLabel(change)} · 查看差异`
-                    : change.version === null
-                      ? '查看新建建议'
-                      : '查看修改建议'}{' '}
-                · {change.path}
-              </button>
-            </div>
-          ))}
-          {openRecovery &&
-            turn.changes?.some((change) => change.applied && !change.applied.undone) && (
-              <button
-                type="button"
-                className="linkButton"
-                onClick={() => openRecovery({ chatId: turn.chatId, turnId: turn.id, mode: 'turn' })}
-              >
-                撤销本轮
-              </button>
-            )}
+          {!!turn.changes?.length && (
+            <ChangeCard
+              turn={turn}
+              review={review}
+              undo={
+                openRecovery &&
+                (() => openRecovery({ chatId: turn.chatId, turnId: turn.id, mode: 'turn' }))
+              }
+            />
+          )}
           {turn.recoveries?.map((recovery) => (
             <details className="fileTrace" key={recovery.id}>
               <summary>

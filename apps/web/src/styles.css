@@ -541,31 +541,6 @@ small,
   padding: 12px 15px;
   border-bottom: 1px solid var(--line);
 }
-.panelChanges {
-  list-style: none;
-  padding: 9px;
-  margin: 0;
-}
-.panelChanges button {
-  width: 100%;
-  padding: 10px 8px;
-  justify-content: flex-start;
-  text-align: left;
-  min-width: 0;
-}
-.panelChanges svg {
-  color: var(--accent);
-}
-.panelChanges button span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.panelChanges button small {
-  flex: none;
-}
 .panelLoading,
 .panelEmpty,
 .workflowStatus {

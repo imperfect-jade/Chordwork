@@ -1,21 +1,26 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 const minWidth = 300;
-const maxWidth = 800;
+const maxWidth = 1080;
 const dockedAt = 1000;
 const widthKey = 'rightPanelWidth';
 
 export default function RightPanel({ children, nav }: { children: ReactNode; nav: boolean }) {
   const [preferredWidth, setPreferredWidth] = useState(() => {
     const stored = Number(localStorage.getItem(widthKey));
-    return stored >= minWidth && stored <= maxWidth ? stored : 388;
+    return stored >= minWidth && stored <= maxWidth
+      ? stored
+      : Math.min(720, Math.round(window.innerWidth * 0.46));
   });
   const [viewport, setViewport] = useState(window.innerWidth);
   const [dragWidth, setDragWidth] = useState<number>();
   const drag = useRef<AbortController>(null);
-  const maximum = Math.min(maxWidth, Math.max(minWidth, viewport - (nav ? 264 : 0) - 360));
+  const maximum =
+    viewport <= dockedAt
+      ? viewport
+      : Math.min(maxWidth, Math.max(minWidth, viewport - (nav ? 264 : 0) - 390));
   const clamp = (width: number) => Math.round(Math.max(minWidth, Math.min(maximum, width)));
-  const width = clamp(dragWidth ?? preferredWidth);
+  const width = viewport <= 760 ? viewport : clamp(dragWidth ?? preferredWidth);
 
   useEffect(() => {
     function resized() {

@@ -17,14 +17,16 @@ import { explain } from './useChat.js';
 interface Props {
   client: ChatClient;
   project: Project;
+  initialPath?: string | undefined;
   close: () => void;
 }
 
-export default function Files({ client, project, close }: Props) {
+export default function Files({ client, project, initialPath, close }: Props) {
   const { id, bindingVersion } = project;
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const [folder, setFolder] = useState('');
+  const initialFolder = initialPath?.split('/').slice(0, -1).join('/') ?? '';
+  const [folder, setFolder] = useState(initialFolder);
   const [listing, setListing] = useState<Listing>();
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'path' | 'text'>('path');
@@ -53,11 +55,18 @@ export default function Files({ client, project, close }: Props) {
   useEffect(() => {
     dialog.current?.showModal();
     void client
-      .listFiles(id, '', bindingVersion)
-      .then(setListing)
+      .listFiles(id, initialFolder, bindingVersion)
+      .then(async (next) => {
+        setListing(next);
+        if (initialPath) {
+          const current = await client.readFile(id, initialPath, bindingVersion);
+          setFile(current);
+          setDraft(current.text);
+        }
+      })
       .catch((e) => setError(explain(e)))
       .finally(() => setBusy(false));
-  }, [client, id, bindingVersion]);
+  }, [client, id, bindingVersion, initialFolder, initialPath]);
 
   useEffect(() => {
     if (!dirty) return;

@@ -1,10 +1,4 @@
-import {
-  ChatClient,
-  changeLabel,
-  type FileChange,
-  type Project,
-  type RecoveryTarget,
-} from '@chordwork/client';
+import { ChatClient, type Project, type RecoveryTarget } from '@chordwork/client';
 import {
   ArrowUp,
   ChevronDown,
@@ -25,6 +19,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
+import { ChangePill } from './Changes.js';
 import { ApprovalCard } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
 import PermissionSelect from './PermissionSelect.js';
@@ -39,7 +34,7 @@ const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
 const Files = lazy(() => import('./Files.js'));
-const FileReview = lazy(() => import('./FileReview.js'));
+const ChangePanel = lazy(() => import('./ChangePanel.js'));
 const RecoveryDialog = lazy(() => import('./RecoveryDialog.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
 if (initial) window.history.replaceState(null, '', location.pathname);
@@ -89,12 +84,12 @@ const ideas = [
   { icon: FileText, title: '润色文字', text: '请保留原意，让下面这段文字更清晰自然。\n\n' },
 ];
 
-type SelectedChange = { turnId: string; path: string };
+type SelectedChange = { turnId: string; path?: string | undefined };
 
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
   const [action, setAction] = useState<ProjectAction>();
-  const [fileView, viewFiles] = useState<Project>();
+  const [fileView, viewFiles] = useState<{ project: Project; path?: string }>();
   const { project } = c;
   const discussion = c.chat?.workflow;
   const [models, setModels] = useState<'pick' | 'api'>();
@@ -102,7 +97,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState<boolean | SelectedChange>(false);
   const reviewFile = useCallback(
-    (turnId: string, path: string) => setDetails({ turnId, path }),
+    (turnId: string, path?: string) => setDetails({ turnId, path }),
     [],
   );
   const [projectSettings, setProjectSettings] = useState(false);
@@ -112,28 +107,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const moveInFlight = useRef(false);
   const pendingCommand = c.running?.commands?.find((cmd) => cmd.state === 'waiting');
   const latestTurn = c.turns.at(-1);
-  const changes = latestTurn?.changes;
-  const panelChanges = new Map<string, { turnId: string; change: FileChange }>();
-  if (details && project) {
-    for (const turn of c.turns) {
-      if ((turn.bindingVersion ?? 0) < project.fileHistoryFrom) continue;
-      for (const change of turn.changes ?? []) {
-        panelChanges.delete(change.path);
-        panelChanges.set(change.path, { turnId: turn.id, change });
-      }
-    }
-  }
   const latestRestorable = c.turns.findLastIndex(
     (turn) =>
       (turn.bindingVersion ?? 0) >= (project?.fileHistoryFrom ?? 0) &&
       turn.changes?.some((change) => change.applied && !change.applied.undone),
   );
-  const reviewedTurn =
-    typeof details === 'object' ? c.turns.find((turn) => turn.id === details.turnId) : undefined;
-  const reviewedChange =
-    typeof details === 'object'
-      ? reviewedTurn?.changes?.find((change) => change.path === details.path)
-      : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -310,7 +288,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 aria-label="项目文件"
                 title="项目文件"
                 disabled={project.status !== 'ready' || !inputReady}
-                onClick={() => viewFiles(project)}
+                onClick={() => viewFiles({ project })}
               >
                 <FolderTree />
                 <span>项目文件</span>
@@ -415,29 +393,10 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {!pendingCommand &&
             !c.running?.fileApproval &&
             latestTurn &&
-            changes &&
-            changes.length > 0 && (
-              <div className="changeStrip">
-                <span>
-                  {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
-                </span>
-                {changes.slice(0, 2).map((change) => (
-                  <button
-                    type="button"
-                    title={change.path}
-                    key={change.path}
-                    onClick={() => setDetails({ turnId: latestTurn.id, path: change.path })}
-                  >
-                    <FileText />
-                    <span>{change.path}</span>
-                  </button>
-                ))}
-                {changes.length > 2 && (
-                  <button type="button" className="linkButton" onClick={() => setDetails(true)}>
-                    查看全部
-                  </button>
-                )}
-              </div>
+            !!latestTurn.changes?.length &&
+            project &&
+            (latestTurn.bindingVersion ?? 0) >= project.fileHistoryFrom && (
+              <ChangePill turn={latestTurn} review={reviewFile} />
             )}
           {c.notice && !projectSettings && (
             <p role="alert" className="error">
@@ -576,7 +535,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       </main>
       {project && details && (
         <RightPanel nav={nav}>
-          {reviewedChange && reviewedTurn ? (
+          {!discussion ? (
             <Suspense
               fallback={
                 <span className="panelLoading" role="status">
@@ -584,21 +543,22 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 </span>
               }
             >
-              <FileReview
-                key={reviewedTurn.id + reviewedChange.path}
-                projectId={project.id}
-                bindingVersion={project.bindingVersion}
-                historical={(reviewedTurn?.bindingVersion ?? 0) < project.fileHistoryFrom}
+              <ChangePanel
+                key={`${project.id}:${project.bindingVersion}`}
                 client={client}
-                change={reviewedChange}
-                back={() => setDetails(true)}
+                project={project}
+                turns={c.turns}
+                selected={typeof details === 'object' ? details : undefined}
+                review={reviewFile}
+                canUndo={c.online && !c.running && project.status === 'ready'}
+                openFile={(path) => viewFiles({ project, path })}
                 close={() => setDetails(false)}
               />
             </Suspense>
           ) : (
             <aside className="details panelOverview" aria-label="工作区详情">
               <div className="row panelTop">
-                <h2>{discussion ? '工作流' : '文件变更'}</h2>
+                <h2>工作流</h2>
                 <button
                   type="button"
                   className="icon"
@@ -608,32 +568,10 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   <X />
                 </button>
               </div>
-              {discussion ? (
-                <div className="workflowStatus">
-                  <strong>{c.chat?.title}</strong>
-                  <small>需求讨论 · 尚未派发</small>
-                </div>
-              ) : panelChanges.size ? (
-                <ul className="panelChanges">
-                  {Array.from(panelChanges.values())
-                    .reverse()
-                    .map(({ turnId, change }) => (
-                      <li key={change.path}>
-                        <button
-                          type="button"
-                          title={change.path}
-                          onClick={() => setDetails({ turnId, path: change.path })}
-                        >
-                          <FileText />
-                          <span>{change.path}</span>
-                          <small>{changeLabel(change)}</small>
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              ) : (
-                <p className="panelEmpty">本对话暂无文件变更</p>
-              )}
+              <div className="workflowStatus">
+                <strong>{c.chat?.title}</strong>
+                <small>需求讨论 · 尚未派发</small>
+              </div>
             </aside>
           )}
         </RightPanel>
@@ -655,9 +593,14 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           setLimit={c.setLimit}
         />
       )}
-      {project?.id === fileView?.id && fileView && (
+      {project?.id === fileView?.project.id && fileView && (
         <Suspense fallback={<span role="status">正在打开文件…</span>}>
-          <Files client={client} project={fileView} close={() => viewFiles(undefined)} />
+          <Files
+            client={client}
+            project={fileView.project}
+            initialPath={fileView.path}
+            close={() => viewFiles(undefined)}
+          />
         </Suspense>
       )}
       {action && (
