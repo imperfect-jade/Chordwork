@@ -2,11 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
-  generateUnifiedPatch,
   inspectHost,
   localFolders,
   ProjectFiles,
   projectAccess,
+  recordedPatch,
   type systemCredentials,
 } from '@chordwork/adapters';
 import {
@@ -197,7 +197,14 @@ export class ChatApi {
         const edit = this.store.edit(ref.turnId, ref.path);
         if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
         if (path === '/v1/files/diff')
-          return reply(res, generateUnifiedPatch(ref.path, edit.before ?? '', edit.after));
+          return reply(
+            res,
+            recordedPatch(
+              ref.path,
+              edit.before,
+              change.applied.version === null ? null : edit.after,
+            ),
+          );
         this.recovery.undo(turn.chatId, turn.id, ref.path, ref.version, ref.bindingVersion);
         this.broadcast({
           type: 'edit-undone',

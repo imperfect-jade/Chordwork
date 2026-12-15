@@ -98,7 +98,9 @@ Pi 1.10.0 的 grep Operations 只支持目录判断，无法替换进程启动�
 
 #### 主动查询
 
-沿用 [Codex 按轮汇总统一差异的设计](https://learn.chatgpt.com/docs/app-server)。Pi 1.10.0 提供 `generateUnifiedPatch` 和 `truncateHead`，没有 Chordwork 的会话和文件历史来源。使用 Pi 自定义工具接入与 Web、CLI 相同的 SQLite 前后版本。查询不执行命令、不创建仓库、不访问当前文件正文，也不授予编辑所需的已读范围。
+沿用 [Codex 按轮汇总统一差异的设计](https://learn.chatgpt.com/docs/app-server)。使用 Pi 自定义工具接入与 Web、CLI 相同的 SQLite 前后版本。查询不执行命令、不创建仓库、不访问当前文件正文，也不授予编辑所需的已读范围。
+
+三端共用 [recordedPatch](../../packages/adapters/src/patch.ts)。Pi 1.10.0 的 `generateUnifiedPatch` 强制两侧同名，无法表示缺失侧。直接复用它依赖的 jsdiff 8.0.4 `createTwoFilesPatch`，按 [Codex 补丁格式](https://github.com/openai/codex/blob/c618b1008b55b01f44ffd6f6e836641906725ac6/codex-rs/core/src/turn_diff_tracker.rs#L379-L433) 生成 `diff --git`、`index`、前后路径与三行上下文。新增和删除标明普通文件模式 100644，缺失侧使用 `/dev/null` 和全零对象 ID。已有空文件保留真实路径和空文本对象 ID。Git blob SHA-1 仅用于补丁展示，恢复仍检查原有 SHA-256 版本。分页使用 Pi 的 `truncateHead`。
 
 | 调用 | 返回内容 |
 | --- | --- |

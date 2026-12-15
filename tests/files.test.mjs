@@ -18,7 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ProjectFiles, windowsForegroundAvailable } from '@chordwork/adapters';
+import { ProjectFiles, recordedPatch, windowsForegroundAvailable } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -623,6 +623,36 @@ function fileHistory(request) {
   return context && JSON.parse(messageText(context).slice(prefix.length));
 }
 
+test('T193 Git headers distinguish empty files from absent files and hash exact bytes', () => {
+  const empty = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+  const zero = '0'.repeat(40);
+  const path = 'src/测试 file.txt';
+  const head = `diff --git a/${path} b/${path}\n`;
+  assert.equal(
+    recordedPatch(path, null, ''),
+    `${head}new file mode 100644\nindex ${zero}..${empty}\n--- /dev/null\n+++ b/${path}\n`,
+  );
+  assert.equal(
+    recordedPatch(path, '', null),
+    `${head}deleted file mode 100644\nindex ${empty}..${zero}\n--- a/${path}\n+++ /dev/null\n`,
+  );
+  const filled = recordedPatch(path, '', '中\r\n');
+  assert.ok(
+    filled.startsWith(
+      `${head}index ${empty}..1ce66a74432a4da46550a51053e8e79d5f0de43c\n--- a/${path}\n+++ b/${path}\n`,
+    ),
+  );
+  assert.ok(filled.endsWith('+中\r\n'));
+  assert.doesNotMatch(recordedPatch(path, 'a\n', ''), /deleted file|dev\/null/);
+  assert.match(
+    recordedPatch(path, 'a\n', null),
+    /deleted file mode 100644[\s\S]*\+\+\+ \/dev\/null\n@@.*\n-a\n/,
+  );
+  assert.equal(recordedPatch(path, '', ''), '');
+  const before = '1\n2\n3\n4\n5\n6\n7\n8\n9\n';
+  assert.match(recordedPatch(path, before, before.replace('5', 'five')), /@@ -2,7 \+2,7 @@/);
+});
+
 test('T189 Pi reviews live and reverted turn diffs from the same snapshots as the user', async (t) => {
   const path = 'src/设置.txt';
   const created = 'src/new.txt';
@@ -655,6 +685,14 @@ test('T189 Pi reviews live and reverted turn diffs from the same snapshots as th
   const result = (i) => requests[i].body.messages.at(-1).content;
   const patch = await cli.diffFile(first.id, path);
   const added = await cli.diffFile(first.id, created);
+  assert.match(
+    patch,
+    /^diff --git a\/src\/设置.txt b\/src\/设置.txt\nindex [0-9a-f]{40}\.\.[0-9a-f]{40}\n--- a\/src\/设置.txt\n\+\+\+ b\/src\/设置.txt\n/,
+  );
+  assert.match(
+    added,
+    /^diff --git a\/src\/new.txt b\/src\/new.txt\nnew file mode 100644\nindex 0{40}\.\.[0-9a-f]{40}\n--- \/dev\/null\n\+\+\+ b\/src\/new.txt\n/,
+  );
   assert.ok(result(2).includes(patch), result(2));
   assert.ok(result(2).includes(added));
   assert.doesNotMatch(result(2), /middle/);

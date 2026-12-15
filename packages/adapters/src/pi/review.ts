@@ -3,11 +3,11 @@ import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
   defineTool,
-  generateUnifiedPatch,
   type ToolDefinition,
   truncateHead,
 } from '@earendil-works/pi-coding-agent';
 import { type TString, Type } from 'typebox';
+import { recordedPatch } from '../patch.js';
 import { containsSecret, safeText } from '../sensitive.js';
 import type { Invoke } from './directory.js';
 
@@ -116,7 +116,11 @@ export function reviewTools(
           await safeText(before ?? '');
           await safeText(after);
           signal.throwIfAborted();
-          const patch = generateUnifiedPatch(record.path, before ?? '', after);
+          const patch = recordedPatch(
+            record.path,
+            before,
+            record.change === 'deleted' ? null : after,
+          );
           const block = `${JSON.stringify(record)}\n${patch}`;
           found = true;
           const lines = block.split('\n');
