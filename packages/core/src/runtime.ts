@@ -50,8 +50,49 @@ export type TurnResult =
   | { status: 'cancelled' }
   | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' };
 
+export interface RequestTrace {
+  kind: 'request';
+  id: number;
+  purpose: 'chat' | 'compaction';
+  start: number;
+  end?: number;
+  state:
+    | 'running'
+    | 'pending'
+    | 'deferred'
+    | 'blocked'
+    | 'stop'
+    | 'length'
+    | 'toolUse'
+    | 'error'
+    | 'aborted';
+  usage?: Pick<
+    Extract<RuntimeEvent, { type: 'usage' }>,
+    'input' | 'output' | 'cacheRead' | 'cacheWrite'
+  >;
+  cacheReported?: boolean;
+  system: number;
+  user: number;
+  assistant: number;
+  definitions: number;
+  tools: { call: number | null; length: number; repeat: boolean | null }[];
+}
+export interface ToolTrace {
+  kind: 'tool';
+  id: number;
+  request: number;
+  batch: number;
+  name: string;
+  start?: number;
+  end?: number;
+  state: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  length?: number;
+  truncated?: boolean;
+}
+export type TraceSink = (record: RequestTrace | ToolTrace) => void;
+
 export interface AgentSession {
-  run(input: string, emit: (event: RuntimeEvent) => void): Promise<TurnResult>;
+  run(input: string, emit: (event: RuntimeEvent) => void, trace?: TraceSink): Promise<TurnResult>;
   followUp(input: string): Promise<void>;
   cancel(): Promise<void>;
   close(): Promise<void>;

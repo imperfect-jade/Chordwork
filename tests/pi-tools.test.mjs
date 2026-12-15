@@ -71,7 +71,7 @@ async function game(t, replies, { allow = true, limit = replies.length, command 
   });
   t.after(() => session.close());
   const events = [];
-  const run = (input) => session.run(input, (event) => events.push(event));
+  const run = (input, trace) => session.run(input, (event) => events.push(event), trace);
   return { run, events, writes, load, requests: mock.requests, workspace };
 }
 
@@ -467,5 +467,75 @@ test('T60 compression after a tool call does not replay a write', async (t) => {
   for (const [index, request] of mock.requests.entries()) {
     const matches = JSON.stringify(request.body.messages).match(/undo-history-marker/g) ?? [];
     assert.equal(matches.length, index === 3 ? 0 : 1);
+  }
+});
+
+test('T215 T216 T219 measure actual Pi requests without changing the exchange', async (t) => {
+  const read = { tool: 'read', args: { path: name } };
+  for (const cached of [[0, 1800, 4900], [undefined, 1800, 4900], []]) {
+    const replies = [
+      { calls: [read, read], input: 2000, output: 120, cached: cached[0] },
+      { ...read, input: 5000, output: 80, cached: cached[1] },
+      { parts: ['private-answer'], input: 5600, output: 400, cached: cached[2] },
+    ];
+    const baseline = await game(t, replies);
+    const sample = await game(t, replies);
+    const rows = new Map();
+    const input = 'private-input🦊';
+    await baseline.run(input);
+    await sample.run(input, (row) => rows.set(row.kind + row.id, row));
+    assert.deepEqual(sample.requests, baseline.requests);
+    assert.deepEqual(
+      sample.events.filter((e) => e.type === 'usage'),
+      baseline.events.filter((e) => e.type === 'usage'),
+    );
+    const requests = [...rows.values()].filter((r) => r.kind === 'request');
+    assert.equal(requests.length, 3);
+    assert.deepEqual(
+      requests.map((r) => r.tools.map((x) => [x.call, x.repeat])),
+      [
+        [],
+        [
+          [1, false],
+          [2, false],
+        ],
+        [
+          [1, true],
+          [2, true],
+          [3, false],
+        ],
+      ],
+    );
+    let total = 0,
+      hits = 0,
+      covered = 0;
+    for (const [i, r] of requests.entries()) {
+      const body = sample.requests[i].body;
+      assert.equal(r.definitions, JSON.stringify(body.tools).length);
+      assert.equal(r.user, input.length);
+      assert.deepEqual(
+        r.tools.map((x) => x.length),
+        body.messages.filter((m) => m.role === 'tool').map((m) => m.content.length),
+      );
+      const u = r.usage;
+      const tokens = u.input + u.cacheRead + u.cacheWrite;
+      total += tokens + u.output;
+      assert.equal(r.cacheReported, cached[i] !== undefined);
+      if (r.cacheReported) {
+        hits += u.cacheRead;
+        covered += tokens;
+      }
+    }
+    assert.equal(total, 13200);
+    assert.equal(
+      covered ? Math.round((1000 * hits) / covered) : null,
+      !cached.length ? null : cached[0] === 0 ? 532 : 632,
+    );
+    assert.equal(rows.get('tool3').request, 2);
+    assert.equal(rows.get('tool1').length, defaults(80).length);
+    assert.doesNotMatch(
+      JSON.stringify([...rows.values()]),
+      /private-|call_|volume|游戏设置|test-key/,
+    );
   }
 });

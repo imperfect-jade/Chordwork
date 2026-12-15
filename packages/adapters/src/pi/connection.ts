@@ -1,7 +1,8 @@
+import type { RequestTrace } from '@chordwork/core';
 import { type FetchFunction, InMemoryCredentialStore } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
-
+import type { PiTrace } from './trace.js';
 export interface PiConnection {
   baseUrl: string;
   apiKey: string;
@@ -60,7 +61,17 @@ function reportsCache(data: unknown): boolean | undefined {
 
 export async function connect(
   config: PiConnection,
-  reserve: () => boolean,
+  active: () =>
+    | {
+        trace?: PiTrace | undefined;
+        compacting: boolean;
+        reserve: () => boolean;
+        usage: (
+          usage: import('@earendil-works/pi-ai').Usage,
+          purpose: RequestTrace['purpose'],
+        ) => void;
+      }
+    | undefined,
   reportCache?: (usage: { input: number; read: number }) => void,
 ) {
   const { baseUrl, model: id, contextWindow, maxTokens, apiKey } = config;
@@ -73,24 +84,26 @@ export async function connect(
   });
 
   // Gate every physical request, including summary generation and provider retries.
-  const send: FetchFunction = async (input, init) => {
-    const request = new Request(input, init);
-    if (request.method !== 'POST' || request.url !== `${baseUrl}/chat/completions`) {
-      throw new Error('Unexpected model endpoint');
-    }
-    request.signal.throwIfAborted();
-    if (!reserve()) throw new Error('No request grant');
-    const response = await fetch(request, {
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        Authorization: `Bearer ${apiKey}`,
-      },
-    });
-    config.onResponseStatus?.(response.status);
-    return response;
-  };
+  const send =
+    (grant: () => boolean): FetchFunction =>
+    async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method !== 'POST' || request.url !== `${baseUrl}/chat/completions`) {
+        throw new Error('Unexpected model endpoint');
+      }
+      request.signal.throwIfAborted();
+      if (!grant()) throw new Error('No request grant');
+      const response = await fetch(request, {
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${apiKey}`,
+        },
+      });
+      config.onResponseStatus?.(response.status);
+      return response;
+    };
   modelRuntime.registerProvider(provider, {
     baseUrl,
     api: 'openai-completions',
@@ -106,7 +119,12 @@ export async function connect(
       },
     ],
     streamSimple(model, context, options) {
-      let cacheReported = false;
+      const turn = active();
+      const trace = turn?.trace;
+      const purpose = turn?.compacting ? 'compaction' : 'chat';
+      let sizes: ReturnType<PiTrace['measure']> | undefined;
+      let row: RequestTrace | undefined;
+      let cacheReported: boolean | undefined;
       const stream = streamSimple(
         {
           ...model,
@@ -122,11 +140,24 @@ export async function connect(
         {
           ...options,
           apiKey,
-          fetch: send,
+          fetch: send(() => {
+            const allowed = turn?.reserve() ?? false;
+            if (trace && sizes) row = trace.begin(sizes, purpose, allowed);
+            return allowed;
+          }),
+          ...(trace
+            ? {
+                onPayload: async (payload: unknown, m: typeof model) => {
+                  const replacement = await options?.onPayload?.(payload, m);
+                  sizes = trace.measure(replacement ?? payload);
+                  return replacement;
+                },
+              }
+            : {}),
           maxRetries: 0,
           cacheRetention: 'none',
           maxTokens: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
-          ...(reportCache
+          ...(reportCache || trace
             ? {
                 onProviderStreamEvent: (data, model) => {
                   cacheReported = reportsCache(data) ?? cacheReported;
@@ -136,12 +167,14 @@ export async function connect(
             : {}),
         },
       );
-      if (reportCache)
-        void stream.result().then(({ usage }) => {
-          const input = usage.input + usage.cacheRead + usage.cacheWrite;
-          if (cacheReported && input > 0 && usage.cacheRead <= input)
-            reportCache({ input, read: usage.cacheRead });
-        });
+      void stream.result().then((message) => {
+        const { usage } = message;
+        if (row) trace?.finish(row, message, cacheReported);
+        if (purpose === 'compaction') turn?.usage(usage, purpose);
+        const input = usage.input + usage.cacheRead + usage.cacheWrite;
+        if (cacheReported && input > 0 && usage.cacheRead <= input)
+          reportCache?.({ input, read: usage.cacheRead });
+      });
       return stream;
     },
   });

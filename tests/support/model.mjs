@@ -57,8 +57,8 @@ export async function modelServer(reply, ids = []) {
     const input = response.input ?? 12;
     send({}, response.finish ?? (calls.length ? 'tool_calls' : 'stop'), {
       prompt_tokens: input,
-      completion_tokens: 4,
-      total_tokens: input + 4,
+      completion_tokens: response.output ?? 4,
+      total_tokens: input + (response.output ?? 4),
       ...(response.cached === undefined
         ? {}
         : {

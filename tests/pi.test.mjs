@@ -55,8 +55,22 @@ test('T25 transient errors stay within the request limit and do not expose provi
   const { open, requests } = await setup(t, () => ({ status: 503 }));
   const session = await open(1);
   const ignore = () => {};
-  assert.deepEqual(await session.run('first', ignore), { status: 'failed', reason: 'provider' });
-  assert.deepEqual(await session.run('again', ignore), { status: 'failed', reason: 'budget' });
+  const rows = [];
+  assert.deepEqual(await session.run('first', ignore, (row) => rows.push(row)), {
+    status: 'failed',
+    reason: 'provider',
+  });
+  assert.equal(rows.at(-1).state, 'error');
+  assert.equal(rows.at(-1).usage, undefined);
+  rows.length = 0;
+  assert.deepEqual(await session.run('again', ignore, (row) => rows.push(row)), {
+    status: 'failed',
+    reason: 'budget',
+  });
+  assert.deepEqual(
+    rows.map((r) => r.state),
+    ['blocked'],
+  );
   assert.equal(requests.length, 1);
 });
 
@@ -149,7 +163,21 @@ test('T60 Pi compacts above threshold, reports usage and continues with summary 
   const emit = (e) => events.push(e);
   await session.run('old-marker '.repeat(100), emit);
   assert.equal(requests.length, 1);
-  const result = await session.run('recent-marker '.repeat(40), emit);
+  const rows = new Map();
+  const result = await session.run('recent-marker '.repeat(40), emit, (row) =>
+    rows.set(row.id, row),
+  );
+  assert.deepEqual(
+    [...rows.values()].map((r) => [r.purpose, r.usage.input]),
+    [
+      ['chat', 7500],
+      ['compaction', 500],
+    ],
+  );
+  assert.equal(
+    events.filter((e) => e.type === 'usage').reduce((n, e) => n + e.input, 0),
+    8500,
+  );
   assert.equal(result.status, 'completed');
   assert.equal(requests.length, 3);
   assert.ok(events.some((e) => e.type === 'usage' && e.purpose === 'compaction'));

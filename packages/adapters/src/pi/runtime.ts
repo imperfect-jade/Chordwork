@@ -4,6 +4,7 @@ import type {
   ContextCheckpoint,
   RuntimeEvent,
   SessionOptions,
+  TraceSink,
   TurnResult,
 } from '@chordwork/core';
 import type { Usage } from '@earendil-works/pi-ai';
@@ -18,6 +19,8 @@ import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
 import { fileHistoryContext, resources } from './resources.js';
 import { workspaceTools } from './tools.js';
+
+import { PiTrace } from './trace.js';
 
 export type { PiConnection } from './connection.js';
 
@@ -38,7 +41,17 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   let closed = false;
   const connection = await connect(
     config,
-    () => current?.reserve(budget, compactionBudget) ?? false,
+    () => {
+      const turn = current;
+      return (
+        turn && {
+          trace: turn.trace,
+          compacting: turn.compacting,
+          reserve: () => current === turn && turn.reserve(budget, compactionBudget),
+          usage: turn.usage.bind(turn),
+        }
+      );
+    },
     sequence === undefined
       ? undefined
       : (usage) => current?.emit({ type: 'cache-usage', ...usage }),
@@ -176,7 +189,10 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   });
   const unsubscribe = session.subscribe((event) => {
     if (!current) return;
-    if (event.type === 'message_update') {
+    if (event.type === 'tool_execution_start') current.trace?.start(event.toolCallId);
+    else if (event.type === 'tool_execution_end')
+      current.trace?.end(event.toolCallId, event.result, event.isError, current.cancelled);
+    else if (event.type === 'message_update') {
       const part = event.assistantMessageEvent;
       if (part.type === 'text_delta') current.emit({ type: 'text', delta: part.delta });
       else if (part.type === 'thinking_start') current.newThought = true;
@@ -205,7 +221,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     } else if (event.type === 'compaction_end') {
       current.compacting = false;
       if (!event.result) current.failCompaction('compaction');
-      if (event.result?.usage) current.usage(event.result.usage, 'compaction');
+      // Individual summary streams already reported usage, including partial failures.
       current.emit({ type: 'compaction', state: event.result ? 'completed' : 'failed' });
       if (event.result && sequence !== undefined) {
         current.compactedTokens = event.result.estimatedTokensAfter;
@@ -224,10 +240,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   }
 
   return {
-    async run(input, emit) {
+    async run(input, emit, trace?: TraceSink) {
       if (closed || current) throw new Error(closed ? 'Session closed' : 'Session busy');
       if (!input.trim()) throw new Error('Input required');
-      const turn = new Turn(emit);
+      const turn = new Turn(
+        emit,
+        trace ? new PiTrace(trace, new Set(customTools.map((t) => t.name))) : undefined,
+      );
       current = turn;
       pending = session
         .prompt(input, { expandPromptTemplates: false })
@@ -300,7 +319,10 @@ class Turn {
   compactedTokens: number | undefined;
   answer: string | undefined;
   failure: Extract<TurnResult, { status: 'failed' }>['reason'] | undefined;
-  constructor(readonly emit: (event: RuntimeEvent) => void) {}
+  constructor(
+    readonly emit: (event: RuntimeEvent) => void,
+    readonly trace: PiTrace | undefined,
+  ) {}
 
   reserve(budget: SessionOptions['budget'], compactionBudget: SessionOptions['compactionBudget']) {
     if (this.cancelled || this.failure) return false;
