@@ -27,16 +27,19 @@ import {
   isWorkspaceMetadata,
   type Listing,
   type ProjectRecord,
+  type ProjectSource,
   requireWritablePath,
   type SearchTarget,
   type TextFile,
 } from '@chordwork/core';
 import { searchProject } from '../pi/search.js';
+import { containsSecret } from '../sensitive.js';
 import { noteFileWrite } from './command-changes.js';
 import { localFolders } from './folders.js';
 import { contains } from './paths.js';
 
 const maxBytes = 1024 * 1024;
+const captureLimit = 2 * 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
@@ -258,7 +261,7 @@ export class ProjectFiles {
     };
   }
 
-  private snapshot(path: string, budget?: { remaining: number }) {
+  private readBytes(path: string, budget?: { remaining: number }, limit = maxBytes) {
     const full = this.locate(path, 'file');
     const fd = openSync(
       full,
@@ -269,7 +272,11 @@ export class ProjectFiles {
       const current = lstatSync(this.locate(path, 'file'), { bigint: true });
       if (stat.dev !== current.dev || stat.ino !== current.ino)
         throw new ChatError(409, '读取时文件已被替换');
-      if (stat.size > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
+      if (stat.size > limit)
+        throw new ChatError(
+          413,
+          limit === maxBytes ? '文本文件超过 1 MiB' : '准备删除时文件大小已变化',
+        );
       if (budget) {
         if (stat.size > budget.remaining) throw new ChatError(413, '超出本次命令的文本记录上限');
         // Count bytes even when decoding later rejects the file.
@@ -285,9 +292,60 @@ export class ProjectFiles {
       const end = fstatSync(fd, { bigint: true });
       if (offset !== buffer.length || end.size !== stat.size || end.mtimeNs !== stat.mtimeNs)
         throw new ChatError(409, '读取时文件发生变化');
-      return { full, stat, file: decode(path, buffer), buffer };
+      return { full, stat, buffer };
     } finally {
       closeSync(fd);
+    }
+  }
+  private snapshot(path: string, budget?: { remaining: number }) {
+    const data = this.readBytes(path, budget);
+    return { ...data, file: decode(path, data.buffer) };
+  }
+
+  async prepareDeletion(path: string): ReturnType<ProjectSource['prepareDeletion']> {
+    try {
+      requireWritablePath(path);
+      if (/\p{Cf}/u.test(path)) throw new ChatError(400, '审批路径不能含不可见格式字符');
+      const full = this.locate(path, 'file');
+      const stat = lstatSync(full, { bigint: true });
+      const bytes = Number(stat.size);
+      const fingerprint = (info: typeof stat) =>
+        [identity(info), info.size, info.ctimeNs, info.mtimeNs].join(':');
+      const expected = fingerprint(stat);
+      const remove = () => {
+        try {
+          const current = lstatSync(this.locate(path, 'file'), { bigint: true });
+          if (fingerprint(current) !== expected)
+            throw new ChatError(409, '审批期间文件已变化，未删除');
+          unlinkSync(full);
+          noteFileWrite(full);
+        } catch (error) {
+          ioError(error);
+        }
+      };
+      if (bytes > captureLimit) {
+        // A metadata token for lineage only. Never read a large file to discard its contents.
+        const version = createHash('sha256').update(expected).digest('hex');
+        return { version, bytes, backup: 'oversized', original: null, remove };
+      }
+      const data = this.readBytes(path, undefined, captureLimit);
+      if (fingerprint(data.stat) !== expected) throw new ChatError(409, '准备删除时文件已变化');
+      const copy = data.buffer;
+      const version = createHash('sha256').update(copy).digest('hex');
+      const original = copy.toString('utf8');
+      if (await containsSecret(original))
+        return { version, bytes, backup: 'sensitive', original: null, remove };
+      if (bytes <= maxBytes) {
+        try {
+          if (decode(path, copy).eol !== 'mixed')
+            return { version, bytes, backup: 'text', original, remove };
+        } catch (error) {
+          if (!(error instanceof ChatError && error.status === 415)) throw error;
+        }
+      }
+      return { version, bytes, backup: 'temporary', original: null, copy, remove };
+    } catch (error) {
+      return ioError(error);
     }
   }
   read(path: string) {
@@ -339,7 +397,12 @@ export class ProjectFiles {
     }
   }
 
-  undo(path: string, version: string | null, before: string | null, expectedIdentity: string) {
+  undo(
+    path: string,
+    version: string | null,
+    before: string | Uint8Array | null,
+    expectedIdentity: string,
+  ) {
     try {
       if (this.verifyUndo(path, version) !== expectedIdentity)
         throw new ChatError(409, '文件已被替换，请重新预览');
@@ -358,6 +421,20 @@ export class ProjectFiles {
     path: string,
     text: string,
     version: string | null,
+    restore: false,
+    expectedIdentity?: string,
+  ): TextFile;
+  private commit(
+    path: string,
+    text: string | Uint8Array,
+    version: string | null,
+    restore: true,
+    expectedIdentity: string,
+  ): void;
+  private commit(
+    path: string,
+    text: string | Uint8Array,
+    version: string | null,
     restore = false,
     expectedIdentity?: string,
   ) {
@@ -370,12 +447,17 @@ export class ProjectFiles {
     if (old?.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
     const full = old?.full ?? this.locate(path, 'new');
     if (old) accessSync(full, constants.W_OK);
-    if (/[\uD800-\uDFFF\0]/u.test(text)) throw new ChatError(415, '请输入有效的 UTF-8 文本');
-    const body =
-      old && !restore ? text.replace(/\r?\n/g, old.file.eol === 'CRLF' ? '\r\n' : '\n') : text;
-    const raw = Buffer.from((old?.file.bom && !restore ? '\uFEFF' : '') + body);
-    if (raw.length > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
-    const saved = decode(path, raw);
+    let saved: TextFile | undefined;
+    let raw: Uint8Array;
+    if (typeof text === 'string') {
+      if (/[\uD800-\uDFFF\0]/u.test(text)) throw new ChatError(415, '请输入有效的 UTF-8 文本');
+      const body =
+        old && !restore ? text.replace(/\r?\n/g, old.file.eol === 'CRLF' ? '\r\n' : '\n') : text;
+      const buffer = Buffer.from((old?.file.bom && !restore ? '\uFEFF' : '') + body);
+      if (buffer.length > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
+      saved = decode(path, buffer);
+      raw = buffer;
+    } else raw = text;
     const tmp = join(dirname(full), `${temporaryPrefix}${randomUUID()}`);
     const fd = openSync(tmp, 'wx', 0o600);
     let moved = false;

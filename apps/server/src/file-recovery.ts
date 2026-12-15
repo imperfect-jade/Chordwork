@@ -9,17 +9,23 @@ import type {
 import { ChatError, requireProjectBinding } from '@chordwork/core';
 
 type AppliedChange = Extract<FileChange, { applied: object }>;
+export const captureStatus = {
+  temporary: '原件为临时副本，仅在本次服务运行期间可恢复。',
+  expired: '临时副本已失效，无法恢复。',
+  oversized: '超过 2 MiB，未备份，无法恢复。',
+  sensitive: '疑似包含凭据，未备份，无法恢复。',
+};
 interface RestoreFile {
   path: string;
   afterTurn: number;
   version: string | null;
   identity: string;
-  before: string | null;
+  before: string | Uint8Array | null;
   turns: string[];
   action: 'restore' | 'delete' | 'unchanged';
 }
 
-function versionOf(text: string | null) {
+function versionOf(text: RestoreFile['before']) {
   return text === null ? null : createHash('sha256').update(text).digest('hex');
 }
 
@@ -128,7 +134,14 @@ export class FileRecoveryService {
       try {
         const group = groups.get(path);
         if (!group) throw new ChatError(409, '这次修改已经撤销或没有可恢复记录');
-        const step = this.planFile(files, projectId, path, group, history.chat.version);
+        const step = this.planFile(
+          files,
+          projectId,
+          target.chatId,
+          path,
+          group,
+          history.chat.version,
+        );
         steps.push(step);
         entries.push({ path, action: step.action });
       } catch (error) {
@@ -163,6 +176,7 @@ export class FileRecoveryService {
   private planFile(
     files: ProjectFiles,
     projectId: string,
+    chatId: string,
     path: string,
     edits: AppliedChange[],
     afterTurn: number,
@@ -180,19 +194,24 @@ export class FileRecoveryService {
         throw new ChatError(409, '两次记录之间有其他文件修改，无法安全恢复');
       expected = edit.version;
     }
-    const original = this.store.edit(oldest.applied.turnId, path);
-    if (!original || versionOf(original.before) !== oldest.version)
+    const capture = oldest.applied.capture;
+    if (capture && capture !== 'temporary') throw new ChatError(409, captureStatus[capture]);
+    const before =
+      capture && oldest.version
+        ? this.store.captured(chatId, oldest.version)
+        : this.store.edit(oldest.applied.turnId, path)?.before;
+    if (before === undefined || versionOf(before) !== oldest.version)
       throw new ChatError(409, '缺少有效的原始文件版本');
     const version = latest.applied.version;
     const identity = files.verifyUndo(path, version);
     const action =
-      oldest.version === version ? 'unchanged' : original.before === null ? 'delete' : 'restore';
+      oldest.version === version ? 'unchanged' : before === null ? 'delete' : 'restore';
     return {
       path,
       afterTurn,
       version,
       identity,
-      before: original.before,
+      before,
       turns,
       action,
     } satisfies RestoreFile;

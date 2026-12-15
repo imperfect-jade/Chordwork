@@ -62,6 +62,7 @@ function fixture(t) {
         store.save(chat, turn, edits);
       },
       async () => {},
+      (version, bytes) => store.capture(chat.id, version, bytes),
     );
     async function run(operation) {
       const tracker = trackOutput(files, 'build', output);
@@ -95,6 +96,32 @@ function fixture(t) {
     },
   };
 }
+
+test('T203 binary backups expire at restart but deleted text remains recoverable', async (t) => {
+  const { turn, output, store, db, restart } = fixture(t);
+  const first = turn();
+  const binary = Buffer.from('private-fixture-marker\0\xff');
+  const text = '\uFEFFhello\r\n';
+  const signal = new AbortController().signal;
+  const binPath = join(output, 'a.bin');
+  const txtPath = join(output, 'b.txt');
+  writeFileSync(binPath, binary);
+  writeFileSync(txtPath, text);
+  await first.workspace.remove('build/a.bin', signal);
+  await first.workspace.remove('build/b.txt', signal);
+  const hash = first.turn.changes[0].version;
+  assert.deepEqual(Buffer.from(store.captured(first.turn.chatId, hash)), binary);
+  assert.equal(store.captured(crypto.randomUUID(), hash), undefined);
+  const recovery = restart();
+  const preview = recovery.preview(first.target);
+  assert.match(preview.entries[0].reason, /已失效/);
+  assert.equal(preview.confirmation, null);
+  assert.equal(readFileSync(db).includes('private-fixture-marker'), false);
+  const target = { ...first.target, paths: ['build/b.txt'] };
+  recovery.apply(target, recovery.preview(target).confirmation);
+  assert.equal(readFileSync(txtPath, 'utf8'), text);
+  assert.equal(existsSync(binPath), false);
+});
 
 test('T195 creating the approved output root before capture cannot imply full tracking', async (t) => {
   const { files } = fixture(t);

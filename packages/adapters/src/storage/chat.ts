@@ -30,6 +30,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
         CREATE INDEX IF NOT EXISTS file_edits_path ON file_edits(path);
+        CREATE TEMP TABLE file_captures(chat TEXT,version TEXT,content BLOB NOT NULL,PRIMARY KEY(chat,version)) WITHOUT ROWID;
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.compaction.state','failed') WHERE json_extract(data,'$.compaction.state')='started';
         UPDATE turns SET data=json_remove(json_set(data,'$.status','interrupted'),'$.fileApproval') WHERE json_extract(data,'$.status')='running';
@@ -42,11 +43,17 @@ export class ChatStore implements ConversationStore, ProjectStore {
           ) OR EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.commands')
             WHERE json_extract(value,'$.state') IN ('waiting','running')
+          ) OR EXISTS (
+            SELECT 1 FROM json_each(turns.data,'$.changes')
+            WHERE json_extract(value,'$.applied.capture')='temporary'
           )`,
         )
         .all();
       for (const row of interrupted) {
         const turn: Turn = JSON.parse(String(row.data));
+        for (const change of turn.changes ?? []) {
+          if (change.applied?.capture === 'temporary') change.applied.capture = 'expired';
+        }
         for (const recovery of turn.recoveries ?? []) {
           if (recovery.state === 'running') {
             recovery.state = 'interrupted';
@@ -64,6 +71,19 @@ export class ChatStore implements ConversationStore, ProjectStore {
       this.db.close();
       throw error;
     }
+  }
+
+  capture(chatId: string, version: string, bytes: Uint8Array) {
+    this.db
+      .prepare('INSERT OR IGNORE INTO file_captures VALUES(?,?,?)')
+      .run(chatId, version, bytes);
+  }
+
+  captured(chatId: string, version: string) {
+    const row = this.db
+      .prepare('SELECT content FROM file_captures WHERE chat=? AND version=?')
+      .get(chatId, version);
+    return row?.content instanceof Uint8Array ? row.content : undefined;
   }
 
   list(): Chat[] {

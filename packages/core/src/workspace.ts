@@ -38,6 +38,14 @@ export interface SearchTarget {
 
 /** Operations resolve under the authorized root, including at the point of write. */
 export interface ProjectSource {
+  prepareDeletion(path: string): Promise<{
+    version: string;
+    bytes: number;
+    backup: NonNullable<Turn['fileApproval']>['backup'];
+    original: string | null;
+    copy?: Uint8Array;
+    remove(): void;
+  }>;
   checkAvailable(): string;
   read(path: string): TextFile;
   readForDiff(path: string): string | null;
@@ -73,6 +81,7 @@ export interface WorkspaceFile {
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
 export interface RecordedChange {
+  capture?: NonNullable<FileChange['applied']>['capture'];
   turn: number;
   path: string;
   change: 'created' | 'modified' | 'deleted';
@@ -105,6 +114,7 @@ export interface FileReview {
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  remove?(path: string, signal: AbortSignal): Promise<string>;
   fileHistory?: RevertedChange[];
   review?: FileReview;
   hasRecordedChange?(path: string): boolean;
@@ -153,7 +163,7 @@ export type ToolEvent = {
   search?: { tool: 'find' | 'grep'; filtered: boolean; truncated: boolean };
   type: 'tool';
   id: string;
-  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'check' | 'history' | 'diff';
+  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'delete' | 'check' | 'history' | 'diff';
   state: 'started' | 'completed' | 'denied' | 'conflict' | 'failed' | 'cancelled';
   file?: string;
 };

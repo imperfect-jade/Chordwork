@@ -45,7 +45,7 @@ export function reviewTools(
     name: 'file_history',
     label: '查询文件历史',
     description:
-      'List recorded text changes and turn tracking in this chat, newest first, including undone records. Rows without a path report coverage only. Optional exact path or turn. Use diff for original patches. No Git required.',
+      'List recorded file changes and turn tracking in this chat, newest first, including undone records. Rows without a path report coverage only. Optional exact path or turn. Use diff for text patches. A capture field means no original patch: temporary copies expire at service restart, expired, oversized or sensitive originals are unavailable. No Git required.',
     parameters: Type.Object(
       {
         ...scope,
@@ -147,24 +147,29 @@ export function reviewTools(
           if (!record) continue;
           if (await hiddenHistoryPath(record.path))
             throw new ChatError(403, '历史路径已被敏感信息检查拦截');
-          const { before, after } = snapshot();
-          // Check both full versions before generating any excerpts, including deleted text.
-          await safeText(before ?? '');
-          await safeText(after);
-          signal.throwIfAborted();
-          const final = record.change === 'deleted' ? null : after;
-          const baseline = compare === 'after_to_disk' ? final : before;
-          const current = live ? disk() : final;
-          if (live) {
-            if (current !== null) await safeText(current);
+          let patch = '';
+          if (record.capture && compare !== 'after_to_disk') {
+            if (live) throw new ChatError(415, '此记录仅提供状态，无法比对原件');
+          } else {
+            const { before, after } = snapshot();
+            // Check both full versions before generating any excerpts, including deleted text.
+            await safeText(before ?? '');
+            await safeText(after);
             signal.throwIfAborted();
-            status = JSON.stringify({
-              ...coverage,
-              compare,
-              diskChange: diskChange(baseline, current),
-            });
+            const final = record.change === 'deleted' ? null : after;
+            const baseline = compare === 'after_to_disk' ? final : before;
+            const current = live ? disk() : final;
+            if (live) {
+              if (current !== null) await safeText(current);
+              signal.throwIfAborted();
+              status = JSON.stringify({
+                ...coverage,
+                compare,
+                diskChange: diskChange(baseline, current),
+              });
+            }
+            patch = recordedPatch(record.path, baseline, current);
           }
-          const patch = recordedPatch(record.path, baseline, current);
           const block = `${JSON.stringify(record)}\n${patch}`;
           if (live) {
             // Bind the page to the exact comparison, without retaining any live file contents.

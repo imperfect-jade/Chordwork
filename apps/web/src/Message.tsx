@@ -12,6 +12,7 @@ const actions = {
   read: '读取',
   edit: '修改文件',
   write: '写入文件',
+  delete: '删除文件',
   check: '检查',
   history: '查询文件历史',
   diff: '查看修改差异',

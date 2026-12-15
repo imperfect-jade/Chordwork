@@ -77,6 +77,7 @@ function Diff({
   const [busy, setBusy] = useState(false);
   const [justUndone, setUndone] = useState(false);
   const undone = justUndone || change.applied?.undone;
+  const unavailable = !!change.applied?.capture && change.applied.capture !== 'temporary';
   useEffect(() => {
     let active = true;
     void client
@@ -143,14 +144,16 @@ function Diff({
         <span role="status">
           {undone
             ? '已撤销'
-            : historical
-              ? '此前的工作文件夹'
-              : '本轮写入记录 · 撤销前将核对磁盘版本'}
+            : unavailable
+              ? '原件不可恢复'
+              : historical
+                ? '此前的工作文件夹'
+                : '本轮写入记录 · 撤销前将核对磁盘版本'}
         </span>
         <button
           type="button"
           className="outline"
-          disabled={patch === undefined || busy || undone || historical}
+          disabled={patch === undefined || busy || undone || historical || unavailable}
           onClick={undo}
         >
           {change.applied?.version === null

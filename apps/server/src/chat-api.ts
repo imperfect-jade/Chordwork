@@ -36,7 +36,7 @@ import {
 } from '@chordwork/contracts';
 import { ChatError, Conversations, Projects, requireProjectBinding } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
-import { FileRecoveryService } from './file-recovery.js';
+import { captureStatus, FileRecoveryService } from './file-recovery.js';
 import { type FolderPicker, folderPicker } from './folder-picker.js';
 import { Services } from './services.js';
 
@@ -196,6 +196,8 @@ export class ChatApi {
         const change = turn?.changes?.find((c) => c.path === ref.path);
         const edit = this.store.edit(ref.turnId, ref.path);
         if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
+        if (path === '/v1/files/diff' && change.applied.capture)
+          return reply(res, `无文本差异预览。\n${captureStatus[change.applied.capture]}`);
         if (path === '/v1/files/diff')
           return reply(
             res,

@@ -40,7 +40,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
             'Only users can undo one file (撤销本次修改 or 撤销新建), undo a turn (撤销本轮) or restore a checkpoint (将文件恢复到本轮之前) in the app or CLI. Recovery checks conflicts and preserves the conversation. The automatic history notice lists only recent reversals. turn identifies the original change and recovery.afterTurn the last turn before recovery. Use ls/read to verify current state. Never recreate reverted work without a new user request.',
             'Never request, print or write credentials. If a tool blocks sensitive content, report the limitation and request a sanitized sample. Do not try another tool to recover it.',
             options.workspace.editable
-              ? 'Use edit for local changes within text already read. Use write for new files in existing directories or after reading every page of the current version this turn. Whole-file replacement and clearing require the user to confirm each operation. Verify changes with read.'
+              ? 'Use edit for local changes within text already read. Use write for new files in existing directories or after reading every page of the current version this turn. Verify edits with read. Use delete for one regular file. Deletion, whole-file replacement and clearing require the user to confirm each operation. Temporary copies expire on service restart. Oversized (>2 MiB) or sensitive deletions have no backup.'
               : 'This directory is read-only.',
           ]
         : []),

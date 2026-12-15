@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ProjectFiles, recordedPatch, windowsForegroundAvailable } from '@chordwork/adapters';
-import { ChatClient } from '@chordwork/client';
+import { ChatClient, fileApprovalDetail } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
@@ -108,6 +108,8 @@ test('T162 file tools, search and commands share project boundaries and reserved
   assert.equal(meta.readOnly, true);
   await assert.rejects(cli.saveFile(id, '.git/config', 'changed', meta.version), { status: 403 });
   assert.throws(() => files.commandScope('.git'), { status: 403 });
+  await assert.rejects(files.prepareDeletion('.git/config'), { status: 403 });
+  await assert.rejects(files.prepareDeletion('src'), { status: 400 });
   const target = files.searchTarget('', false);
   assert.ok(target.allows('.git/config', false));
   const search = await target.prepare(signal);
@@ -122,6 +124,7 @@ test('T162 file tools, search and commands share project boundaries and reserved
     await assert.rejects(web.readFile(id, path), { status: 403 });
     await assert.rejects(cli.saveFile(id, path, 'changed', null), { status: 403 });
     assert.throws(() => files.searchTarget(path, true), { status: 403 });
+    await assert.rejects(files.prepareDeletion(path), { status: 403 });
     assert.equal(target.allows(path, false), false);
     assert.ok(command.includes(join(root, blocked)), blocked);
   }
@@ -340,6 +343,94 @@ async function runTurn(client, input, confirm = () => true) {
     if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
   }
 }
+
+test('T202 delete captures binary bytes up to 2 MiB, shows oversized warnings and leaves denied files intact', async (t) => {
+  const paths = ['src/texture.bin', 'src/large.bin', 'src/keep.bin', 'src/file.txt'];
+  const calls = paths.map((path) => ({ tool: 'delete', args: { path } }));
+  const steps = [
+    ...calls,
+    { tool: 'file_history', args: {} },
+    { tool: 'diff', args: {} },
+    { tool: 'diff', args: { turn: 1, path: paths[0], compare: 'after_to_disk' } },
+    { tool: 'diff', args: { turn: 1, path: paths[0], compare: 'before_to_disk' } },
+    { parts: ['done'] },
+  ];
+  const { web, cli, dir, input, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const binary = Buffer.alloc(2 * 1024 * 1024);
+  binary.write('private-binary-fixture');
+  const original = [
+    binary,
+    Buffer.alloc(binary.length + 1),
+    binary,
+    Buffer.from('ordinary text\n'),
+  ];
+  const files = paths.map((p) => join(dir, p.slice(4)));
+  for (const [i, file] of files.entries()) writeFileSync(file, original[i]);
+  const approvals = [];
+  const turn = await runTurn(web, input, (request) => {
+    approvals.push(request.backup);
+    if (request.backup === 'oversized')
+      assert.match(fileApprovalDetail(request).warning, /超过 2 MiB.*无法.*恢复/);
+    assert.ok(existsSync(files[paths.indexOf(request.path)]));
+    return request.path !== paths[2];
+  });
+  assert.deepEqual(approvals, ['temporary', 'oversized', 'temporary', 'text']);
+  assert.deepEqual(
+    files.map((file) => existsSync(file)),
+    [false, false, true, false],
+  );
+  assert.doesNotMatch(JSON.stringify(requests), /private-binary-fixture/);
+  assert.match(requests[5].body.messages.at(-1).content, /oversized/);
+  assert.match(requests[5].body.messages.at(-1).content, /"complete":false/);
+  assert.match(requests[6].body.messages.at(-1).content, /temporary/);
+  assert.match(requests[6].body.messages.at(-1).content, /-ordinary text/);
+  assert.match(requests[7].body.messages.at(-1).content, /both_absent/);
+  assert.match(requests[8].body.messages.at(-1).content, /无法比对原件/);
+  assert.match(await cli.diffFile(turn.id, paths[1]), /无法恢复/);
+  await assert.rejects(cli.undoFile(turn.id, paths[1], null), { status: 409 });
+  await cli.undoFile(turn.id, paths[0], null);
+  await web.undoFile(turn.id, paths[3], null);
+  assert.deepEqual(readFileSync(files[0]), binary);
+  assert.deepEqual(readFileSync(files[3]), original[3]);
+});
+
+test('T204 deletion checks target identity, redacts sensitive data and expires on cancellation', async (t) => {
+  const paths = ['src/replaced', 'src/secret', 'src/new', 'src/keep'];
+  const steps = paths.map((path) => ({ tool: 'delete', args: { path } }));
+  steps.splice(2, 0, { tool: 'write', args: { path: paths[2], content: 'new' } });
+  const { web, cli, dir, input, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const files = paths.map((p) => join(dir, p.slice(4)));
+  writeFileSync(files[0], 'before');
+  writeFileSync(files[1], 'API_KEY=synthetic-sensitive-fixture');
+  writeFileSync(files[3], 'keep');
+  let last;
+  const turn = await runTurn(web, input, async (request, decision) => {
+    if (request.path === paths[0]) {
+      renameSync(files[0], join(dir, 'old'));
+      writeFileSync(files[0], 'before');
+    }
+    if (request.path === paths[1]) assert.equal(request.backup, 'sensitive');
+    if (request.path === paths[2]) assert.match(fileApprovalDetail(request).warning, /本轮新建/);
+    if (request.path === paths[3]) {
+      last = decision;
+      await cli.cancel(input.chatId, input.id);
+      return;
+    }
+    return true;
+  });
+  assert.equal(turn.tools[0].state, 'conflict');
+  assert.deepEqual(
+    files.map((p) => existsSync(p)),
+    [true, false, false, true],
+  );
+  assert.deepEqual(
+    turn.changes.map((c) => c.path),
+    [paths[1]],
+  );
+  assert.match(await cli.diffFile(turn.id, paths[1]), /疑似包含凭据/);
+  assert.doesNotMatch(JSON.stringify([requests, turn]), /synthetic-sensitive-fixture/);
+  await assert.rejects(web.decideFile({ ...last, allow: true }), { status: 409 });
+});
 
 test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
   const path = 'src/version.txt';
@@ -1284,7 +1375,20 @@ test('CLI creates, reads, searches, reviews and undoes Pi changes', async (t) =>
   const { baseUrl, model, apiKey } = mock.config;
   const { key } = await web.configure({ baseUrl, model, apiKey });
   const send = ['send', 'new', '润色', '--model', key, '--project', id];
-  const turn = await command([...send, '--requests', '3']);
+  async function approveReplacement() {
+    for await (const event of web.events(AbortSignal.timeout(20000))) {
+      if (event.type !== 'turn' || !event.turn.fileApproval) continue;
+      const { chatId, id, fileApproval } = event.turn;
+      assert.equal(fileApproval.path, path);
+      assert.equal(fileApproval.action, 'replace');
+      return command(['file-decision', chatId, id, fileApproval.id, 'allow']);
+    }
+  }
+  const [approval, turn] = await Promise.all([
+    approveReplacement(),
+    command([...send, '--requests', '3']),
+  ]);
+  assert.equal(approval.ok, true);
   const ref = [turn.chatId, turn.id, path];
   const { change, diff } = await command(['files', 'review', ...ref]);
   assert.ok(change.applied);

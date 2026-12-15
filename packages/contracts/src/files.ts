@@ -14,6 +14,7 @@ export const fileChangeSchema = z.union([
       // Null represents a deleted file, distinct from the hash of empty text.
       version: fileVersion.nullable(),
       command: z.boolean().optional(),
+      capture: z.enum(['temporary', 'expired', 'oversized', 'sensitive']).optional(),
       undone: z.boolean().optional(),
       recovery: z
         .object({
@@ -72,7 +73,7 @@ export const toolRecordSchema = z.object({
   search: z
     .object({ tool: z.enum(['find', 'grep']), filtered: z.boolean(), truncated: z.boolean() })
     .optional(),
-  action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check', 'history', 'diff']),
+  action: z.enum(['list', 'search', 'read', 'edit', 'write', 'delete', 'check', 'history', 'diff']),
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
 });

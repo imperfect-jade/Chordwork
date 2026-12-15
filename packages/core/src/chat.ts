@@ -28,6 +28,7 @@ export interface SavedContext extends ContextCheckpoint {
 }
 
 export interface ConversationStore {
+  capture(chatId: string, version: string, bytes: Uint8Array): void;
   findProject(id: string): ProjectRecord | undefined;
   list(): Chat[];
   history(id: string): History | undefined;
@@ -209,6 +210,7 @@ export class Conversations {
             this.queuePublish(job);
           }
         },
+        (version, bytes) => this.store.capture(chatId, version, bytes),
       );
       const review = prepareReview(
         files,

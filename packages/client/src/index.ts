@@ -23,7 +23,15 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
     oversized: '超过 2 MiB，不会保存副本。删除后无法通过 Chordwork 恢复。',
     sensitive: '疑似包含凭据，不会保存副本。删除后无法通过 Chordwork 恢复。',
   }[file.backup];
-  return { title: file.action === 'delete' ? '确认删除文件？' : '确认整体替换文件？', warning };
+  return {
+    title: file.action === 'delete' ? '确认删除文件？' : '确认整体替换文件？',
+    warning:
+      file.earlier === 'created'
+        ? '本轮新建的文件。只记录本轮净变化，当前内容不会单独备份。'
+        : file.earlier === 'modified'
+          ? '只记录本轮净变化，当前中间版本不会单独备份。'
+          : warning,
+  };
 }
 
 export function commandFileStatus(command: CommandRecord) {

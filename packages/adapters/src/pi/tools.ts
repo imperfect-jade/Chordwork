@@ -227,6 +227,29 @@ export function workspaceTools(
         ),
     };
     tools.push(defineTool(scopedEdit), defineTool(scopedWrite));
+    const remove = workspace.remove;
+    if (remove)
+      tools.push(
+        defineTool({
+          name: 'delete',
+          label: '删除文件',
+          description:
+            'Delete one existing regular file in the project after the user confirms. No directories. Files over 2 MiB have no backup. Never retry a denied deletion.',
+          parameters: Type.Object({ path: filePath }, { additionalProperties: false }),
+          executionMode: 'sequential',
+          execute: (id, { path }, signal) =>
+            invoke(
+              id,
+              'delete',
+              signal,
+              async (signal) => ({
+                content: [{ type: 'text' as const, text: await remove(path, signal) }],
+                details: undefined,
+              }),
+              path,
+            ),
+        }),
+      );
   }
   if (check)
     tools.push(

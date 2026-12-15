@@ -45,9 +45,12 @@ export function prepareReview(
           (c) => c.outputDirectory && c.state !== 'denied' && c.state !== 'waiting',
         );
         // Coverage describes capture for the whole turn, independent of path filters and pagination.
+        const missing = source.changes?.some(
+          (c) => c.applied?.capture && c.applied.capture !== 'temporary',
+        );
         const tracking = commands?.some((c) => !c.tracking || c.tracking.state === 'unavailable')
           ? 'unavailable'
-          : commands?.some((c) => c.tracking?.state === 'partial')
+          : missing || commands?.some((c) => c.tracking?.state === 'partial')
             ? 'partial'
             : 'tracked';
         const changes = source.changes?.filter((c) => c.applied) ?? [];
@@ -70,6 +73,7 @@ export function prepareReview(
                 version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
               undone: !!applied.undone,
               ...(applied.command && { command: true }),
+              ...(applied.capture && { capture: applied.capture }),
               ...(applied.undone && { recovery: applied.recovery }),
             },
             snapshot() {
@@ -85,7 +89,8 @@ export function prepareReview(
         if (
           !matched &&
           (sequence !== undefined ||
-            (commands?.length && (target === undefined || !coverage.complete)))
+            !coverage.complete ||
+            (commands?.length && target === undefined))
         )
           yield { coverage };
       }
@@ -153,6 +158,7 @@ export function prepareFiles(
     request: Omit<NonNullable<Turn['fileApproval']>, 'id'>,
     signal: AbortSignal,
   ) => Promise<void>,
+  capture?: (version: string, bytes: Uint8Array) => void,
 ) {
   const cwd = project.checkAvailable();
   const observed = new Map<string, Observation>();
@@ -178,6 +184,7 @@ export function prepareFiles(
           turnId,
           version: final,
           ...((command || prior?.applied?.command) && { command: true }),
+          ...(prior?.applied?.capture && { capture: prior.applied.capture }),
         },
       });
     return { path, before: before ? raw(before) : null, after: after ? raw(after) : '' };
@@ -252,7 +259,14 @@ export function prepareFiles(
             raw({ ...file, text: after.replaceAll('\r\n', '\n') }),
           ).byteLength;
           await confirm(
-            { path, action: 'replace', bytes: file.bytes, backup: 'text', newBytes },
+            {
+              path,
+              action: 'replace',
+              bytes: file.bytes,
+              backup: 'text',
+              newBytes,
+              ...(previous && { earlier: previous.version === null ? 'created' : 'modified' }),
+            },
             signal,
           );
           signal.throwIfAborted();
@@ -291,5 +305,44 @@ export function prepareFiles(
     list: (path) => project.list(path),
     searchTarget: (path, allowFile) => project.searchTarget(path, allowFile),
   };
+  if (editable && confirm && capture)
+    workspace.remove = async (path, signal) => {
+      signal.throwIfAborted();
+      const deletion = await project.prepareDeletion(path);
+      const previous = changes.get(path);
+      if (previous && previous.applied?.version !== deletion.version)
+        throw new ChatError(409, '本轮修改后文件已变化，请重新核对');
+      const { version, bytes, backup, copy, original } = deletion;
+      await confirm(
+        {
+          path,
+          action: 'delete',
+          bytes,
+          backup,
+          ...(previous && { earlier: previous.version === null ? 'created' : 'modified' }),
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (copy && !previous) capture(version, copy);
+      deletion.remove();
+      pending.delete(path);
+      observed.delete(path);
+      if (previous) merge(path, null, null, false);
+      else
+        changes.set(path, {
+          path,
+          version,
+          applied: {
+            turnId,
+            version: null,
+            ...(backup !== 'text' && { capture: backup }),
+          },
+        });
+      record([...changes.values()], [{ path, before: original, after: '' }]);
+      return changes.has(path)
+        ? `File deleted. Original turn baseline: ${changes.get(path)?.applied?.capture ?? 'text'}.`
+        : 'File deleted. No net change this turn.';
+    };
   return { workspace, recordCommand };
 }
