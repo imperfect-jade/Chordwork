@@ -35,6 +35,8 @@ const skipSearch =
     ));
 
 const readOnlyTools = [
+  'diff',
+  'file_history',
   'find',
   'grep',
   'ls',
@@ -428,7 +430,13 @@ test('T101 replacing a directory closes inherited and overridden file access and
     { parts: ['回答引用旧目录资料'] },
     { parts: ['兄弟会话'] },
     { parts: ['不读取文件'] },
-    { tool: 'read', args: { path: 'fixture.txt' } },
+    {
+      calls: [
+        { tool: 'file_history', args: {} },
+        { tool: 'diff', args: { turn: 1 } },
+        { tool: 'read', args: { path: 'fixture.txt' } },
+      ],
+    },
     { parts: ['已核对新文件'] },
     { parts: ['独立讨论已记录'] },
     { parts: ['转入后延续原讨论'] },
@@ -527,6 +535,9 @@ test('T101 replacing a directory closes inherited and overridden file access and
   await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
   await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
   assert.equal(mock.requests[5].body.messages.at(-1).content, 'identical bytes');
+  const [listed, patch] = mock.requests[5].body.messages.filter((m) => m.role === 'tool');
+  assert.match(listed.content, /No recorded changes/);
+  assert.match(patch.content, /No recorded changes/);
   assert.equal(fileHistory(mock.requests[4]), undefined);
   assert.equal(promptCwd(mock.requests[5]), rebound.root.replaceAll('\\', '/'));
   assert.equal(readFileSync(join(copy, 'fixture.txt'), 'utf8'), 'identical bytes');
@@ -611,6 +622,115 @@ function fileHistory(request) {
   );
   return context && JSON.parse(messageText(context).slice(prefix.length));
 }
+
+test('T189 Pi reviews live and reverted turn diffs from the same snapshots as the user', async (t) => {
+  const path = 'src/设置.txt';
+  const created = 'src/new.txt';
+  const steps = [
+    { tool: 'read', args: { path } },
+    {
+      calls: [
+        { tool: 'edit', args: { path, edits: [{ oldText: 'old', newText: 'middle' }] } },
+        { tool: 'edit', args: { path, edits: [{ oldText: 'middle', newText: 'final' }] } },
+        { tool: 'write', args: { path: created, content: 'created-body' } },
+        { tool: 'diff', args: {} },
+      ],
+    },
+    { parts: ['done'] },
+    { tool: 'file_history', args: { limit: 1 } },
+    { tool: 'file_history', args: { offset: 1 } },
+    { tool: 'diff', args: { turn: 1, path } },
+    { tool: 'diff', args: { turn: 1, path: created } },
+    { tool: 'diff', args: {} },
+    { parts: ['reviewed'] },
+  ];
+  const { run, web, cli, dir, requests, input } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    true,
+  );
+  writeFileSync(join(dir, '设置.txt'), 'old\n');
+  const first = await run();
+  assert.equal(first.status, 'completed');
+  const result = (i) => requests[i].body.messages.at(-1).content;
+  const patch = await cli.diffFile(first.id, path);
+  const added = await cli.diffFile(first.id, created);
+  assert.ok(result(2).includes(patch), result(2));
+  assert.ok(result(2).includes(added));
+  assert.doesNotMatch(result(2), /middle/);
+  await web.undoFile(
+    first.id,
+    created,
+    first.changes.find((c) => c.path === created).applied.version,
+  );
+  writeFileSync(join(dir, '设置.txt'), 'external-body');
+  await web.setPermission({ chatId: first.chatId, mode: 'read-only' });
+  const second = await runTurn(cli, {
+    ...input,
+    version: 1,
+    id: crypto.randomUUID(),
+    permission: 'read-only',
+  });
+  assert.equal(second.status, 'completed');
+  assert.match(result(4), /offset=1/);
+  assert.match(result(4) + result(5), /设置\.txt/);
+  assert.match(result(4) + result(5), /new\.txt/);
+  assert.doesNotMatch(result(4) + result(5), /created-body|external-body|final/);
+  assert.ok(result(6).includes(patch));
+  assert.ok(result(7).includes(added));
+  assert.match(result(7), /undone/);
+  assert.doesNotMatch(result(8), /created-body|external-body|final/);
+  assert.match(result(8), /No recorded changes/);
+  assert.deepEqual(
+    second.tools.map((t) => t.action),
+    ['history', 'history', 'diff', 'diff', 'diff'],
+  );
+  assert.equal(existsSync(join(dir, 'new.txt')), false);
+  assert.equal(readFileSync(join(dir, '设置.txt'), 'utf8'), 'external-body');
+});
+
+test('T190 history is scoped to this chat and cannot grant write coverage', async (t) => {
+  const path = 'src/history.txt';
+  const steps = [
+    { tool: 'write', args: { path, content: 'history-marker' } },
+    { parts: ['ok'] },
+    { tool: 'file_history', args: {} },
+    { tool: 'diff', args: { turn: 1, path } },
+    { parts: ['ok'] },
+    { tool: 'diff', args: { turn: 1, path } },
+    { tool: 'write', args: { path, content: 'wrong' } },
+    { parts: ['ok'] },
+  ];
+  const { run, cli, input, requests, dir } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  await run();
+  await runTurn(cli, { ...input, id: crypto.randomUUID(), chatId: crypto.randomUUID() });
+  assert.doesNotMatch(JSON.stringify(requests[3].body.messages), /history\.txt/);
+  assert.doesNotMatch(JSON.stringify(requests[4].body.messages), /history-marker/);
+  const next = await runTurn(cli, { ...input, version: 1, id: crypto.randomUUID() });
+  assert.match(requests[6].body.messages.at(-1).content, /history-marker/);
+  assert.notEqual(next.tools.at(-1).state, 'completed');
+  assert.equal(readFileSync(join(dir, 'history.txt'), 'utf8'), 'history-marker');
+});
+
+test('T191 diff pages reconstruct the exact historical patch with explicit EOF', async (t) => {
+  const path = 'src/page.txt';
+  const content = '中文\n'.repeat(310);
+  const steps = [
+    { tool: 'write', args: { path, content } },
+    { tool: 'diff', args: { path } },
+    { tool: 'diff', args: { path, offset: 301 } },
+    { tool: 'diff', args: { path, offset: 9000 } },
+    { parts: ['ok'] },
+  ];
+  const { run, web, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const turn = await run();
+  const page = (i) => requests[i].body.messages.at(-1).content;
+  assert.match(page(2), /offset=301/);
+  const body = (i) => page(i).slice(page(i).indexOf('\n') + 1);
+  const combined = `${body(2)}\n${body(3)}`;
+  assert.equal(combined.slice(combined.indexOf('\n') + 1), await web.diffFile(turn.id, path));
+  assert.match(page(4), /End of diff/);
+});
 
 test('T187 Pi sees host file capabilities and a single undo without replaying files or granting tools', async (t) => {
   const path = 'src/undo-me.txt';
@@ -1315,7 +1435,7 @@ test('T145 provider schemas and search history describe real scope, filtering an
   const schemas = new Map(
     requests[0].body.tools.map(({ function: fn }) => [fn.name, fn.parameters.properties]),
   );
-  for (const name of ['read', 'edit', 'write', 'ls', 'find', 'grep']) {
+  for (const name of ['read', 'edit', 'write', 'ls', 'find', 'grep', 'file_history', 'diff']) {
     assert.match(schemas.get(name).path.description, /project-relative/i);
     assert.doesNotMatch(schemas.get(name).path.description, /or absolute/i);
   }

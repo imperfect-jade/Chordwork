@@ -244,6 +244,53 @@ test('T188 history sent to Pi is bounded, filters sensitive paths and prioritize
   assert.doesNotMatch(payload, /file-1\.txt|fixture-sensitive-name|unsafe|long-long/);
 });
 
+test('T192 file history hides sensitive paths and diff checks both complete snapshots before paging', async (t) => {
+  const secret = 'API_KEY=fixture-credential-marker';
+  const steps = [
+    { tool: 'file_history', args: {} },
+    { tool: 'diff', args: { turn: 1, limit: 1 } },
+    { tool: 'diff', args: { turn: 2, limit: 1 } },
+    { tool: 'diff', args: { turn: 3 } },
+    { parts: ['ok'] },
+  ];
+  const mock = await modelServer((_, i) => steps[i - 1]);
+  t.after(() => mock.close());
+  const review = {
+    currentTurn: 4,
+    *entries(selected) {
+      for (const turn of [1, 2, 3]) {
+        if (selected && selected !== turn) continue;
+        yield {
+          record: {
+            path: turn === 3 ? 'token=hidden-path-marker' : 'safe.txt',
+            change: 'modified',
+            turn,
+            undone: true,
+          },
+          snapshot: () => ({
+            before: turn === 1 ? secret : 'original',
+            after: turn === 2 ? secret : 'updated',
+          }),
+        };
+      }
+    },
+  };
+  const session = await createPiRuntime(mock.config).open({
+    instructions: 'test',
+    budget: new RequestBudget(steps.length),
+    workspace: { ...projectWorkspace({}, false), review },
+  });
+  t.after(() => session.close());
+  const events = [];
+  await session.run('review', (e) => events.push(e));
+  assert.match(mock.requests[1].body.messages.at(-1).content, /withheld/);
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests),
+    /hidden-path-marker|fixture-credential-marker/,
+  );
+  assert.equal(events.filter((e) => e.action === 'diff' && e.state === 'denied').length, 3);
+});
+
 test('T60 compression after a tool call does not replay a write', async (t) => {
   let applied = 0;
   const mock = await modelServer(

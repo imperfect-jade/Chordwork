@@ -70,16 +70,31 @@ export interface WorkspaceFile {
     signal: AbortSignal,
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
-export interface RevertedChange {
+export interface RecordedChange {
   turn: number;
   path: string;
   change: 'created' | 'modified' | 'deleted';
-  undone: true;
+  undone: boolean;
+  command?: boolean;
   recovery?: NonNullable<FileChange['applied']>['recovery'];
+}
+
+export type RevertedChange = RecordedChange & { undone: true };
+
+export interface FileReview {
+  currentTurn: number;
+  entries(
+    turn?: number,
+    path?: string,
+  ): Iterable<{
+    record: RecordedChange;
+    snapshot(): Pick<FileEdit, 'before' | 'after'>;
+  }>;
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   fileHistory?: RevertedChange[];
+  review?: FileReview;
   hasRecordedChange?(path: string): boolean;
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
@@ -126,7 +141,7 @@ export type ToolEvent = {
   search?: { tool: 'find' | 'grep'; filtered: boolean; truncated: boolean };
   type: 'tool';
   id: string;
-  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'check';
+  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'check' | 'history' | 'diff';
   state: 'started' | 'completed' | 'denied' | 'conflict' | 'failed' | 'cancelled';
   file?: string;
 };

@@ -1,8 +1,9 @@
-import type { CommandRecord, FileChange, TextFile } from '@chordwork/contracts';
+import type { CommandRecord, FileChange, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 import type {
   CommandChanges,
   FileEdit,
+  FileReview,
   ProjectSource,
   TaskWorkspace,
   WorkspaceFile,
@@ -11,6 +12,52 @@ import type {
 export interface FileTask {
   workspace: TaskWorkspace;
   maxRequests: number | null;
+}
+
+// Bind lookups to this chat and directory identity. Never accept a model-supplied storage ID.
+export function prepareReview(
+  project: ProjectSource,
+  history: Turn[],
+  current: Turn,
+  contextStart: number,
+  fileHistoryFrom: number,
+  load: (turnId: string, path: string) => Pick<FileEdit, 'before' | 'after'> | undefined,
+): FileReview {
+  const currentTurn = history.length + 1;
+  const turns = new Map<number, Pick<Turn, 'id' | 'changes'>>([[currentTurn, current]]);
+  for (let i = history.length - 1; i >= contextStart; i--) {
+    const prior = history[i];
+    if (prior?.changes?.length && (prior.bindingVersion ?? 0) >= fileHistoryFrom)
+      turns.set(i + 1, { id: prior.id, changes: prior.changes });
+  }
+  return {
+    currentTurn,
+    *entries(sequence, target) {
+      project.checkAvailable();
+      for (const [turn, source] of turns) {
+        if (sequence !== undefined && turn !== sequence) continue;
+        for (const { path, version, applied } of source.changes ?? []) {
+          if (!applied || (target !== undefined && path !== target)) continue;
+          yield {
+            record: {
+              turn,
+              path,
+              change:
+                version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
+              undone: !!applied.undone,
+              ...(applied.command && { command: true }),
+              ...(applied.undone && { recovery: applied.recovery }),
+            },
+            snapshot() {
+              const edit = load(source.id, path);
+              if (!edit) throw new ChatError(409, '缺少文件历史，无法核对差异');
+              return edit;
+            },
+          };
+        }
+      }
+    },
+  };
 }
 
 function raw(file: TextFile) {

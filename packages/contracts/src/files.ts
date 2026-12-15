@@ -72,7 +72,7 @@ export const toolRecordSchema = z.object({
   search: z
     .object({ tool: z.enum(['find', 'grep']), filtered: z.boolean(), truncated: z.boolean() })
     .optional(),
-  action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check']),
+  action: z.enum(['list', 'search', 'read', 'edit', 'write', 'check', 'history', 'diff']),
   file: path.optional(),
   state: z.enum(['completed', 'denied', 'conflict', 'failed', 'cancelled']),
 });

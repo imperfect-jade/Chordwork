@@ -8,7 +8,7 @@ import {
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
 } from '@earendil-works/pi-coding-agent';
-import { containsSecret } from '../sensitive.js';
+import { hiddenHistoryPath } from './review.js';
 
 // Prioritize recent recoveries, even when the original edit is outside the retained Pi history.
 export async function fileHistoryContext(history: RevertedChange[] = []) {
@@ -20,12 +20,7 @@ export async function fileHistoryContext(history: RevertedChange[] = []) {
     .toSorted((a, b) => recent(b) - recent(a) || Number(!!b.recovery) - Number(!!a.recovery))
     .slice(0, 20)) {
     const length = JSON.stringify(entry).length;
-    if (
-      length > remaining ||
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(entry.path) ||
-      (await containsSecret(entry.path))
-    )
-      continue;
+    if (length > remaining || (await hiddenHistoryPath(entry.path))) continue;
     changes.push(entry);
     remaining -= length;
   }

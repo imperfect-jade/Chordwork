@@ -11,6 +11,7 @@ import {
 import { Type } from 'typebox';
 import { safeText } from '../sensitive.js';
 import { directoryTools, type Invoke } from './directory.js';
+import { reviewTools } from './review.js';
 
 const filePath = Type.String({
   minLength: 1,
@@ -151,6 +152,7 @@ export function workspaceTools(
       ),
   });
   const tools: ToolDefinition[] = [...directoryTools(cwd, workspace, invoke), scopedRead];
+  if (workspace.review) tools.push(...reviewTools(workspace.review, invoke, filePath));
   if (workspace.editable) {
     const edit = createEditToolDefinition(cwd);
     const scopedEdit: typeof edit = {

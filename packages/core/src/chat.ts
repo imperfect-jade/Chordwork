@@ -9,7 +9,7 @@ import type {
   Turn,
 } from '@chordwork/contracts';
 import { ChatError } from './error.js';
-import { type FileTask, prepareFiles } from './files.js';
+import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import type { AgentSession, ContextCheckpoint, ContextTurn } from './runtime.js';
 import {
@@ -32,6 +32,7 @@ export interface ConversationStore {
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
+  edit(turnId: string, path: string): Pick<FileEdit, 'before' | 'after'> | undefined;
   context(id: string): SavedContext | undefined;
   save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext): void;
 }
@@ -193,22 +194,19 @@ export class Conversations {
         turn.changes = changes;
         this.store.save(chat, turn, edits);
       });
-      // Only share reversals. Never replay ordinary edits or records from another directory.
+      const review = prepareReview(
+        files,
+        saved?.turns ?? [],
+        turn,
+        contextStart,
+        project.fileHistoryFrom ?? 0,
+        (turnId, path) => this.store.edit(turnId, path),
+      );
+      workspace.review = review;
+      // Only reversals enter context automatically. Other records require a tool call.
       workspace.fileHistory = [];
-      for (const [index, prior] of (saved?.turns ?? []).entries()) {
-        if (index < contextStart || (prior.bindingVersion ?? 0) < (project.fileHistoryFrom ?? 0))
-          continue;
-        for (const { path, version, applied } of prior.changes ?? []) {
-          if (!applied?.undone) continue;
-          workspace.fileHistory.push({
-            turn: index + 1,
-            path,
-            change:
-              version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
-            undone: true,
-            recovery: applied.recovery,
-          });
-        }
+      for (const { record } of review.entries()) {
+        if (record.undone) workspace.fileHistory.push({ ...record, undone: true });
       }
       if (prepareCommand) {
         if (commandTools) workspace.commandTools = commandTools;
