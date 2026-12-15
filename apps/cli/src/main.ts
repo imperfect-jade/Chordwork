@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
 import { fileCommand, fileUsage } from './files.js';
+import { gitCommand, gitUsage } from './git.js';
 import { chatPermission, flags, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
@@ -24,6 +25,7 @@ const usage = `Chordwork
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
   send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--requests 上限]
 ${fileUsage}
+${gitUsage}
   chat [对话 ID]   交互对话
 
 脚本命令可在最后追加 --json。交互终端不带参数时进入对话。`;
@@ -56,6 +58,7 @@ async function main() {
       args.length === 5 &&
       ['allow', 'deny'].includes(rest[1] ?? '')) ||
     command === 'files' ||
+    command === 'git' ||
     command === 'services' ||
     command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
@@ -95,6 +98,11 @@ async function main() {
   if (command === 'permission' && id && input) {
     const result = await chatPermission(client, id, input);
     console.log(json ? JSON.stringify(result) : `对话权限 · ${result.mode}`);
+    return;
+  }
+  if (command === 'git') {
+    const result = await gitCommand(client, args.slice(1), json);
+    console.log(json ? result : clean(result));
     return;
   }
   if (command === 'files') {

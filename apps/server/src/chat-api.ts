@@ -6,6 +6,7 @@ import {
   localFolders,
   ProjectFiles,
   projectAccess,
+  queryGit,
   recordedPatch,
   type systemCredentials,
 } from '@chordwork/adapters';
@@ -25,6 +26,8 @@ import {
   editRefSchema,
   fileRequestSchema,
   folderSelectionSchema,
+  gitRequestSchema,
+  gitResultSchema,
   pairingSchema,
   permissionChangeSchema,
   profileRef,
@@ -189,6 +192,17 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/git') {
+        const input = parse(gitRequestSchema, await body(req));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const result = await queryGit(
+          this.files(input.projectId, input),
+          input.query,
+          controller.signal,
+        );
+        return reply(res, gitResultSchema.parse(result));
+      }
       if (path === '/v1/files') {
         const input = parse(fileRequestSchema, await body(req, 7 * 1024 * 1024));
         const controller = new AbortController();

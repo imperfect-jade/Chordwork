@@ -16,6 +16,9 @@ import {
   fileEntrySchema,
   fileRecoverySchema,
   folderSelectionSchema,
+  type GitQuery,
+  type GitResult,
+  gitResultSchema,
   historySchema,
   hostSchema,
   indexSchema,
@@ -57,6 +60,8 @@ export type {
   FileChange,
   FileEntry,
   FileRecovery,
+  GitQuery,
+  GitResult,
   History,
   HostInfo,
   Listing,
@@ -186,6 +191,22 @@ export class ChatClient {
         await this.request('projects/pick-folder', {}, signal ?? AbortSignal.timeout(310_000))
       ).json(),
     ).root;
+  }
+  private readonly gitRequests = new Map<string, Promise<GitResult>>();
+  async git(projectId: string, bindingVersion: number, query: GitQuery, signal?: AbortSignal) {
+    const input = { projectId, bindingVersion, query };
+    const fetchGit = async () =>
+      gitResultSchema.parse(
+        await (await this.request('git', input, signal ?? AbortSignal.timeout(35000))).json(),
+      );
+    // Share only within a client and never couple independently cancellable requests.
+    if (signal) return fetchGit();
+    const key = JSON.stringify(input);
+    const pending = this.gitRequests.get(key);
+    if (pending) return pending;
+    const task = fetchGit().finally(() => this.gitRequests.delete(key));
+    this.gitRequests.set(key, task);
+    return task;
   }
   private async files(request: FileRequest, signal?: AbortSignal) {
     return (await this.request('files', request, signal)).json();

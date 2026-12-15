@@ -1,6 +1,7 @@
 export * from './chat.js';
 export * from './debug.js';
 export * from './files.js';
+export * from './git.js';
 export * from './projects.js';
 export * from './services.js';
 

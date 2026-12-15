@@ -2,6 +2,7 @@ export { inspectHost } from './harnesses/inspect.js';
 export { recordedPatch } from './patch.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';
 export { prepareWindowsCommand, projectAccess } from './sandbox/foreground.js';
+export { queryGit } from './sandbox/git.js';
 export { windowsForegroundAvailable } from './sandbox/mxc.js';
 export { inspectSandbox, verifySandbox } from './sandbox/verify.js';
 export { ChatStore } from './storage/chat.js';

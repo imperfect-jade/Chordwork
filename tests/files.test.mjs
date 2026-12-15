@@ -21,6 +21,7 @@ import { ChatClient, fileApprovalDetail } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
+import { initGit } from './support/git.mjs';
 import { modelServer } from './support/model.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -89,6 +90,27 @@ async function setup(t) {
   }
   return { web, cli, guest, id, root, dir, home, command, api };
 }
+test('T225 Git client and CLI share read-only status and reject missing pairing, unsafe inputs or stale binding', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const { web, guest, root, id, command } = await setup(t);
+  const status = { action: 'status' };
+  await assert.rejects(guest.git(id, 0, status), { status: 401 });
+  await assert.rejects(web.git(id, 1, status), { status: 409 });
+  await assert.rejects(web.git(id, 0, { ...status, argv: ['add'] }), { status: 400 });
+  initGit(root);
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
+  writeFileSync(join(root, 'a.txt'), 'hello\n');
+  const [one, two] = await Promise.all([web.git(id, 0, status), web.git(id, 0, status)]);
+  assert.equal(one, two);
+  assert.deepEqual(await command(['git', 'status', id]), one);
+  assert.deepEqual(
+    one.entries.map((e) => e.path),
+    ['.gitignore', 'a.txt'],
+  );
+  assert.match((await command(['git', 'diff', id, 'untracked', 'a.txt'])).patch, /\+hello/);
+});
+
 test('T162 file tools, search and commands share project boundaries and reserved paths', async (t) => {
   const { web, cli, id, root, home, api } = await setup(t);
   const files = api.files(id, { bindingVersion: 0 });

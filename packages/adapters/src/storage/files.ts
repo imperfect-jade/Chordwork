@@ -243,6 +243,16 @@ export class ProjectFiles {
     return full;
   }
 
+  // Deleted paths are valid Git results. Never accept a restricted component, even for history.
+  gitPath(path: string, directory = false) {
+    try {
+      return this.locate(path, directory ? 'directory' : 'search');
+    } catch (error) {
+      if (error instanceof MissingPath) return undefined;
+      throw error;
+    }
+  }
+
   async list(path: string): Promise<Listing> {
     const dir = this.locate(path, 'directory');
     const items = await readdir(dir, { withFileTypes: true });
