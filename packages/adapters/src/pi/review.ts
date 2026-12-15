@@ -148,7 +148,9 @@ export function reviewTools(
           if (await hiddenHistoryPath(record.path))
             throw new ChatError(403, '历史路径已被敏感信息检查拦截');
           let patch = '';
-          if (record.capture && compare !== 'after_to_disk') {
+          if (record.directory) {
+            if (live) throw new ChatError(415, '目录没有文本比对，请使用 ls 核对目录内容');
+          } else if (record.capture && compare !== 'after_to_disk') {
             if (live) throw new ChatError(415, '此记录仅提供状态，无法比对原件');
           } else {
             const { before, after } = snapshot();

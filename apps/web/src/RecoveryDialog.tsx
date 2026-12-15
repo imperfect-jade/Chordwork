@@ -92,7 +92,7 @@ export default function RecoveryDialog({
       }}
     >
       <h2>{title}</h2>
-      <p>只恢复列表中的文件。对话、历史差异和 Git 暂存状态会保留。</p>
+      <p>只恢复列表中的文件和目录。对话、历史差异和 Git 暂存状态会保留。</p>
       {preview?.warning && <p role="status">{preview.warning}</p>}
       {error && (
         <p role="alert" className="error">
@@ -101,7 +101,7 @@ export default function RecoveryDialog({
       )}
       {result ? (
         <div role="status">
-          <p>已处理 {result.completed.length} 个文件。</p>
+          <p>已处理 {result.completed.length} 项。</p>
           {result.error && <p>{result.error}</p>}
           {result.pending.length > 0 && <p>待核对 · {result.pending.join('、')}</p>}
         </div>
@@ -127,7 +127,11 @@ export default function RecoveryDialog({
                   <span>
                     {entry.path}
                     <small>
-                      {actionLabels[entry.action]}
+                      {entry.directory && entry.action === 'restore'
+                        ? '重建目录'
+                        : entry.directory && entry.action === 'delete'
+                          ? '移除新建目录'
+                          : actionLabels[entry.action]}
                       {entry.reason && ` · ${entry.reason}`}
                     </small>
                   </span>

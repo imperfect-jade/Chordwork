@@ -123,14 +123,38 @@ test('T203 binary backups expire at restart but deleted text remains recoverable
   assert.equal(existsSync(binPath), false);
 });
 
-test('T195 creating the approved output root before capture cannot imply full tracking', async (t) => {
+test('T205 command directory deltas restore nested text and empty directories after restart', async (t) => {
+  const { turn, output, restart } = fixture(t);
+  mkdirSync(join(output, 'old/empty'), { recursive: true });
+  writeFileSync(join(output, 'old/x'), 'original');
+  const item = turn();
+  const summary = await item.run(() => {
+    renameSync(join(output, 'old'), join(output, 'new'));
+  });
+  assert.deepEqual(summary, { state: 'tracked', files: 2, directories: 4 });
+  const service = restart();
+  const preview = service.preview(item.target);
+  assert.ok(preview.confirmation, JSON.stringify(preview.entries));
+  assert.equal(service.apply(item.target, preview.confirmation).state, 'completed');
+  assert.ok(existsSync(join(output, 'old/empty')));
+  assert.equal(readFileSync(join(output, 'old/x'), 'utf8'), 'original');
+  assert.ok(!existsSync(join(output, 'new')));
+});
+
+test('T195 records the approved output root only on first creation', async (t) => {
   const { files } = fixture(t);
   for (const expected of [true, false]) {
     const scope = files.commandScope('_out');
     scope.verify();
     const tracker = trackOutput(files, '_out', scope.outputDirectory, scope.createsOutputDirectory);
     try {
-      assert.deepEqual(await tracker.finish(), { partial: expected, files: [] });
+      assert.deepEqual(await tracker.finish(), {
+        partial: false,
+        files: [],
+        ...(expected && {
+          directories: [{ path: '_out', before: null, after: files.directoryVersion('_out') }],
+        }),
+      });
     } finally {
       tracker.close();
     }

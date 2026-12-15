@@ -61,12 +61,32 @@ export function trackOutput(
       for (const [name, original] of before.directories) {
         if (after.directories.has(name) && after.directories.get(name) !== original) return;
       }
-      // Directories themselves never have a file edit that can restore them.
-      const partial =
-        createdRoot ||
-        before.directories.size !== after.directories.size ||
-        [...before.directories.keys()].some((name) => !after.directories.has(name));
-      const result: CommandChanges = { partial, files: [] };
+      const result: CommandChanges = { partial: false, files: [] };
+      const removed = new Set<string>();
+      for (const name of new Set([...before.directories.keys(), ...after.directories.keys()])) {
+        const previous =
+          createdRoot && name === path ? null : (before.directories.get(name) ?? null);
+        const current = after.directories.get(name) ?? null;
+        if (previous === current) continue;
+        try {
+          if (
+            before.entries.has(name) ||
+            after.entries.has(name) ||
+            touched.has(name) ||
+            name.length > 4096 ||
+            /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) ||
+            (await containsSecret(name))
+          ) {
+            result.partial = true;
+            continue;
+          }
+          if (current === null) removed.add(name);
+          result.directories ??= [];
+          result.directories.push({ path: name, before: previous, after: current });
+        } catch {
+          result.partial = true;
+        }
+      }
       for (const name of new Set([...before.entries.keys(), ...after.entries.keys()])) {
         const previous = before.entries.get(name);
         const current = after.entries.get(name);
@@ -100,7 +120,7 @@ export function trackOutput(
       // Screening is asynchronous. Recheck the live version before publication.
       result.files = result.files.filter((change) => {
         try {
-          files.verifyUndo(change.path, change.after?.version ?? null);
+          files.verifyUndo(change.path, change.after?.version ?? null, removed);
           if (!touched.has(change.path)) return true;
         } catch {
           /* A changed or unavailable target cannot be safely restored. */
@@ -108,6 +128,15 @@ export function trackOutput(
         result.partial = true;
         return false;
       });
+      for (const dir of result.directories ?? []) {
+        try {
+          if (touched.has(dir.path)) return;
+          if (dir.after === null) files.verifyUndo(dir.path, null, removed);
+          else if (files.directoryVersion(dir.path) !== dir.after) return;
+        } catch {
+          return;
+        }
+      }
       if (!observer.overlap) return result;
     },
   };

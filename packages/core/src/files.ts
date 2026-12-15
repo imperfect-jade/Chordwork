@@ -2,6 +2,7 @@ import type { CommandRecord, FileChange, TextFile, Turn } from '@chordwork/contr
 import { ChatError } from './error.js';
 import type {
   CommandChanges,
+  DirectoryChange,
   FileEdit,
   FileReview,
   ProjectSource,
@@ -54,11 +55,13 @@ export function prepareReview(
             ? 'partial'
             : 'tracked';
         const changes = source.changes?.filter((c) => c.applied) ?? [];
+        const directories = changes.filter((c) => c.applied?.directory).length;
         const coverage: TurnTracking = {
           turn,
           tracking,
           complete: tracking === 'tracked',
-          recordedFiles: changes.length,
+          recordedFiles: changes.length - directories,
+          ...(directories && { recordedDirectories: directories }),
         };
         let matched = false;
         for (const { path, version, applied } of changes) {
@@ -72,6 +75,7 @@ export function prepareReview(
               change:
                 version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
               undone: !!applied.undone,
+              ...(applied.directory && { directory: true }),
               ...(applied.command && { command: true }),
               ...(applied.capture && { capture: applied.capture }),
               ...(applied.undone && { recovery: applied.recovery }),
@@ -190,6 +194,26 @@ export function prepareFiles(
     return { path, before: before ? raw(before) : null, after: after ? raw(after) : '' };
   }
 
+  function directory({ path, before, after }: DirectoryChange, command: boolean) {
+    const prior = changes.get(path);
+    if (prior && (!prior.applied?.directory || prior.applied.version !== before))
+      throw new ChatError(409, '本轮目录已变化，请核对历史');
+    const version = prior ? prior.version : before;
+    if (version === after) changes.delete(path);
+    else
+      changes.set(path, {
+        path,
+        version,
+        applied: {
+          turnId,
+          version: after,
+          directory: true,
+          ...((command || prior?.applied?.command) && { command: true }),
+        },
+      });
+    return { path, before: null, after: '' };
+  }
+
   function recordCommand(entry: CommandRecord, batch: CommandChanges) {
     const edits: FileEdit[] = [];
     let partial = batch.partial;
@@ -203,7 +227,21 @@ export function prepareFiles(
       }
       edits.push(merge(path, before, after, true));
     }
-    entry.tracking = { state: partial ? 'partial' : 'tracked', files: edits.length };
+    const files = edits.length;
+    for (const dir of batch.directories ?? []) {
+      try {
+        edits.push(directory(dir, true));
+      } catch (error) {
+        if (!(error instanceof ChatError)) throw error;
+        partial = true;
+      }
+    }
+    const directories = edits.length - files;
+    entry.tracking = {
+      state: partial ? 'partial' : 'tracked',
+      files,
+      ...(directories && { directories }),
+    };
     record([...changes.values()], edits);
   }
   function open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
@@ -305,6 +343,14 @@ export function prepareFiles(
     list: (path) => project.list(path),
     searchTarget: (path, allowFile) => project.searchTarget(path, allowFile),
   };
+  if (editable)
+    workspace.mkdir = (path, signal) => {
+      signal.throwIfAborted();
+      project.ensureDirectory(path, (change) => {
+        const edit = directory(change, false);
+        record([...changes.values()], [edit]);
+      });
+    };
   if (editable && confirm && capture)
     workspace.remove = async (path, signal) => {
       signal.throwIfAborted();

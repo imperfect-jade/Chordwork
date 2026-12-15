@@ -157,7 +157,9 @@ function Diff({
           onClick={undo}
         >
           {change.applied?.version === null
-            ? '恢复已删除文件'
+            ? change.applied.directory
+              ? '重建目录'
+              : '恢复已删除文件'
             : change.version === null
               ? '撤销新建'
               : '撤销本次修改'}

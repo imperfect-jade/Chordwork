@@ -42,13 +42,19 @@ export function commandFileStatus(command: CommandRecord) {
   const tracking = command.tracking;
   if (!tracking || tracking.state === 'unavailable')
     return '没有可靠的命令文件记录，请手动核对输出目录。';
-  const summary = `执行期间记录了 ${tracking.files} 个文件的变化。`;
+  const summary = `执行期间记录了 ${tracking.files} 个文件${tracking.directories ? `、${tracking.directories} 个目录` : ''}的变化。`;
   return tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary;
 }
 
 export function changeLabel(change: FileChange) {
   if (!change.applied) return '建议';
   if (change.applied.undone) return '已撤销';
+  if (change.applied.directory)
+    return change.version === null
+      ? '新建目录'
+      : change.applied.version === null
+        ? '删除目录'
+        : '替换目录';
   if (change.applied.version === null) return '删除';
   return change.version === null ? '新增' : '修改';
 }

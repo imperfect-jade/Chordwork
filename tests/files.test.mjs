@@ -432,6 +432,38 @@ test('T204 deletion checks target identity, redacts sensitive data and expires o
   await assert.rejects(web.decideFile({ ...last, allow: true }), { status: 409 });
 });
 
+test('T206 mkdir and Pi write record created parents and undo only the selected tree', async (t) => {
+  const steps = [
+    { tool: 'mkdir', args: { path: 'src/a/empty' } },
+    { tool: 'write', args: { path: 'src/a/b/c.txt', content: 'ok' } },
+    { tool: 'file_history', args: {} },
+    { tool: 'diff', args: {} },
+    { parts: ['done'] },
+  ];
+  const { web, cli, dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const turn = await run();
+  assert.deepEqual(
+    turn.changes.map((c) => c.path),
+    ['src/a', 'src/a/empty', 'src/a/b', 'src/a/b/c.txt'],
+  );
+  assert.match(requests[3].body.messages.at(-1).content, /"recordedDirectories":3/);
+  assert.match(requests[4].body.messages.at(-1).content, /"directory":true/);
+  assert.match(await cli.diffFile(turn.id, 'src/a'), /目录/);
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const preview = await web.previewRecovery(target);
+  assert.ok(preview.confirmation);
+  writeFileSync(join(dir, 'a/user'), 'keep');
+  await assert.rejects(cli.applyRecovery(target, preview.confirmation), { status: 409 });
+  assert.equal((await cli.previewRecovery(target)).confirmation, null);
+  assert.equal(readFileSync(join(dir, 'a/b/c.txt'), 'utf8'), 'ok');
+  renameSync(join(dir, 'a/user'), join(dir, 'user'));
+  assert.equal(
+    (await cli.applyRecovery(target, (await web.previewRecovery(target)).confirmation)).state,
+    'completed',
+  );
+  assert.equal(existsSync(join(dir, 'a')), false);
+});
+
 test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
   const path = 'src/version.txt';
   const steps = [
@@ -2173,13 +2205,13 @@ test('write respects the project boundary and file versions even for ignored fil
   const turn = await run();
   assert.deepEqual(
     turn.changes.map((c) => c.path),
-    ['src/ignore.ts', 'src/new.ts'],
+    ['src/missing', 'src/missing/new', 'src/ignore.ts', 'src/new.ts'],
   );
   assert.equal(turn.tools.length, paths.length);
-  assert.ok(turn.tools.slice(0, -2).every((e) => e.state !== 'completed'));
+  assert.ok([0, 1, 2, 4].every((i) => turn.tools[i].state !== 'completed'));
   assert.equal(readFileSync(join(dir, 'ignore.ts'), 'utf8'), 'proposal');
   assert.deepEqual(readdirSync(outside), []);
-  assert.equal(existsSync(join(dir, 'missing')), false);
+  assert.equal(readFileSync(join(dir, 'missing/new'), 'utf8'), 'proposal');
   assert.equal(readFileSync(join(dir, 'known.ts'), 'utf8'), 'keep');
   const written = await web.readFile(id, 'src/new.ts');
   assert.equal(written.text, 'proposal');

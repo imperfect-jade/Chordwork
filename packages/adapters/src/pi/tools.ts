@@ -205,7 +205,7 @@ export function workspaceTools(
       parameters: Type.Object({ ...write.parameters.properties, path: filePath }),
       executionMode: 'sequential',
       description:
-        'Create UTF-8 text (up to 1 MiB) in an existing project directory. To replace a file, wait for all read results covering its current version this turn. For partial changes use edit.',
+        'Create UTF-8 text (up to 1 MiB), including missing parent directories. To replace a file, wait for all read results covering its current version this turn. For partial changes use edit.',
       execute: (id, args, signal, update, ctx) =>
         invoke(
           id,
@@ -216,8 +216,15 @@ export function workspaceTools(
             const before = await safeText(await file.read(signal));
             const tool = createWriteToolDefinition(cwd, {
               operations: {
-                // The host already verified the parent. Only the user creates directories.
-                mkdir: async () => {},
+                mkdir: async () => {
+                  const parent = args.path.slice(0, Math.max(0, args.path.lastIndexOf('/')));
+                  if (parent && workspace.mkdir) {
+                    if (Buffer.byteLength(args.content) > 1024 * 1024)
+                      throw new ChatError(413, '文本文件超过 1 MiB');
+                    await safeText(args.content);
+                    workspace.mkdir(parent, signal);
+                  }
+                },
                 writeFile: writer(file, before, signal),
               },
             });
@@ -227,6 +234,37 @@ export function workspaceTools(
         ),
     };
     tools.push(defineTool(scopedEdit), defineTool(scopedWrite));
+    const mkdir = workspace.mkdir;
+    if (mkdir)
+      tools.push(
+        defineTool({
+          name: 'mkdir',
+          label: '创建目录',
+          description:
+            'Create a project directory and missing parents. Existing directories are unchanged.',
+          parameters: Type.Object({ path: filePath }, { additionalProperties: false }),
+          executionMode: 'sequential',
+          execute: (id, { path }, signal) =>
+            invoke(
+              id,
+              'mkdir',
+              signal,
+              async (signal) => {
+                mkdir(path, signal);
+                return {
+                  content: [
+                    {
+                      type: 'text' as const,
+                      text: 'Directory ready. New directories are recorded in file history.',
+                    },
+                  ],
+                  details: undefined,
+                };
+              },
+              path,
+            ),
+        }),
+      );
     const remove = workspace.remove;
     if (remove)
       tools.push(

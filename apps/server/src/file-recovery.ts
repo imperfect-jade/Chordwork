@@ -16,6 +16,7 @@ export const captureStatus = {
   sensitive: '疑似包含凭据，未备份，无法恢复。',
 };
 interface RestoreFile {
+  directory?: boolean;
   path: string;
   afterTurn: number;
   version: string | null;
@@ -57,8 +58,23 @@ export class FileRecoveryService {
     if (!step || !preview.confirmation)
       throw new ChatError(409, preview.entries[0]?.reason ?? '这次修改已经撤销');
     if (version !== step.version) throw new ChatError(409, '修改记录已更新，请重新查看差异');
-    files.undo(step.path, step.version, step.before, step.identity);
+    this.execute(files, step, new Map());
     this.store.saveRecovery(turnId, undefined, step);
+  }
+
+  private execute(files: ProjectFiles, step: RestoreFile, created: Map<string, string>) {
+    if (step.action === 'unchanged') return;
+    const parent = step.path.slice(0, Math.max(0, step.path.lastIndexOf('/')));
+    let expected = step.identity;
+    if (expected === 'pending-parent') {
+      if (created.get(parent) !== files.directoryVersion(parent))
+        throw new ChatError(409, '恢复中的目录已变化');
+      expected = files.verifyUndo(step.path, null);
+    }
+    if (step.directory) {
+      files.undoDirectory(step.path, step.version, expected);
+      if (step.action === 'restore') created.set(step.path, files.directoryVersion(step.path));
+    } else files.undo(step.path, step.version, step.before, expected);
   }
 
   apply(target: RecoveryTarget, confirmation: string): FileRecovery {
@@ -73,10 +89,10 @@ export class FileRecoveryService {
       pending: steps.map((step) => step.path),
     };
     this.store.saveRecovery(target.turnId, result);
+    const created = new Map<string, string>();
     for (const [index, step] of steps.entries()) {
       try {
-        if (step.action !== 'unchanged')
-          files.undo(step.path, step.version, step.before, step.identity);
+        this.execute(files, step, created);
       } catch (error) {
         result.state = 'partial';
         result.error = error instanceof ChatError ? error.message : '磁盘恢复失败，请核对文件';
@@ -130,6 +146,20 @@ export class FileRecoveryService {
     const paths = [...new Set(target.paths ?? groups.keys())].sort();
     const steps: RestoreFile[] = [];
     const entries: RecoveryPreview['entries'] = [];
+    const restoring = new Set<string>();
+    const removing = new Set<string>();
+    for (const path of paths) {
+      const group = groups.get(path);
+      const oldest = group?.at(-1);
+      if (!oldest) continue;
+      if (oldest.version === null && group?.[0]?.applied.version) removing.add(path);
+      if (
+        oldest.applied.directory &&
+        oldest.version !== null &&
+        group?.[0]?.applied.version === null
+      )
+        restoring.add(path);
+    }
     for (const path of paths) {
       try {
         const group = groups.get(path);
@@ -141,14 +171,19 @@ export class FileRecoveryService {
           path,
           group,
           history.chat.version,
+          restoring,
+          removing,
         );
         steps.push(step);
-        entries.push({ path, action: step.action });
+        entries.push({ path, action: step.action, ...(step.directory && { directory: true }) });
       } catch (error) {
         if (!(error instanceof ChatError)) throw error;
         entries.push({ path, action: 'conflict', reason: error.message });
       }
     }
+    // Recreate parents first. Remove only emptied directories, deepest first.
+    const order = (s: RestoreFile) => (!s.directory ? 0 : s.action === 'delete' ? 1 : -1);
+    steps.sort((a, b) => order(a) - order(b) || order(a) * (b.path.length - a.path.length));
     const confirmation =
       steps.length && steps.length === entries.length
         ? createHash('sha256')
@@ -180,6 +215,8 @@ export class FileRecoveryService {
     path: string,
     edits: AppliedChange[],
     afterTurn: number,
+    restoring: ReadonlySet<string>,
+    removing: ReadonlySet<string>,
   ) {
     const [latest, ...earlier] = edits;
     const oldest = earlier.at(-1) ?? latest;
@@ -194,6 +231,36 @@ export class FileRecoveryService {
         throw new ChatError(409, '两次记录之间有其他文件修改，无法安全恢复');
       expected = edit.version;
     }
+    const version = latest.applied.version;
+    if (edits.some((c) => !!c.applied.directory !== !!oldest.applied.directory))
+      throw new ChatError(409, '路径类型发生变化，请分轮恢复');
+    if (oldest.applied.directory) {
+      const action =
+        oldest.version === null
+          ? version === null
+            ? 'unchanged'
+            : 'delete'
+          : version === null
+            ? 'restore'
+            : 'unchanged';
+      const identity =
+        version === null
+          ? files.verifyUndo(path, null, restoring)
+          : action === 'delete'
+            ? files.verifyDirectoryRemoval(path, version, removing)
+            : files.directoryVersion(path);
+      if (version && identity !== version) throw new ChatError(409, '目录已被替换');
+      return {
+        directory: true,
+        path,
+        afterTurn,
+        version,
+        identity,
+        before: null,
+        turns,
+        action,
+      } satisfies RestoreFile;
+    }
     const capture = oldest.applied.capture;
     if (capture && capture !== 'temporary') throw new ChatError(409, captureStatus[capture]);
     const before =
@@ -202,8 +269,7 @@ export class FileRecoveryService {
         : this.store.edit(oldest.applied.turnId, path)?.before;
     if (before === undefined || versionOf(before) !== oldest.version)
       throw new ChatError(409, '缺少有效的原始文件版本');
-    const version = latest.applied.version;
-    const identity = files.verifyUndo(path, version);
+    const identity = files.verifyUndo(path, version, restoring);
     const action =
       oldest.version === version ? 'unchanged' : before === null ? 'delete' : 'restore';
     return {

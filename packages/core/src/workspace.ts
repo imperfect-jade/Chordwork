@@ -38,6 +38,7 @@ export interface SearchTarget {
 
 /** Operations resolve under the authorized root, including at the point of write. */
 export interface ProjectSource {
+  ensureDirectory(path: string, created: (change: DirectoryChange) => void): void;
   prepareDeletion(path: string): Promise<{
     version: string;
     bytes: number;
@@ -81,6 +82,7 @@ export interface WorkspaceFile {
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
 export interface RecordedChange {
+  directory?: boolean;
   capture?: NonNullable<FileChange['applied']>['capture'];
   turn: number;
   path: string;
@@ -97,6 +99,7 @@ export interface TurnTracking {
   tracking: NonNullable<CommandRecord['tracking']>['state'];
   complete: boolean;
   recordedFiles: number;
+  recordedDirectories?: number;
 }
 
 type ReviewEntry = { coverage: TurnTracking } & (
@@ -114,6 +117,7 @@ export interface FileReview {
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  mkdir?(path: string, signal: AbortSignal): void;
   remove?(path: string, signal: AbortSignal): Promise<string>;
   fileHistory?: RevertedChange[];
   review?: FileReview;
@@ -145,7 +149,13 @@ export type CommandResult =
   { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out' };
 
 // Host only. File contents never travel in the command result sent to Pi.
+export interface DirectoryChange {
+  path: string;
+  before: string | null;
+  after: string | null;
+}
 export interface CommandChanges {
+  directories?: DirectoryChange[];
   partial: boolean;
   files: { path: string; before: TextFile | null; after: TextFile | null }[];
 }
@@ -163,7 +173,17 @@ export type ToolEvent = {
   search?: { tool: 'find' | 'grep'; filtered: boolean; truncated: boolean };
   type: 'tool';
   id: string;
-  action: 'list' | 'search' | 'read' | 'edit' | 'write' | 'delete' | 'check' | 'history' | 'diff';
+  action:
+    | 'list'
+    | 'search'
+    | 'read'
+    | 'edit'
+    | 'write'
+    | 'delete'
+    | 'mkdir'
+    | 'check'
+    | 'history'
+    | 'diff';
   state: 'started' | 'completed' | 'denied' | 'conflict' | 'failed' | 'cancelled';
   file?: string;
 };

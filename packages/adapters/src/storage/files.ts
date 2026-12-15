@@ -11,9 +11,11 @@ import {
   mkdirSync,
   opendirSync,
   openSync,
+  readdirSync,
   readSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   type Stats,
   unlinkSync,
   writeFileSync,
@@ -22,6 +24,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import {
   ChatError,
+  type DirectoryChange,
   type FileEntry,
   type FileRequest,
   isWorkspaceMetadata,
@@ -378,10 +381,15 @@ export class ProjectFiles {
     }
   }
 
-  verifyUndo(path: string, version: string | null) {
+  verifyUndo(path: string, version: string | null, restoring?: ReadonlySet<string>) {
     try {
       requireWritablePath(path);
       if (version === null) {
+        const parentPath = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+        if (restoring?.has(parentPath)) {
+          validate(path.slice(parentPath.length + 1));
+          return 'pending-parent';
+        }
         const parent = dirname(this.locate(path, 'new'));
         accessSync(parent, constants.W_OK | constants.X_OK);
         return identity(lstatSync(parent, { bigint: true }));
@@ -501,7 +509,74 @@ export class ProjectFiles {
   }
 
   checkNew(path: string) {
-    this.locate(path, 'new');
+    for (const part of path.split('/')) validate(part);
+    try {
+      this.locate(path, 'new');
+    } catch (error) {
+      if (!(error instanceof MissingPath)) throw error;
+    }
+  }
+
+  directoryVersion(path: string) {
+    return createHash('sha256')
+      .update(identity(lstatSync(this.locate(path, 'directory'), { bigint: true })))
+      .digest('hex');
+  }
+
+  ensureDirectory(path: string, created: (change: DirectoryChange) => void) {
+    requireWritablePath(path);
+    const parts = path.split('/');
+    for (const part of parts) validate(part);
+    let current = '';
+    try {
+      for (const part of parts) {
+        current = current ? `${current}/${part}` : part;
+        try {
+          this.locate(current, 'directory');
+          continue;
+        } catch (error) {
+          if (!(error instanceof MissingPath)) throw error;
+        }
+        const full = this.locate(current, 'new');
+        mkdirSync(full, { mode: 0o700 });
+        noteFileWrite(full);
+        created({ path: current, before: null, after: this.directoryVersion(current) });
+      }
+    } catch (error) {
+      ioError(error);
+    }
+  }
+
+  verifyDirectoryRemoval(path: string, version: string, removing: ReadonlySet<string>) {
+    try {
+      requireWritablePath(path);
+      if (this.directoryVersion(path) !== version) throw new ChatError(409, '目录已被替换，请核对');
+      const full = this.locate(path, 'directory');
+      if (readdirSync(full).some((name) => !removing.has(`${path}/${name}`)))
+        throw new ChatError(409, '目录含有恢复范围外的内容');
+      accessSync(dirname(full), constants.W_OK | constants.X_OK);
+      return version;
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+
+  undoDirectory(path: string, version: string | null, expected: string) {
+    try {
+      if (version === null) {
+        if (this.verifyUndo(path, null) !== expected) throw new ChatError(409, '父目录已被替换');
+        const full = this.locate(path, 'new');
+        mkdirSync(full, { mode: 0o700 });
+        noteFileWrite(full);
+      } else {
+        this.verifyDirectoryRemoval(path, version, new Set());
+        const full = this.locate(path, 'directory');
+        rmdirSync(full);
+        noteFileWrite(full);
+      }
+    } catch (error) {
+      ioError(error);
+    }
   }
 
   // Only called after approval. Do not infer deletion from an incomplete walk.
@@ -515,7 +590,7 @@ export class ProjectFiles {
     while (pending.length) {
       const path = pending.pop() as string;
       const directory = this.locate(path, 'directory');
-      directories.set(path, identity(lstatSync(directory, { bigint: true })));
+      directories.set(path, this.directoryVersion(path));
       const dir = opendirSync(directory);
       try {
         for (let item = dir.readSync(); item; item = dir.readSync()) {
@@ -541,8 +616,7 @@ export class ProjectFiles {
       }
     }
     for (const [path, expected] of directories) {
-      if (identity(lstatSync(this.locate(path, 'directory'), { bigint: true })) !== expected)
-        return;
+      if (this.directoryVersion(path) !== expected) return;
     }
     return { directories, entries };
   }
