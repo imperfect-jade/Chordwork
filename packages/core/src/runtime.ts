@@ -1,3 +1,7 @@
+import type { RequestTrace, ToolTrace } from '@chordwork/contracts';
+
+export type { DebugQuery, DebugTurn, RequestTrace, ToolTrace } from '@chordwork/contracts';
+
 import type { TaskWorkspace, ToolEvent } from './workspace.js';
 
 export interface ContextCheckpoint {
@@ -50,45 +54,6 @@ export type TurnResult =
   | { status: 'cancelled' }
   | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' };
 
-export interface RequestTrace {
-  kind: 'request';
-  id: number;
-  purpose: 'chat' | 'compaction';
-  start: number;
-  end?: number;
-  state:
-    | 'running'
-    | 'pending'
-    | 'deferred'
-    | 'blocked'
-    | 'stop'
-    | 'length'
-    | 'toolUse'
-    | 'error'
-    | 'aborted';
-  usage?: Pick<
-    Extract<RuntimeEvent, { type: 'usage' }>,
-    'input' | 'output' | 'cacheRead' | 'cacheWrite'
-  >;
-  cacheReported?: boolean;
-  system: number;
-  user: number;
-  assistant: number;
-  definitions: number;
-  tools: { call: number | null; length: number; repeat: boolean | null }[];
-}
-export interface ToolTrace {
-  kind: 'tool';
-  id: number;
-  request: number;
-  batch: number;
-  name: string;
-  start?: number;
-  end?: number;
-  state: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
-  length?: number;
-  truncated?: boolean;
-}
 export type TraceSink = (record: RequestTrace | ToolTrace) => void;
 
 export interface AgentSession {

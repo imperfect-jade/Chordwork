@@ -4,7 +4,11 @@ import {
   type ConnectionInput,
   type CreateProject,
   chatSchema,
+  type DebugAction,
+  type DebugQuery,
   type Discussion,
+  debugPageSchema,
+  debugSettingsSchema,
   discoveredSchema,
   eventSchema,
   type FileChange,
@@ -46,6 +50,9 @@ export type {
   CommandRecord,
   ConnectionInput,
   CreateProject,
+  DebugAction,
+  DebugQuery,
+  DebugTurn,
   Discussion,
   FileChange,
   FileEntry,
@@ -61,6 +68,7 @@ export type {
   RebindTarget,
   RecoveryPreview,
   RecoveryTarget,
+  RequestTrace,
   SaveService,
   SearchResult,
   SendInput,
@@ -68,6 +76,7 @@ export type {
   ServiceCheck,
   ServiceView,
   TextFile,
+  ToolTrace,
   Turn,
 } from '@chordwork/contracts';
 
@@ -107,6 +116,12 @@ export class ChatClient {
     return response;
   }
 
+  async debugSettings(action?: DebugAction) {
+    return debugSettingsSchema.parse(await (await this.request('debug/settings', action)).json());
+  }
+  async debugPage(query: DebugQuery, signal?: AbortSignal) {
+    return debugPageSchema.parse(await (await this.request('debug', query, signal)).json());
+  }
   async pair(code: string) {
     return tokenSchema.parse(await (await this.request('pair', { code })).json()).token;
   }

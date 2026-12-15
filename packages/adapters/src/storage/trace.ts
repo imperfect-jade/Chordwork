@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { TraceSink } from '@chordwork/core';
+import type { DebugQuery, TraceSink, Turn } from '@chordwork/core';
 
 const retention = 7 * 24 * 60 * 60 * 1000;
 
@@ -28,6 +28,65 @@ export class TraceStore {
   }
   close() {
     clearInterval(this.timer);
+  }
+  settings() {
+    const recent = this.db
+      .prepare(
+        'SELECT t.chat FROM traces x JOIN turns t ON x.turn=t.id JOIN chats c ON c.id=t.chat ORDER BY c.updated DESC LIMIT 1',
+      )
+      .get()?.chat;
+    return { enabled: this.enabled, recent };
+  }
+  page({ chatId, turnId, offset = 0 }: DebugQuery) {
+    const limit = 100;
+    if (turnId) {
+      if (!this.db.prepare('SELECT 1 FROM turns WHERE id=? AND chat=?').get(turnId, chatId)) return;
+      const rows = this.db
+        .prepare(`SELECT data FROM trace_rows WHERE turn=?
+ ORDER BY CASE WHEN kind='request' THEN id ELSE json_extract(data,'$.request') END, kind,id LIMIT ? OFFSET ?`)
+        .all(turnId, limit + 1, offset);
+      return {
+        turns: [],
+        rows: rows.slice(0, limit).map((row) => JSON.parse(String(row.data))),
+        more: rows.length > limit,
+      };
+    }
+    if (!this.db.prepare('SELECT 1 FROM chats WHERE id=?').get(chatId)) return;
+    const page = this.db
+      .prepare(`SELECT t.data,t.seq,x.turn,x.ended,x.incomplete FROM turns t LEFT JOIN traces x ON x.turn=t.id
+ WHERE t.chat=? ORDER BY t.seq LIMIT ? OFFSET ?`)
+      .all(chatId, limit + 1, offset);
+    const stats = this.db.prepare(`SELECT
+ count(*) FILTER(WHERE kind='request' AND json_extract(data,'$.state')!='blocked') requests,
+ count(*) FILTER(WHERE kind='tool') calls,
+ count(*) FILTER(WHERE json_type(data,'$.usage')='object') reported,
+ count(*) FILTER(WHERE json_extract(data,'$.cacheReported')=1) cached FROM trace_rows WHERE turn=?`);
+    const turns = page.slice(0, limit).map((row) => {
+      const t: Turn = JSON.parse(String(row.data));
+      const detail = !row.turn
+        ? 'none'
+        : row.ended === null && t.status === 'running'
+          ? 'active'
+          : row.incomplete
+            ? 'partial'
+            : 'complete';
+      const counts = row.turn ? stats.get(t.id) : undefined;
+      return {
+        id: t.id,
+        seq: row.seq,
+        created: t.created,
+        status: t.status,
+        usage: t.usage,
+        cacheUsage: t.cacheUsage,
+        contextUsage: t.contextUsage,
+        compaction: t.compaction,
+        detail,
+        ...counts,
+        requests: t.requests ?? counts?.requests,
+        waiting: !!t.fileApproval || !!t.commands?.some((c) => c.state === 'waiting'),
+      };
+    });
+    return { turns, rows: [], more: page.length > limit };
   }
   setEnabled(enabled: boolean) {
     this.db.prepare('UPDATE trace_settings SET enabled=?').run(Number(enabled));

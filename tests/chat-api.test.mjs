@@ -480,9 +480,10 @@ test('T219 T220 debug rows survive restart separately, expire and never replay a
   let first, broken, active;
   try {
     first = await run(0);
-    traces.setEnabled(false);
+    await web.debugSettings({ enabled: false });
+    assert.equal((await cli.debugSettings()).enabled, false);
     const disabled = await run(1);
-    traces.setEnabled(true);
+    await cli.debugSettings({ enabled: true });
     assert.equal(db.prepare('select * from traces where turn=?').get(disabled), undefined);
     const rows = db.prepare('select * from trace_rows').all();
     assert.equal(rows.length, 1);
@@ -524,4 +525,45 @@ test('T219 T220 debug rows survive restart separately, expire and never replay a
   } finally {
     store.close();
   }
+});
+
+test('T218 T219 paired debug pages enforce ownership, project safe fields and retain summaries', async (t) => {
+  const { cli, web, origin, close } = await serve();
+  const mock = await modelServer(() => ({ parts: ['private-response'], cached: 0 }));
+  t.after(async () => {
+    mock.close();
+    await close();
+  });
+  const guest = new ChatClient(origin);
+  const model = await setupModel(web, mock);
+  const a = message(model),
+    b = message(model);
+  for (const input of [a, b]) await collect(web, input, () => cli.send(input));
+  const query = { chatId: a.chatId, turnId: a.id };
+  await assert.rejects(guest.debugPage(query), { status: 401 });
+  await assert.rejects(guest.debugSettings({ clear: true }), { status: 401 });
+  await assert.rejects(web.debugPage({ ...query, turnId: b.id }), { status: 404 });
+  await assert.rejects(cli.debugPage({ ...query, offset: -1 }), { status: 400 });
+  assert.equal((await web.debugSettings()).recent, b.chatId);
+  const { rows } = await web.debugPage(query);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cacheReported, true);
+  assert.deepEqual((await cli.debugPage({ ...query, offset: 1 })).rows, []);
+  const read = async () => (await web.debugPage({ chatId: a.chatId })).turns[0];
+  const turn = await read();
+  assert.equal(turn.detail, 'complete');
+  assert.equal(turn.requests, 1);
+  assert.equal(turn.calls, 0);
+  assert.equal(turn.cached, 1);
+  assert.doesNotMatch(
+    JSON.stringify({ turn, rows }),
+    /private-response|你好|test-key|explicit-model/,
+  );
+  await cli.debugSettings({ clear: true });
+  assert.deepEqual((await web.debugPage(query)).rows, []);
+  const cleared = await read();
+  assert.equal(cleared.detail, 'none');
+  assert.equal(cleared.calls, undefined);
+  assert.deepEqual(cleared.usage, turn.usage);
+  assert.equal(mock.requests.length, 2);
 });

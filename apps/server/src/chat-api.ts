@@ -18,6 +18,9 @@ import {
   commandDecisionSchema,
   connectionSchema,
   createProjectSchema,
+  debugActionSchema,
+  debugPageSchema,
+  debugQuerySchema,
   discussionSchema,
   editRefSchema,
   fileRequestSchema,
@@ -169,6 +172,22 @@ export class ChatApi {
     const cli = auth === `Bearer ${this.cliToken}`;
     if (!cli && (!auth.startsWith('Bearer ') || !this.tokens.has(auth.slice(7))))
       throw new ChatError(401, '请重新配对本地服务');
+    if (path === '/v1/debug/settings' || (post && path === '/v1/debug')) {
+      const traces = this.store.traces;
+      if (!traces) throw new ChatError(503, '调试存储不可用');
+      if (path === '/v1/debug') {
+        const query = parse(debugQuerySchema, await body(req));
+        const page = traces.page(query);
+        if (!page) throw new ChatError(404, '没有找到对应的对话或回合');
+        return reply(res, debugPageSchema.parse(page));
+      }
+      if (post) {
+        const action = parse(debugActionSchema, await body(req));
+        if ('enabled' in action) traces.setEnabled(action.enabled);
+        else traces.clear();
+      }
+      return reply(res, traces.settings());
+    }
     if (post) {
       if (path === '/v1/files') {
         const input = parse(fileRequestSchema, await body(req, 7 * 1024 * 1024));

@@ -11,7 +11,13 @@ import type {
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
-import type { AgentSession, ContextCheckpoint, ContextTurn, TraceSink } from './runtime.js';
+import type {
+  AgentSession,
+  ContextCheckpoint,
+  ContextTurn,
+  ToolTrace,
+  TraceSink,
+} from './runtime.js';
 import {
   type CommandOptions,
   type CommandRequest,
@@ -55,6 +61,8 @@ interface Job {
   stopped?: 'cancelled' | 'timeout';
   done?: Promise<void>;
   commandActive?: boolean;
+  trace?: TraceSink;
+  activeTools?: Map<number, ToolTrace>;
   approval?: { id: string; resolve: (allow: boolean) => void };
 }
 
@@ -303,6 +311,12 @@ export class Conversations {
     const result = new Promise<boolean>((resolve) => {
       job.approval = { id, resolve };
     });
+    // Only attribute approval to a single active execution. Never match by name or path.
+    const tool = job.activeTools?.size === 1 ? job.activeTools.values().next().value : undefined;
+    if (tool) {
+      tool.approval = { start: Date.now() };
+      job.trace?.(tool);
+    }
     const abort = () => job.approval?.resolve(false);
     signal.addEventListener('abort', abort, { once: true });
     try {
@@ -310,6 +324,12 @@ export class Conversations {
       delete job.idle;
       this.publish(job);
       const allow = await result;
+      if (tool?.approval) {
+        tool.approval.end = Date.now();
+        tool.approval.decision =
+          job.stopped || signal.aborted ? 'cancelled' : allow ? 'approved' : 'denied';
+        job.trace?.(tool);
+      }
       return allow && !job.stopped && !signal.aborted;
     } finally {
       signal.removeEventListener('abort', abort);
@@ -394,6 +414,26 @@ export class Conversations {
     const sequence = chat.version;
     let compacted: ContextCheckpoint | undefined;
     const trace = this.store.traces?.begin(turn.id);
+    if (trace) {
+      const active = new Map<number, ToolTrace>();
+      job.activeTools = active;
+      job.trace = (row) => {
+        if (row.kind === 'tool') {
+          const approval = active.get(row.id)?.approval;
+          if (approval) {
+            row.approval = approval;
+            if (
+              row.end !== undefined &&
+              (approval.decision === 'denied' || approval.decision === 'cancelled')
+            )
+              row.state = approval.decision;
+          }
+          if (row.state === 'running') active.set(row.id, row);
+          else active.delete(row.id);
+        }
+        trace.write(row);
+      };
+    }
     this.watch(job);
     try {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
@@ -443,7 +483,7 @@ export class Conversations {
           } else return;
           this.queuePublish(job);
         },
-        trace?.write,
+        job.trace,
       );
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;

@@ -374,6 +374,15 @@ test('T202 delete captures binary bytes up to 2 MiB, shows oversized warnings an
     return request.path !== paths[2];
   });
   assert.deepEqual(approvals, ['temporary', 'oversized', 'temporary', 'text']);
+  const { rows } = await cli.debugPage({ chatId: input.chatId, turnId: input.id });
+  const tools = rows.filter((r) => r.kind === 'tool' && r.approval);
+  assert.deepEqual(
+    tools.map((t) => t.approval.decision),
+    ['approved', 'approved', 'denied', 'approved'],
+  );
+  assert.equal(tools[2].state, 'denied');
+  assert.ok(tools.every((t) => t.approval.end >= t.approval.start));
+  assert.doesNotMatch(JSON.stringify(rows), /private-binary-fixture|keep.bin|ordinary text/);
   assert.deepEqual(
     files.map((file) => existsSync(file)),
     [false, false, true, false],
