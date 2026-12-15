@@ -116,6 +116,13 @@ test('T224 Windows MXC Git queries ignore executable configuration, leave reposi
   skip,
 }, async (t) => {
   const { root, files, write, live, init } = fixture(t);
+  const searchPath = process.env.PATH;
+  try {
+    process.env.PATH = '';
+    await assert.rejects(live(status), { status: 503, message: /Git for Windows/ });
+  } finally {
+    process.env.PATH = searchPath;
+  }
   await assert.rejects(live(status), { status: 404 });
   write('.git', 'gitdir: ../external\n');
   await assert.rejects(live(status), { status: 403 });

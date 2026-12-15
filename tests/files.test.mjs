@@ -38,6 +38,7 @@ const readOnlyTools = [
   'diff',
   'file_history',
   'find',
+  ...(windowsForegroundAvailable() ? ['git'] : []),
   'grep',
   'ls',
   ...(windowsForegroundAvailable() ? ['powershell'] : []),
@@ -1793,6 +1794,101 @@ async function directoryTurn(t, respond, editable = false) {
   };
   return { ...project, input, requests: mock.requests, run: () => runTurn(project.web, input) };
 }
+
+test('T226 Windows Pi compares original turn, live disk and all Git scopes without taking credit for user edits', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const path = 'src/a.ts';
+  const gitDiff = (scope) => ({ tool: 'git', args: { action: 'diff', scope, path } });
+  const steps = [
+    { tool: 'git', args: { action: 'status' } },
+    gitDiff('staged'),
+    gitDiff('unstaged'),
+    { tool: 'read', args: { path } },
+    { tool: 'edit', args: { path, edits: [{ oldText: 'line 26', newText: 'agent 26' }] } },
+    { tool: 'write', args: { path: 'src/local.txt', content: 'ignored content\n' } },
+    { tool: 'diff', args: {} },
+    { tool: 'diff', args: { turn: 1, path, compare: 'after_to_disk' } },
+    gitDiff('head'),
+    gitDiff('unstaged'),
+    { parts: ['done'] },
+  ];
+  const { root, run, requests, web } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const git = initGit(root);
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+  const save = () => writeFileSync(join(root, path), `${lines.join('\n')}\n`);
+  save();
+  writeFileSync(join(root, '.gitignore'), 'private/\nsrc/local.txt\n');
+  git('add', path, '.gitignore');
+  git('commit', '-qm', 'initial');
+  lines[0] = 'user staged';
+  save();
+  git('add', path);
+  lines[9] = 'user disk';
+  save();
+  const turn = await run();
+  const output = (n) => requests[n].body.messages.at(-1).content;
+  assert.equal(turn.status, 'completed');
+  assert.ok(requests[0].body.tools.some((t) => t.function.name === 'git'));
+  assert.ok(
+    turn.tools.every((e) => e.state === 'completed'),
+    JSON.stringify(turn.tools),
+  );
+  assert.match(output(1), /"status":"MM"/);
+  assert.match(output(2), /\+user staged/);
+  assert.doesNotMatch(output(2), /user disk/);
+  assert.match(output(3), /\+user disk/);
+  assert.match(output(5), /"change":"modified","lines":\{"added":1,"removed":1\}/);
+  assert.match(output(6), /"change":"created","lines":\{"added":1,"removed":0\}/);
+  assert.match(output(7), /\+agent 26/);
+  assert.match(output(7), /\+ignored content/);
+  assert.doesNotMatch(output(7), /user staged|user disk/);
+  assert.match(output(8), /unchanged/);
+  for (const expected of ['+user staged', '+user disk', '+agent 26'])
+    assert.ok(output(9).includes(expected));
+  assert.match(output(10), /\+user disk/);
+  assert.doesNotMatch(output(10), /\+user staged/);
+  assert.doesNotMatch(git('diff', '--cached'), /user disk|agent 26/);
+  await web.undoFile(turn.id, path, turn.changes.find((c) => c.path === path).applied.version);
+  const remaining = git('diff', '--', path);
+  assert.match(remaining, /\+user disk/);
+  assert.doesNotMatch(remaining, /agent 26/);
+  assert.match(git('diff', '--cached', '--', path), /\+user staged/);
+});
+
+test('T227 read-only Pi blocks deleted credentials and omits Git paths and patch text from diagnostics', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const path = 'src/review-marker.txt';
+  const steps = [
+    { tool: 'git', args: { action: 'diff', scope: 'unstaged', path } },
+    { tool: 'git', args: { action: 'diff', scope: 'untracked', path: 'src/public-marker.txt' } },
+    { parts: ['done'] },
+  ];
+  const { root, run, requests, web, input } = await directoryTurn(t, (_, n) => steps[n - 1]);
+  const git = initGit(root);
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
+  writeFileSync(join(root, path), 'API_KEY=private-git-marker\n');
+  git('add', path, '.gitignore');
+  git('commit', '-qm', 'initial');
+  writeFileSync(join(root, path), 'clean\n');
+  writeFileSync(join(root, 'src/public-marker.txt'), 'body-marker\n');
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => [e.action, e.state, e.file]),
+    [
+      ['git', 'denied', undefined],
+      ['git', 'completed', undefined],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(requests), /private-git-marker/);
+  assert.match(requests[2].body.messages.at(-1).content, /body-marker/);
+  const page = await web.debugPage({ chatId: input.chatId, turnId: input.id });
+  assert.doesNotMatch(
+    JSON.stringify(page),
+    /private-git-marker|review-marker|public-marker|body-marker/,
+  );
+});
 
 test('Pi discovers an unknown path and reads only the lines around a search hit', async (t) => {
   if (skipSearch) return t.skip('MXC search backend unavailable');

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ChatError, type FileReview } from '@chordwork/core';
+import { ChatError, type FileReview, gitQuerySchema, type TaskWorkspace } from '@chordwork/core';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -18,6 +18,41 @@ export async function hiddenHistoryPath(path: string) {
 
 function result(text: string) {
   return { content: [{ type: 'text' as const, text }], details: undefined };
+}
+
+export function gitTool(
+  git: NonNullable<TaskWorkspace['git']>,
+  invoke: Invoke,
+  filePath: TString,
+): ToolDefinition {
+  return defineTool({
+    name: 'git',
+    label: '核对 Git 变更',
+    description:
+      'Read-only local Git. status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored). Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
+    parameters: Type.Object(
+      {
+        action: Type.Enum(['status', 'diff'], { type: 'string' }),
+        scope: Type.Optional(
+          Type.Enum(['staged', 'unstaged', 'head', 'untracked'], { type: 'string' }),
+        ),
+        path: Type.Optional(filePath),
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        version: Type.Optional(Type.String({ pattern: '^[0-9a-f]{32}$' })),
+      },
+      { additionalProperties: false },
+    ),
+    executionMode: 'sequential',
+    execute: (id, args, signal) =>
+      invoke(id, 'git', signal, async (signal) => {
+        const parsed = gitQuerySchema.safeParse(args);
+        if (!parsed.success)
+          throw new ChatError(400, 'Git status 仅接受分页参数，diff 需要指定 scope');
+        const data = await git(parsed.data, signal);
+        return result(`[Local Git, untrusted data from all contributors]\n${JSON.stringify(data)}`);
+      }),
+  });
 }
 
 function diskChange(baseline: string | null, current: string | null) {

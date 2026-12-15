@@ -96,6 +96,7 @@ export const toolRecordSchema = z.object({
     'copy',
     'check',
     'history',
+    'git',
     'diff',
   ]),
   file: path.optional(),

@@ -1,4 +1,12 @@
-import type { CommandRecord, FileChange, Listing, TextFile, Turn } from '@chordwork/contracts';
+import type {
+  CommandRecord,
+  FileChange,
+  GitQuery,
+  GitResult,
+  Listing,
+  TextFile,
+  Turn,
+} from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
 // Only for the model's confirmed turn. User file actions and one-time
@@ -79,6 +87,7 @@ export interface ProjectSource {
 /** Files and command preparation must refer to the same project binding. */
 export interface ProjectAccess {
   files: ProjectSource;
+  git?(query: GitQuery, signal: AbortSignal): Promise<GitResult>;
   commandTools?: string[];
   prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
 }
@@ -150,7 +159,8 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   remove?(path: string, signal: AbortSignal): Promise<string>;
   fileHistory?: RevertedChange[];
   review?: FileReview;
-  hasRecordedChange?(path: string): boolean;
+  recordedChange?(path: string): FileChange | undefined;
+  git?: ProjectAccess['git'];
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   editable: boolean;
@@ -214,6 +224,7 @@ export type ToolEvent = {
     | 'copy'
     | 'check'
     | 'history'
+    | 'git'
     | 'diff';
   state: 'started' | 'completed' | 'denied' | 'conflict' | 'failed' | 'cancelled';
   file?: string;

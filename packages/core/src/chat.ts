@@ -198,7 +198,7 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand, commandTools } = this.access(project);
+      const { files, prepareCommand, commandTools, git } = this.access(project);
       turn.changes = [];
       const { workspace, recordCommand } = prepareFiles(
         files,
@@ -230,6 +230,7 @@ export class Conversations {
         (turnId, path) => this.store.edit(turnId, path),
       );
       workspace.review = review;
+      if (git) workspace.git = git;
       // Only reversals enter context automatically. Other records require a tool call.
       workspace.fileHistory = [];
       for (const { record } of review.entries()) {

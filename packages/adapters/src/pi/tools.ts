@@ -11,7 +11,7 @@ import {
 import { Type } from 'typebox';
 import { safeText } from '../sensitive.js';
 import { directoryTools, type Invoke } from './directory.js';
-import { reviewTools } from './review.js';
+import { gitTool, hiddenHistoryPath, reviewTools } from './review.js';
 
 const filePath = Type.String({
   minLength: 1,
@@ -41,6 +41,27 @@ export function workspaceTools(
   active: () => boolean,
 ): ToolDefinition[] {
   const { check } = workspace;
+  async function receipt(path: string) {
+    const item = workspace.recordedChange?.(path);
+    const applied = item?.applied;
+    const visible = !(await hiddenHistoryPath(path).catch(() => true));
+    const data = {
+      ...(visible && { path }),
+      change: !applied
+        ? 'unchanged'
+        : item.version === null
+          ? 'created'
+          : applied.version === null
+            ? 'deleted'
+            : 'modified',
+      ...(applied?.directory ? { directory: true } : applied && { lines: applied.lines ?? null }),
+      ...(applied?.command && { includesCommandOutput: true }),
+    };
+    const notice = applied
+      ? 'Net change recorded in Chordwork file history for this turn.'
+      : 'No net change recorded for this path this turn.';
+    return { type: 'text' as const, text: `${notice} ${JSON.stringify(data)}` };
+  }
   const invoke: Invoke = async (id, action, signal, run, name) => {
     const file = name && name.length <= 4096 ? { file: name } : {};
     let search: ToolEvent['search'];
@@ -55,11 +76,12 @@ export function workspaceTools(
       const result = await run(signal, (summary) => {
         search = summary;
       });
-      if (name && (action === 'edit' || action === 'write') && workspace.hasRecordedChange?.(name))
-        result.content.push({
-          type: 'text',
-          text: 'Net change recorded in Chordwork file history for this turn.',
-        });
+      if (
+        name &&
+        workspace.recordedChange &&
+        ['edit', 'write', 'delete', 'mkdir', 'copy', 'move'].includes(action)
+      )
+        result.content.push(await receipt(name));
       signal.throwIfAborted();
       report('completed');
       return result;
@@ -152,6 +174,7 @@ export function workspaceTools(
       ),
   });
   const tools: ToolDefinition[] = [...directoryTools(cwd, workspace, invoke), scopedRead];
+  if (workspace.git) tools.push(gitTool(workspace.git, invoke, filePath));
   if (workspace.review) tools.push(...reviewTools(workspace.review, invoke, filePath));
   if (workspace.editable) {
     const edit = createEditToolDefinition(cwd);
@@ -258,6 +281,7 @@ export function workspaceTools(
                       type: 'text' as const,
                       text: await transfer(name, source, destination, signal),
                     },
+                    ...(name === 'move' && workspace.recordedChange ? [await receipt(source)] : []),
                   ],
                   details: undefined,
                 }),

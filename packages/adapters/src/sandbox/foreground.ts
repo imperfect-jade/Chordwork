@@ -11,6 +11,7 @@ import { containsSecret } from '../sensitive.js';
 import { trackOutput } from '../storage/command-changes.js';
 import type { ProjectFiles } from '../storage/files.js';
 import { contains } from '../storage/paths.js';
+import { queryGit } from './git.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
 import { runMxc } from './process.js';
 import { windowsToolchain } from './toolchain.js';
@@ -65,6 +66,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
   const toolchain = windowsToolchain(files.checkAvailable());
   return {
     files,
+    git: (query, signal) => queryGit(files, query, signal),
     commandTools: toolchain.tools.map((tool) => tool.name),
     prepareCommand: (request) => prepareWindowsCommand(files, request, toolchain),
   };
