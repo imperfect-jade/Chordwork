@@ -16,6 +16,7 @@ export const captureStatus = {
   sensitive: '疑似包含凭据，未备份，无法恢复。',
 };
 interface RestoreFile {
+  from?: { path: string; version: string };
   directory?: boolean;
   path: string;
   afterTurn: number;
@@ -71,7 +72,11 @@ export class FileRecoveryService {
         throw new ChatError(409, '恢复中的目录已变化');
       expected = files.verifyUndo(step.path, null);
     }
-    if (step.directory) {
+    if (step.from) {
+      if (files.verifyUndo(step.path, null) !== expected)
+        throw new ChatError(409, '目标目录已变化');
+      files.copyVerified(step.from.path, step.path, step.from.version);
+    } else if (step.directory) {
       files.undoDirectory(step.path, step.version, expected);
       if (step.action === 'restore') created.set(step.path, files.directoryVersion(step.path));
     } else files.undo(step.path, step.version, step.before, expected);
@@ -144,6 +149,11 @@ export class FileRecoveryService {
       }
     }
     const paths = [...new Set(target.paths ?? groups.keys())].sort();
+    const protectedMoves = new Set<string>();
+    for (const [path, group] of groups) {
+      const moved = group.at(-1)?.applied;
+      if (moved?.movedTo && !paths.includes(path)) protectedMoves.add(moved.movedTo);
+    }
     const steps: RestoreFile[] = [];
     const entries: RecoveryPreview['entries'] = [];
     const restoring = new Set<string>();
@@ -164,6 +174,8 @@ export class FileRecoveryService {
       try {
         const group = groups.get(path);
         if (!group) throw new ChatError(409, '这次修改已经撤销或没有可恢复记录');
+        if (protectedMoves.has(path))
+          throw new ChatError(409, '请先恢复移动来源，或在撤销本轮时同时选择两端');
         const step = this.planFile(
           files,
           projectId,
@@ -182,7 +194,14 @@ export class FileRecoveryService {
       }
     }
     // Recreate parents first. Remove only emptied directories, deepest first.
-    const order = (s: RestoreFile) => (!s.directory ? 0 : s.action === 'delete' ? 1 : -1);
+    const order = (s: RestoreFile) =>
+      s.directory
+        ? s.action === 'delete'
+          ? 2
+          : -2
+        : s.action === 'restore' && s.version === null
+          ? -1
+          : 0;
     steps.sort((a, b) => order(a) - order(b) || order(a) * (b.path.length - a.path.length));
     const confirmation =
       steps.length && steps.length === entries.length
@@ -194,12 +213,13 @@ export class FileRecoveryService {
                 target.chatId,
                 target.turnId,
                 target.mode,
-                steps.map(({ path, version, identity, before, turns }) => [
+                steps.map(({ path, version, identity, before, turns, from }) => [
                   path,
                   version,
                   identity,
                   versionOf(before),
                   turns,
+                  from,
                 ]),
               ]),
             )
@@ -262,6 +282,20 @@ export class FileRecoveryService {
       } satisfies RestoreFile;
     }
     const capture = oldest.applied.capture;
+    const { movedTo, movedVersion } = oldest.applied;
+    if (capture && capture !== 'temporary' && movedTo && movedVersion && version === null) {
+      files.verifyUndo(movedTo, movedVersion);
+      return {
+        path,
+        afterTurn,
+        version,
+        identity: files.verifyUndo(path, null, restoring),
+        turns,
+        action: 'restore',
+        before: null,
+        from: { path: movedTo, version: movedVersion },
+      } satisfies RestoreFile;
+    }
     if (capture && capture !== 'temporary') throw new ChatError(409, captureStatus[capture]);
     const before =
       capture && oldest.version

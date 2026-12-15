@@ -234,6 +234,38 @@ export function workspaceTools(
         ),
     };
     tools.push(defineTool(scopedEdit), defineTool(scopedWrite));
+    const transfer = workspace.transfer;
+    if (transfer)
+      for (const name of ['move', 'copy'] as const) {
+        tools.push(
+          defineTool({
+            name,
+            label: name === 'move' ? '移动文件' : '复制文件',
+            description: `${name === 'move' ? 'Move or rename' : 'Copy'} one regular file byte-for-byte. Specify complete project-relative source and destination file names. Missing parent directories are created. Overwriting requires one user confirmation. Never retry a denial.`,
+            parameters: Type.Object(
+              { source: filePath, destination: filePath },
+              { additionalProperties: false },
+            ),
+            executionMode: 'sequential',
+            execute: (id, { source, destination }, signal) =>
+              invoke(
+                id,
+                name,
+                signal,
+                async (signal) => ({
+                  content: [
+                    {
+                      type: 'text' as const,
+                      text: await transfer(name, source, destination, signal),
+                    },
+                  ],
+                  details: undefined,
+                }),
+                destination,
+              ),
+          }),
+        );
+      }
     const mkdir = workspace.mkdir;
     if (mkdir)
       tools.push(

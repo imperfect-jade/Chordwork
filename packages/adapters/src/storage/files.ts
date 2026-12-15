@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   accessSync,
+  type BigIntStats,
   closeSync,
   constants,
+  copyFileSync,
   fchmodSync,
   fstatSync,
   fsyncSync,
@@ -25,12 +27,12 @@ import { dirname, join, relative, sep } from 'node:path';
 import {
   ChatError,
   type DirectoryChange,
+  type FileBaseline,
   type FileEntry,
   type FileRequest,
   isWorkspaceMetadata,
   type Listing,
   type ProjectRecord,
-  type ProjectSource,
   requireWritablePath,
   type SearchTarget,
   type TextFile,
@@ -47,6 +49,12 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function identity(stat: { dev: bigint; ino: bigint; birthtimeNs: bigint }) {
   return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+}
+function fingerprint(stat: BigIntStats) {
+  return [identity(stat), stat.size, stat.ctimeNs, stat.mtimeNs].join(':');
+}
+function digest(data: string | Uint8Array) {
+  return createHash('sha256').update(data).digest('hex');
 }
 
 const temporaryPrefix = '.cw-write-';
@@ -305,21 +313,31 @@ export class ProjectFiles {
     return { ...data, file: decode(path, data.buffer) };
   }
 
-  async prepareDeletion(path: string): ReturnType<ProjectSource['prepareDeletion']> {
+  private currentVersion(path: string) {
+    const full = this.locate(path, 'file');
+    const stat = lstatSync(full, { bigint: true });
+    if (stat.size > captureLimit) return { full, stat, version: digest(fingerprint(stat)) };
+    const data = this.readBytes(path, undefined, captureLimit);
+    return { full, stat: data.stat, version: digest(data.buffer) };
+  }
+
+  async prepareDeletion(path: string, readOnly = false): Promise<FileBaseline> {
     try {
-      requireWritablePath(path);
+      if (!readOnly) requireWritablePath(path);
       if (/\p{Cf}/u.test(path)) throw new ChatError(400, '审批路径不能含不可见格式字符');
       const full = this.locate(path, 'file');
       const stat = lstatSync(full, { bigint: true });
       const bytes = Number(stat.size);
-      const fingerprint = (info: typeof stat) =>
-        [identity(info), info.size, info.ctimeNs, info.mtimeNs].join(':');
       const expected = fingerprint(stat);
+      const verify = () => {
+        const current = lstatSync(this.locate(path, 'file'), { bigint: true });
+        if (fingerprint(current) !== expected)
+          throw new ChatError(409, '操作期间文件已变化，请核对');
+      };
       const remove = () => {
         try {
-          const current = lstatSync(this.locate(path, 'file'), { bigint: true });
-          if (fingerprint(current) !== expected)
-            throw new ChatError(409, '审批期间文件已变化，未删除');
+          requireWritablePath(path);
+          verify();
           unlinkSync(full);
           noteFileWrite(full);
         } catch (error) {
@@ -328,25 +346,79 @@ export class ProjectFiles {
       };
       if (bytes > captureLimit) {
         // A metadata token for lineage only. Never read a large file to discard its contents.
-        const version = createHash('sha256').update(expected).digest('hex');
-        return { version, bytes, backup: 'oversized', original: null, remove };
+        return {
+          version: digest(expected),
+          bytes,
+          backup: 'oversized',
+          original: null,
+          verify,
+          remove,
+        };
       }
       const data = this.readBytes(path, undefined, captureLimit);
       if (fingerprint(data.stat) !== expected) throw new ChatError(409, '准备删除时文件已变化');
       const copy = data.buffer;
-      const version = createHash('sha256').update(copy).digest('hex');
+      const version = digest(copy);
       const original = copy.toString('utf8');
       if (await containsSecret(original))
-        return { version, bytes, backup: 'sensitive', original: null, remove };
+        return { version, bytes, backup: 'sensitive', original: null, verify, remove };
       if (bytes <= maxBytes) {
         try {
           if (decode(path, copy).eol !== 'mixed')
-            return { version, bytes, backup: 'text', original, remove };
+            return { version, bytes, backup: 'text', original, verify, remove };
         } catch (error) {
           if (!(error instanceof ChatError && error.status === 415)) throw error;
         }
       }
-      return { version, bytes, backup: 'temporary', original: null, copy, remove };
+      return { version, bytes, backup: 'temporary', original: null, copy, verify, remove };
+    } catch (error) {
+      return ioError(error);
+    }
+  }
+  async prepareTransfer(source: string, destination: string, move: boolean) {
+    requireWritablePath(destination);
+    if (source === destination) throw new ChatError(409, '来源与目标相同');
+    for (const part of destination.split('/')) validate(part);
+    const input = await this.prepareDeletion(source, !move);
+    let target: FileBaseline | undefined;
+    try {
+      target = await this.prepareDeletion(destination);
+    } catch (error) {
+      if (!(error instanceof MissingPath)) throw error;
+    }
+    return {
+      source: input,
+      ...(target && { target }),
+      publish: () => {
+        input.verify();
+        return this.copyVerified(source, destination, input.version, target);
+      },
+    };
+  }
+
+  copyVerified(source: string, destination: string, version: string, target?: FileBaseline) {
+    try {
+      requireWritablePath(destination);
+      const from = this.currentVersion(source);
+      if (from.version !== version) throw new ChatError(409, '来源已变化');
+      const to = this.locate(destination, target ? 'file' : 'new');
+      const tmp = join(dirname(to), temporaryPrefix + randomUUID());
+      copyFileSync(from.full, tmp, constants.COPYFILE_EXCL);
+      let moved = false;
+      try {
+        const latest = this.currentVersion(source);
+        if (latest.version !== version || identity(latest.stat) !== identity(from.stat))
+          throw new ChatError(409, '复制期间来源已变化');
+        if (target) {
+          target.verify();
+          renameSync(tmp, to);
+          moved = true;
+        } else linkSync(tmp, this.locate(destination, 'new'));
+      } finally {
+        if (!moved) unlinkSync(tmp);
+      }
+      noteFileWrite(to);
+      return this.currentVersion(destination).version;
     } catch (error) {
       return ioError(error);
     }
@@ -394,9 +466,8 @@ export class ProjectFiles {
         accessSync(parent, constants.W_OK | constants.X_OK);
         return identity(lstatSync(parent, { bigint: true }));
       }
-      const file = this.snapshot(path);
-      if (file.file.version !== version) throw new ChatError(409, '磁盘文件已变化');
-      if (file.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
+      const file = this.currentVersion(path);
+      if (file.version !== version) throw new ChatError(409, '磁盘文件已变化');
       accessSync(file.full, constants.W_OK);
       accessSync(dirname(file.full), constants.W_OK | constants.X_OK);
       return identity(file.stat);
@@ -447,21 +518,28 @@ export class ProjectFiles {
     expectedIdentity?: string,
   ) {
     requireWritablePath(path);
-    const old = version === null ? undefined : this.snapshot(path);
-    if (old && old.file.version !== version)
+    const textFile = version !== null && !restore ? this.snapshot(path) : undefined;
+    const old =
+      version === null
+        ? undefined
+        : textFile
+          ? { ...textFile, version: textFile.file.version }
+          : this.currentVersion(path);
+    if (old && old.version !== version)
       throw new ChatError(409, '文件已变化，保留当前编辑，请重新核对磁盘版本');
     if (old && expectedIdentity && identity(old.stat) !== expectedIdentity)
       throw new ChatError(409, '文件已被替换，请重新预览');
-    if (old?.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
+    if (textFile?.file.eol === 'mixed') throw new ChatError(415, '换行格式混合，当前只可预览');
     const full = old?.full ?? this.locate(path, 'new');
     if (old) accessSync(full, constants.W_OK);
     let saved: TextFile | undefined;
     let raw: Uint8Array;
     if (typeof text === 'string') {
       if (/[\uD800-\uDFFF\0]/u.test(text)) throw new ChatError(415, '请输入有效的 UTF-8 文本');
-      const body =
-        old && !restore ? text.replace(/\r?\n/g, old.file.eol === 'CRLF' ? '\r\n' : '\n') : text;
-      const buffer = Buffer.from((old?.file.bom && !restore ? '\uFEFF' : '') + body);
+      const body = textFile
+        ? text.replace(/\r?\n/g, textFile.file.eol === 'CRLF' ? '\r\n' : '\n')
+        : text;
+      const buffer = Buffer.from((textFile?.file.bom ? '\uFEFF' : '') + body);
       if (buffer.length > maxBytes) throw new ChatError(413, '文本文件超过 1 MiB');
       saved = decode(path, buffer);
       raw = buffer;
@@ -478,9 +556,9 @@ export class ProjectFiles {
         closeSync(fd);
       }
       if (old) {
-        const latest = this.snapshot(path);
+        const latest = this.currentVersion(path);
         if (
-          latest.file.version !== version ||
+          latest.version !== version ||
           latest.stat.ino !== old.stat.ino ||
           latest.stat.dev !== old.stat.dev
         )

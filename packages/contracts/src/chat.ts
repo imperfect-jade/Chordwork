@@ -110,6 +110,8 @@ export const turnSchema = z.object({
       id,
       path: z.string(),
       action: z.enum(['replace', 'delete']),
+      source: z.string().optional(),
+      operation: z.enum(['move', 'copy']).optional(),
       bytes: count,
       backup: z.enum(['text', 'temporary', 'oversized', 'sensitive']),
       earlier: z.enum(['created', 'modified']).optional(),

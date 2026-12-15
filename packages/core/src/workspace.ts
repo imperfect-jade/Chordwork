@@ -37,15 +37,26 @@ export interface SearchTarget {
 }
 
 /** Operations resolve under the authorized root, including at the point of write. */
+export interface FileBaseline {
+  version: string;
+  bytes: number;
+  backup: NonNullable<Turn['fileApproval']>['backup'];
+  original: string | null;
+  copy?: Uint8Array;
+  verify(): void;
+  remove(): void;
+}
 export interface ProjectSource {
   ensureDirectory(path: string, created: (change: DirectoryChange) => void): void;
-  prepareDeletion(path: string): Promise<{
-    version: string;
-    bytes: number;
-    backup: NonNullable<Turn['fileApproval']>['backup'];
-    original: string | null;
-    copy?: Uint8Array;
-    remove(): void;
+  prepareDeletion(path: string): Promise<FileBaseline>;
+  prepareTransfer(
+    source: string,
+    destination: string,
+    move: boolean,
+  ): Promise<{
+    source: FileBaseline;
+    target?: FileBaseline;
+    publish(): string;
   }>;
   checkAvailable(): string;
   read(path: string): TextFile;
@@ -82,6 +93,10 @@ export interface WorkspaceFile {
   ): Promise<'applied' | 'denied' | 'conflict'>;
 }
 export interface RecordedChange {
+  source?: string;
+  operation?: 'move' | 'copy' | undefined;
+  movedTo?: string;
+  opaque?: boolean;
   directory?: boolean;
   capture?: NonNullable<FileChange['applied']>['capture'];
   turn: number;
@@ -117,6 +132,12 @@ export interface FileReview {
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  transfer?(
+    operation: 'move' | 'copy',
+    source: string,
+    destination: string,
+    signal: AbortSignal,
+  ): Promise<string>;
   mkdir?(path: string, signal: AbortSignal): void;
   remove?(path: string, signal: AbortSignal): Promise<string>;
   fileHistory?: RevertedChange[];
@@ -181,6 +202,8 @@ export type ToolEvent = {
     | 'write'
     | 'delete'
     | 'mkdir'
+    | 'move'
+    | 'copy'
     | 'check'
     | 'history'
     | 'diff';

@@ -70,7 +70,11 @@ export function reviewTools(
         for (const { record, coverage } of review.entries(turn, path)) {
           signal.throwIfAborted();
           if (index++ < offset) continue;
-          const hidden = record && (await hiddenHistoryPath(record.path));
+          const hidden =
+            record &&
+            ((await hiddenHistoryPath(record.path)) ||
+              (record.source && (await hiddenHistoryPath(record.source))) ||
+              (record.movedTo && (await hiddenHistoryPath(record.movedTo))));
           const line = JSON.stringify(hidden ? coverage : { ...coverage, ...record });
           bytes += Buffer.byteLength(line) + 1;
           if (index > offset + limit || bytes > DEFAULT_MAX_BYTES) {
@@ -145,12 +149,19 @@ export function reviewTools(
           signal.throwIfAborted();
           status = JSON.stringify(coverage);
           if (!record) continue;
-          if (await hiddenHistoryPath(record.path))
+          if (
+            (await hiddenHistoryPath(record.path)) ||
+            (record.source && (await hiddenHistoryPath(record.source))) ||
+            (record.movedTo && (await hiddenHistoryPath(record.movedTo)))
+          )
             throw new ChatError(403, '历史路径已被敏感信息检查拦截');
           let patch = '';
           if (record.directory) {
             if (live) throw new ChatError(415, '目录没有文本比对，请使用 ls 核对目录内容');
-          } else if (record.capture && compare !== 'after_to_disk') {
+          } else if (
+            (record.capture && compare !== 'after_to_disk') ||
+            (record.opaque && compare !== 'before_to_disk')
+          ) {
             if (live) throw new ChatError(415, '此记录仅提供状态，无法比对原件');
           } else {
             const { before, after } = snapshot();

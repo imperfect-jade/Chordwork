@@ -77,7 +77,8 @@ function Diff({
   const [busy, setBusy] = useState(false);
   const [justUndone, setUndone] = useState(false);
   const undone = justUndone || change.applied?.undone;
-  const unavailable = !!change.applied?.capture && change.applied.capture !== 'temporary';
+  const unavailable =
+    !!change.applied?.capture && change.applied.capture !== 'temporary' && !change.applied.movedTo;
   useEffect(() => {
     let active = true;
     void client
@@ -115,6 +116,12 @@ function Diff({
           {change.applied?.version === null ? '删除' : change.version === null ? '新增' : '修改'}
         </small>
       </div>
+      {change.applied?.source && (
+        <p>
+          {change.applied.operation === 'move' ? '移动自' : '复制自'} · {change.applied.source}
+        </p>
+      )}
+      {change.applied?.movedTo && <p>移至 · {change.applied.movedTo}</p>}
       {change.applied?.command && <p>包含命令执行期间的变化，可能有外部编辑。撤销前请核对差异。</p>}
       {error && (
         <div role="alert" className="error">

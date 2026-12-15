@@ -42,7 +42,7 @@ function fileApprovalSummary(turn: Turn) {
   if (!file) return '';
   const { title, warning } = fileApprovalDetail(file);
   return clean(
-    `${title} ${file.path} · ${file.bytes} 字节\n${warning}\n在另一个终端运行 npm run cli -- file-decision ${turn.chatId} ${turn.id} ${file.id} allow 或 deny`,
+    `${title} ${file.source ? `${file.source} → ` : ''}${file.path} · ${file.bytes} 字节\n${warning}\n在另一个终端运行 npm run cli -- file-decision ${turn.chatId} ${turn.id} ${file.id} allow 或 deny`,
   );
 }
 

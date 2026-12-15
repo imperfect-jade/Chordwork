@@ -201,8 +201,17 @@ export class ChatApi {
             res,
             `${change.version === null ? '新建' : change.applied.version === null ? '删除' : '替换'}目录 · ${ref.path}/`,
           );
+        if (
+          path === '/v1/files/diff' &&
+          change.applied.capture &&
+          change.applied.movedTo &&
+          change.applied.capture !== 'temporary'
+        )
+          return reply(res, '没有原件副本。若移动目标仍保留原版本，可从目标恢复。');
         if (path === '/v1/files/diff' && change.applied.capture)
           return reply(res, `无文本差异预览。\n${captureStatus[change.applied.capture]}`);
+        if (path === '/v1/files/diff' && change.applied.opaque)
+          return reply(res, '已记录文件操作。目标内容不提供文本预览。');
         if (path === '/v1/files/diff')
           return reply(
             res,

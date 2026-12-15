@@ -20,11 +20,18 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   const warning = {
     text: '原文将保存在本机文件历史，可撤销。',
     temporary: '仅本次服务运行期间可恢复，重启后临时副本失效。',
-    oversized: '超过 2 MiB，不会保存副本。删除后无法通过 Chordwork 恢复。',
-    sensitive: '疑似包含凭据，不会保存副本。删除后无法通过 Chordwork 恢复。',
+    oversized: '超过 2 MiB，不会保存副本。操作后无法通过 Chordwork 恢复原件。',
+    sensitive: '疑似包含凭据，不会保存副本。操作后无法通过 Chordwork 恢复原件。',
   }[file.backup];
   return {
-    title: file.action === 'delete' ? '确认删除文件？' : '确认整体替换文件？',
+    title:
+      file.operation === 'move'
+        ? '确认移动并覆盖目标？'
+        : file.operation === 'copy'
+          ? '确认复制并覆盖目标？'
+          : file.action === 'delete'
+            ? '确认删除文件？'
+            : '确认整体替换文件？',
     warning:
       file.earlier === 'created'
         ? '本轮新建的文件。只记录本轮净变化，当前内容不会单独备份。'
@@ -49,6 +56,8 @@ export function commandFileStatus(command: CommandRecord) {
 export function changeLabel(change: FileChange) {
   if (!change.applied) return '建议';
   if (change.applied.undone) return '已撤销';
+  if (change.applied.movedTo) return '移出';
+  if (change.applied.source) return change.applied.operation === 'move' ? '移入' : '复制';
   if (change.applied.directory)
     return change.version === null
       ? '新建目录'

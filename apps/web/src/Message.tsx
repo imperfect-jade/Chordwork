@@ -14,6 +14,8 @@ const actions = {
   write: '写入文件',
   delete: '删除文件',
   mkdir: '创建目录',
+  move: '移动文件',
+  copy: '复制文件',
   check: '检查',
   history: '查询文件历史',
   diff: '查看修改差异',

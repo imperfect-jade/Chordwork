@@ -464,6 +464,82 @@ test('T206 mkdir and Pi write record created parents and undo only the selected 
   assert.equal(existsSync(join(dir, 'a')), false);
 });
 
+test('T207 copy and move preserve original bytes, associations and prior targets on undo', async (t) => {
+  const steps = [
+    { tool: 'copy', args: { source: 'src/raw.bin', destination: 'src/out/a.bin' } },
+    { tool: 'move', args: { source: 'src/raw.bin', destination: 'src/b.bin' } },
+    { tool: 'copy', args: { source: 'src/t', destination: 'src/replace' } },
+    { tool: 'move', args: { source: 'src/t', destination: 'src/deny' } },
+    { tool: 'file_history', args: {} },
+    { tool: 'diff', args: {} },
+    { parts: ['done'] },
+  ];
+  const { web, cli, dir, requests, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const binary = Buffer.from([255, 0, 42]);
+  writeFileSync(join(dir, 'raw.bin'), binary);
+  writeFileSync(join(dir, 't'), '\uFEFFhello\r\n');
+  writeFileSync(join(dir, 'replace'), 'old');
+  writeFileSync(join(dir, 'deny'), 'keep');
+  const approvals = [];
+  const turn = await runTurn(web, input, (r) => {
+    approvals.push([r.source, r.path]);
+    return r.path !== 'src/deny';
+  });
+  assert.deepEqual(approvals, [
+    ['src/t', 'src/replace'],
+    ['src/t', 'src/deny'],
+  ]);
+  assert.deepEqual(readFileSync(join(dir, 'out/a.bin')), binary);
+  assert.deepEqual(readFileSync(join(dir, 'b.bin')), binary);
+  assert.ok(!existsSync(join(dir, 'raw.bin')));
+  assert.equal(readFileSync(join(dir, 'deny'), 'utf8'), 'keep');
+  assert.equal(readFileSync(join(dir, 'replace'), 'utf8'), '\uFEFFhello\r\n');
+  assert.match(requests[5].body.messages.at(-1).content, /movedTo/);
+  assert.match(requests[6].body.messages.at(-1).content, /-old/);
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const preview = await cli.previewRecovery(target);
+  assert.ok(preview.confirmation, JSON.stringify(preview.entries));
+  assert.equal((await web.applyRecovery(target, preview.confirmation)).state, 'completed');
+  assert.deepEqual(readFileSync(join(dir, 'raw.bin')), binary);
+  assert.equal(readFileSync(join(dir, 'replace'), 'utf8'), 'old');
+  assert.ok(!existsSync(join(dir, 'out')));
+  assert.ok(!existsSync(join(dir, 'b.bin')));
+});
+
+test('T208 moves restore large files from an unchanged destination and stale transfers do not execute', async (t) => {
+  const steps = [
+    { tool: 'move', args: { source: 'src/large', destination: 'src/new' } },
+    { tool: 'move', args: { source: 'src/old', destination: 'src/target' } },
+    { tool: 'copy', args: { source: 'src/old', destination: 'src/target' } },
+    { tool: 'copy', args: { source: 'src/old', destination: 'src/../bad' } },
+    { parts: ['done'] },
+  ];
+  const { web, cli, dir, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 1, 42);
+  writeFileSync(join(dir, 'large'), bytes);
+  writeFileSync(join(dir, 'old'), 'source');
+  writeFileSync(join(dir, 'target'), 'target');
+  const turn = await runTurn(web, input, (r) => {
+    writeFileSync(join(dir, r.operation === 'move' ? 'old' : 'target'), 'external');
+    return true;
+  });
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'conflict', 'conflict', 'denied'],
+  );
+  assert.equal(readFileSync(join(dir, 'old'), 'utf8'), 'external');
+  assert.equal(readFileSync(join(dir, 'target'), 'utf8'), 'external');
+  await assert.rejects(web.undoFile(turn.id, 'src/new', turn.changes[0].applied.version), {
+    status: 409,
+  });
+  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+  const preview = await cli.previewRecovery(target);
+  assert.ok(preview.confirmation, JSON.stringify(preview.entries));
+  assert.equal((await web.applyRecovery(target, preview.confirmation)).state, 'completed');
+  assert.deepEqual(readFileSync(join(dir, 'large')), bytes);
+  assert.equal(existsSync(join(dir, 'new')), false);
+});
+
 test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
   const path = 'src/version.txt';
   const steps = [

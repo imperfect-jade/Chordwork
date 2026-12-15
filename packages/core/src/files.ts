@@ -3,6 +3,7 @@ import { ChatError } from './error.js';
 import type {
   CommandChanges,
   DirectoryChange,
+  FileBaseline,
   FileEdit,
   FileReview,
   ProjectSource,
@@ -76,6 +77,9 @@ export function prepareReview(
                 version === null ? 'created' : applied.version === null ? 'deleted' : 'modified',
               undone: !!applied.undone,
               ...(applied.directory && { directory: true }),
+              ...(applied.source && { source: applied.source, operation: applied.operation }),
+              ...(applied.movedTo && { movedTo: applied.movedTo }),
+              ...(applied.opaque && { opaque: true }),
               ...(applied.command && { command: true }),
               ...(applied.capture && { capture: applied.capture }),
               ...(applied.undone && { recovery: applied.recovery }),
@@ -189,6 +193,10 @@ export function prepareFiles(
           version: final,
           ...((command || prior?.applied?.command) && { command: true }),
           ...(prior?.applied?.capture && { capture: prior.applied.capture }),
+          ...(prior?.applied?.source && {
+            source: prior.applied.source,
+            operation: prior.applied.operation,
+          }),
         },
       });
     return { path, before: before ? raw(before) : null, after: after ? raw(after) : '' };
@@ -351,14 +359,95 @@ export function prepareFiles(
         record([...changes.values()], [edit]);
       });
     };
-  if (editable && confirm && capture)
+  function verifyBaseline(path: string, baseline?: FileBaseline) {
+    const previous = changes.get(path);
+    if (
+      previous &&
+      (previous.applied?.directory || previous.applied?.version !== (baseline?.version ?? null))
+    )
+      throw new ChatError(409, '本轮修改后文件已变化，请重新核对');
+    return previous;
+  }
+  function publishFile(
+    path: string,
+    baseline: FileBaseline | undefined,
+    version: string | null,
+    after: string | null,
+    metadata: Partial<NonNullable<FileChange['applied']>> = {},
+  ) {
+    const prior = changes.get(path);
+    const initial = prior ? prior.version : (baseline?.version ?? null);
+    const backup = prior ? prior.applied?.capture : baseline?.backup;
+    pending.delete(path);
+    observed.delete(path);
+    if (initial === version) changes.delete(path);
+    else
+      changes.set(path, {
+        path,
+        version: initial,
+        applied: {
+          turnId,
+          version,
+          ...(prior?.applied?.command && { command: true }),
+          ...(backup && backup !== 'text' && { capture: backup }),
+          ...(version && after === null && { opaque: true }),
+          ...metadata,
+        },
+      });
+    record(
+      [...changes.values()],
+      [{ path, before: baseline?.original ?? null, after: after ?? '' }],
+    );
+  }
+  if (editable && confirm && capture) {
+    workspace.transfer = async (operation, source, destination, signal) => {
+      signal.throwIfAborted();
+      const move = operation === 'move';
+      const transfer = await project.prepareTransfer(source, destination, move);
+      const { source: input, target } = transfer;
+      const previous = verifyBaseline(destination, target);
+      const previousSource = move ? verifyBaseline(source, input) : undefined;
+      if (target) {
+        await confirm(
+          {
+            path: destination,
+            source,
+            operation,
+            action: 'replace',
+            bytes: target.bytes,
+            newBytes: input.bytes,
+            backup: target.backup,
+            ...(previous && { earlier: previous.version === null ? 'created' : 'modified' }),
+          },
+          signal,
+        );
+      }
+      signal.throwIfAborted();
+      input.verify();
+      target?.verify();
+      const parent = destination.slice(0, Math.max(0, destination.lastIndexOf('/')));
+      if (parent) workspace.mkdir?.(parent, signal);
+      if (!previous && target?.copy) capture(target.version, target.copy);
+      if (move && !previousSource && input.copy) capture(input.version, input.copy);
+      const version = transfer.publish();
+      publishFile(destination, target, version, input.original, { source, operation });
+      if (move) {
+        try {
+          input.remove();
+        } catch {
+          throw new ChatError(409, '目标已写入，源文件未移除，请核对两处路径');
+        }
+        publishFile(source, input, null, null, { movedTo: destination, movedVersion: version });
+      }
+      return move
+        ? 'File moved. Use file_history for net changes.'
+        : 'File copied. Use file_history for net changes.';
+    };
     workspace.remove = async (path, signal) => {
       signal.throwIfAborted();
       const deletion = await project.prepareDeletion(path);
-      const previous = changes.get(path);
-      if (previous && previous.applied?.version !== deletion.version)
-        throw new ChatError(409, '本轮修改后文件已变化，请重新核对');
-      const { version, bytes, backup, copy, original } = deletion;
+      const previous = verifyBaseline(path, deletion);
+      const { version, bytes, backup, copy } = deletion;
       await confirm(
         {
           path,
@@ -372,23 +461,11 @@ export function prepareFiles(
       signal.throwIfAborted();
       if (copy && !previous) capture(version, copy);
       deletion.remove();
-      pending.delete(path);
-      observed.delete(path);
-      if (previous) merge(path, null, null, false);
-      else
-        changes.set(path, {
-          path,
-          version,
-          applied: {
-            turnId,
-            version: null,
-            ...(backup !== 'text' && { capture: backup }),
-          },
-        });
-      record([...changes.values()], [{ path, before: original, after: '' }]);
+      publishFile(path, deletion, null, null);
       return changes.has(path)
         ? `File deleted. Original turn baseline: ${changes.get(path)?.applied?.capture ?? 'text'}.`
         : 'File deleted. No net change this turn.';
     };
+  }
   return { workspace, recordCommand };
 }

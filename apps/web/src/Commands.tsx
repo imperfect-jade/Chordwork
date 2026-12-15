@@ -94,6 +94,7 @@ export function ApprovalCard({
           <strong role="status">{fileApprovalDetail(file).title}</strong>
           <div className="approvalBody">
             <pre className="commandSource" dir="ltr">
+              {file.source && `来源 · ${file.source}\n目标 · `}
               {file.path}
             </pre>
             <span className="commandScope">
