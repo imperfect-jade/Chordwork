@@ -41,7 +41,8 @@ export interface ProjectSource {
   checkAvailable(): string;
   read(path: string): TextFile;
   readForDiff(path: string): string | null;
-  save(path: string, text: string, version: string | null): TextFile;
+  verifyUndo(path: string, version: string | null): string;
+  save(path: string, text: string, version: string | null, identity?: string): TextFile;
   checkNew(path: string): void;
   list(path: string): Promise<Listing>;
   searchTarget(path: string, allowFile: boolean): SearchTarget;

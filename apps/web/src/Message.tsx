@@ -61,7 +61,11 @@ const Message = memo(function Message({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const status = {
-    running: turn.commands?.some((cmd) => cmd.state === 'waiting') ? '等待你批准命令' : '正在生成',
+    running: turn.fileApproval
+      ? '等待你确认文件操作'
+      : turn.commands?.some((cmd) => cmd.state === 'waiting')
+        ? '等待你批准命令'
+        : '正在生成',
     failed: turn.error ?? '生成失败',
     completed: '',
     cancelled: '已停止生成',

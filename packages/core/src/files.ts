@@ -134,12 +134,25 @@ function addPage(seen: Observation, page: Page, length: number) {
   if (page.start === 0 && page.end > length) seen.knownText = true;
 }
 
+function replacesAll(text: string, ranges: Page[]) {
+  let cursor = 0;
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
+    if (text.slice(cursor, start).trim()) return false;
+    cursor = end;
+  }
+  return !text.slice(cursor).trim();
+}
+
 // Every tool reads the live workspace. Keep versions for concurrency checks, not a second filesystem.
 export function prepareFiles(
   project: ProjectSource,
   editable: boolean,
   turnId: string,
   record: (changes: FileChange[], edits: FileEdit[]) => void,
+  confirm?: (
+    request: Omit<NonNullable<Turn['fileApproval']>, 'id'>,
+    signal: AbortSignal,
+  ) => Promise<void>,
 ) {
   const cwd = project.checkAvailable();
   const observed = new Map<string, Observation>();
@@ -216,11 +229,13 @@ export function prepareFiles(
     )
       throw new ChatError(403, '整体重写前必须用 read 完整读取当前版本，局部修改请用 edit');
     if (file?.eol === 'mixed') throw new ChatError(403, '混合换行文件为只读');
+    const ranges: { start: number; end: number }[] = [];
     return {
       read: async () => file?.text ?? '',
       checkEdit(start, end) {
         if (!seen?.knownText && !seen?.pages.some((page) => page.start <= start && end < page.end))
           throw new ChatError(403, '请先用 read 读取本次 edit 涉及的全部原文');
+        ranges.push({ start, end });
       },
       async replace({ before, after }, signal) {
         signal.throwIfAborted();
@@ -229,7 +244,20 @@ export function prepareFiles(
           throw new ChatError(409, '本轮修改后文件又被外部改动，请核对后在下一轮继续');
         if (before !== (file?.text ?? '')) return 'conflict';
         if (file && before === after) return 'applied';
-        const saved = project.save(path, after, expected ?? null);
+        let identity: string | undefined;
+        if (file && (mode === 'write' || !after.trim() || replacesAll(before, ranges))) {
+          if (!confirm) throw new ChatError(403, '整文件操作须由用户本人确认');
+          identity = project.verifyUndo(path, file.version);
+          const newBytes = new TextEncoder().encode(
+            raw({ ...file, text: after.replaceAll('\r\n', '\n') }),
+          ).byteLength;
+          await confirm(
+            { path, action: 'replace', bytes: file.bytes, backup: 'text', newBytes },
+            signal,
+          );
+          signal.throwIfAborted();
+        }
+        const saved = project.save(path, after, expected ?? null, identity);
         pending.delete(path);
         observed.set(path, {
           version: saved.version,

@@ -312,9 +312,9 @@ export class ProjectFiles {
   }
 
   // Keep compare and commit synchronous so two writes through this service cannot interleave.
-  save(path: string, text: string, version: string | null) {
+  save(path: string, text: string, version: string | null, expectedIdentity?: string) {
     try {
-      return this.commit(path, text, version);
+      return this.commit(path, text, version, false, expectedIdentity);
     } catch (error) {
       return ioError(error);
     }

@@ -8,7 +8,7 @@ import type {
   Project,
   Turn,
 } from '@chordwork/client';
-import { commandFileStatus } from '@chordwork/client';
+import { commandFileStatus, fileApprovalDetail } from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
   chatPermission,
@@ -35,6 +35,15 @@ function contextStatus(turn: Turn) {
     lines.push(`${state} · 摘要请求 ${turn.compaction.requests} 次`);
   }
   return lines;
+}
+
+function fileApprovalSummary(turn: Turn) {
+  const file = turn.fileApproval;
+  if (!file) return '';
+  const { title, warning } = fileApprovalDetail(file);
+  return clean(
+    `${title} ${file.path} · ${file.bytes} 字节\n${warning}\n在另一个终端运行 npm run cli -- file-decision ${turn.chatId} ${turn.id} ${file.id} allow 或 deny`,
+  );
 }
 
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
@@ -67,6 +76,7 @@ export function printHistory(data: History) {
     console.log(clean(`Pi  ${turn.answer}`));
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
+    if (turn.fileApproval) console.log(fileApprovalSummary(turn));
     for (const command of turn.commands ?? []) {
       console.log(clean(commandSummary(command, data.chat.id, turn.id)));
       if (command.outputStart > 0) console.log('［已省略较早的输出］');
@@ -148,6 +158,7 @@ export async function exchange(
   let thought = '';
   let thinking = false;
   const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
+  let lastApproval: string | undefined;
   const stop = () => {
     void client.cancel(chatId, message.id).catch(() => {});
   };
@@ -174,10 +185,15 @@ export async function exchange(
         thinking &&
         (turn.answer !== printed ||
           turn.status !== 'running' ||
+          turn.fileApproval ||
           turn.commands?.at(-1)?.state === 'waiting')
       ) {
         process.stderr.write('\n');
         thinking = false;
+      }
+      if (turn.fileApproval && turn.fileApproval.id !== lastApproval) {
+        console.error(fileApprovalSummary(turn));
+        lastApproval = turn.fileApproval.id;
       }
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);

@@ -325,12 +325,73 @@ test('a replaced project root suspends file access even when an identical name r
   assert.equal((await web.listFiles(id)).entries.length, 2);
 });
 
-async function runTurn(client, input) {
+async function runTurn(client, input, confirm = () => true) {
+  const handled = new Set();
   for await (const e of client.events(AbortSignal.timeout(45000))) {
     if (e.type === 'ready') await client.send(input);
+    if (e.type === 'turn' && e.turn.id === input.id && e.turn.fileApproval) {
+      const request = e.turn.fileApproval;
+      if (handled.has(request.id)) continue;
+      handled.add(request.id);
+      const decision = { chatId: input.chatId, turnId: input.id, id: request.id };
+      const allow = await confirm(request, decision);
+      if (allow !== undefined) await client.decideFile({ ...decision, allow });
+    }
     if (e.type === 'turn' && e.turn.id === input.id && e.turn.status !== 'running') return e.turn;
   }
 }
+
+test('T200 a file replacement approval cannot overwrite a changed target', async (t) => {
+  const path = 'src/version.txt';
+  const steps = [
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'agent' } },
+    { parts: ['done'] },
+  ];
+  const { web, dir, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const file = join(dir, 'version.txt');
+  writeFileSync(file, 'original');
+  const turn = await runTurn(web, input, () => {
+    renameSync(file, join(dir, 'old.txt'));
+    writeFileSync(file, 'original');
+    return true;
+  });
+  assert.equal(turn.tools.at(-1).state, 'conflict');
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  assert.deepEqual(turn.changes, []);
+});
+
+test('T201 local edits run directly but full replacements require a fresh human decision', async (t) => {
+  const path = 'src/edit.txt';
+  const edit = (...pairs) => ({
+    tool: 'edit',
+    args: { path, edits: pairs.map(([oldText, newText]) => ({ oldText, newText })) },
+  });
+  const steps = [
+    { tool: 'read', args: { path } },
+    edit(['abc', 'q']),
+    edit(['q', '1'], ['xyz', '2']),
+    edit(['qxyz', '']),
+    { tool: 'read', args: { path } },
+    { tool: 'write', args: { path, content: 'approved' } },
+    { parts: ['done'] },
+  ];
+  const { cli, web, dir, input } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  const file = join(dir, 'edit.txt');
+  writeFileSync(file, 'abcxyz');
+  const seen = [];
+  const turn = await runTurn(web, input, async (request, decision) => {
+    assert.equal(readFileSync(file, 'utf8'), 'qxyz');
+    seen.push(request.action);
+    assert.equal(request.path, path);
+    await assert.rejects(cli.decideCommand({ ...decision, allow: true }), { status: 409 });
+    await cli.decideFile({ ...decision, allow: seen.length === 3 });
+    await assert.rejects(web.decideFile({ ...decision, allow: true }), { status: 409 });
+  });
+  assert.deepEqual(seen, ['replace', 'replace', 'replace']);
+  assert.equal(turn.fileApproval, undefined);
+  assert.equal(readFileSync(file, 'utf8'), 'approved');
+});
 
 test('T101 moving the original directory keeps conversation ownership, context and file history', async (t) => {
   const { web, cli, root, dir, command } = await setup(t);

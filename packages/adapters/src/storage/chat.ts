@@ -32,7 +32,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE INDEX IF NOT EXISTS file_edits_path ON file_edits(path);
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.compaction.state','failed') WHERE json_extract(data,'$.compaction.state')='started';
-        UPDATE turns SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running';
+        UPDATE turns SET data=json_remove(json_set(data,'$.status','interrupted'),'$.fileApproval') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;`);
       const interrupted = this.db
         .prepare(

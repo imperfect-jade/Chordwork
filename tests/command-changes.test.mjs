@@ -53,10 +53,16 @@ function fixture(t) {
       changes: [],
       commands: [],
     };
-    const { recordCommand, workspace } = prepareFiles(files, true, turn.id, (changes, edits) => {
-      turn.changes = changes;
-      store.save(chat, turn, edits);
-    });
+    const { recordCommand, workspace } = prepareFiles(
+      files,
+      true,
+      turn.id,
+      (changes, edits) => {
+        turn.changes = changes;
+        store.save(chat, turn, edits);
+      },
+      async () => {},
+    );
     async function run(operation) {
       const tracker = trackOutput(files, 'build', output);
       try {

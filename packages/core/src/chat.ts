@@ -53,7 +53,7 @@ interface Job {
   stopped?: 'cancelled' | 'timeout';
   done?: Promise<void>;
   commandActive?: boolean;
-  commandApproval?: { id: string; resolve: (allow: boolean) => void };
+  approval?: { id: string; resolve: (allow: boolean) => void };
 }
 
 function selectContext(
@@ -190,10 +190,26 @@ export class Conversations {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
       const { files, prepareCommand, commandTools } = this.access(project);
       turn.changes = [];
-      const { workspace, recordCommand } = prepareFiles(files, editable, id, (changes, edits) => {
-        turn.changes = changes;
-        this.store.save(chat, turn, edits);
-      });
+      const { workspace, recordCommand } = prepareFiles(
+        files,
+        editable,
+        id,
+        (changes, edits) => {
+          turn.changes = changes;
+          this.store.save(chat, turn, edits);
+        },
+        async (request, signal) => {
+          if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
+          const id = crypto.randomUUID();
+          turn.fileApproval = { ...request, id };
+          try {
+            if (!(await this.ask(job, id, signal))) throw new ChatError(403, '用户拒绝了文件操作');
+          } finally {
+            delete turn.fileApproval;
+            this.queuePublish(job);
+          }
+        },
+      );
       const review = prepareReview(
         files,
         saved?.turns ?? [],
@@ -240,18 +256,53 @@ export class Conversations {
   }
 
   private watch(job: Job) {
-    if (job.stopped || job.commandApproval) return;
+    if (job.stopped || job.approval) return;
     clearTimeout(job.idle);
     job.idle = setTimeout(() => this.stop(job, 'timeout'), 120_000);
   }
 
-  decideCommand({ chatId, turnId, id, allow }: CommandDecision) {
+  decideCommand(decision: CommandDecision) {
+    this.decide(decision, false);
+  }
+
+  decideFile(decision: CommandDecision) {
+    this.decide(decision, true);
+  }
+
+  private decide({ chatId, turnId, id, allow }: CommandDecision, file: boolean) {
     const job = this.jobs.get(chatId);
-    const pending = job?.commandApproval;
-    if (!job || job.turn.id !== turnId || pending?.id !== id || job.stopped)
-      throw new ChatError(409, '命令审批已结束或失效');
-    delete job.commandApproval;
+    const pending = job?.approval;
+    if (
+      !job ||
+      job.turn.id !== turnId ||
+      pending?.id !== id ||
+      job.stopped ||
+      !!job.turn.fileApproval !== file
+    )
+      throw new ChatError(409, '审批已结束或失效');
+    delete job.approval;
     pending.resolve(allow);
+  }
+
+  private async ask(job: Job, id: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (job.stopped || job.approval) throw new ChatError(409, '审批已失效');
+    const result = new Promise<boolean>((resolve) => {
+      job.approval = { id, resolve };
+    });
+    const abort = () => job.approval?.resolve(false);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      clearTimeout(job.idle);
+      delete job.idle;
+      this.publish(job);
+      const allow = await result;
+      return allow && !job.stopped && !signal.aborted;
+    } finally {
+      signal.removeEventListener('abort', abort);
+      delete job.approval;
+      this.watch(job);
+    }
   }
 
   private async runCommand(
@@ -261,7 +312,8 @@ export class Conversations {
     request: CommandRequest,
     options: CommandOptions,
   ) {
-    if (job.commandActive || job.stopped) throw new ChatError(409, '当前无法发起另一条前台命令');
+    if (job.commandActive || job.approval || job.stopped)
+      throw new ChatError(409, '当前无法发起另一条前台命令');
     options.signal.throwIfAborted();
     const prepared = prepareCommand(request);
     const entry: CommandRecord = {
@@ -275,25 +327,11 @@ export class Conversations {
       outputStart: 0,
       timeout: request.timeout ?? 30,
     };
-    const approval = new Promise<boolean>((resolve) => {
-      job.commandApproval = { id: entry.id, resolve };
-    });
-    const abort = () => {
-      const pending = job.commandApproval;
-      if (pending?.id !== entry.id) return;
-      delete job.commandApproval;
-      pending.resolve(false);
-    };
     job.commandActive = true;
     job.turn.commands ??= [];
     job.turn.commands.push(entry);
-    options.signal.addEventListener('abort', abort, { once: true });
     try {
-      clearTimeout(job.idle);
-      delete job.idle;
-      this.publish(job);
-      const approved = await approval;
-      this.watch(job);
+      const approved = await this.ask(job, entry.id, options.signal);
       if (job.stopped || options.signal.aborted) return { state: 'cancelled' } as const;
       if (!approved) {
         entry.state = 'denied';
@@ -327,8 +365,6 @@ export class Conversations {
       throw error;
     } finally {
       if (entry.state === 'waiting') entry.state = 'cancelled';
-      options.signal.removeEventListener('abort', abort);
-      delete job.commandApproval;
       delete job.commandActive;
       this.watch(job);
       this.queuePublish(job);
@@ -424,7 +460,7 @@ export class Conversations {
   private stop(job: Job, reason: 'timeout' | 'cancelled') {
     if (job.stopped) return;
     job.stopped = reason;
-    job.commandApproval?.resolve(false);
+    job.approval?.resolve(false);
     void job.session?.cancel();
   }
 

@@ -104,6 +104,16 @@ export const turnSchema = z.object({
   maxRequests: maxRequests.optional(),
   tools: z.array(toolRecordSchema).optional(),
   commands: z.array(commandSchema).optional(),
+  fileApproval: z
+    .object({
+      id,
+      path: z.string(),
+      action: z.enum(['replace', 'delete']),
+      bytes: count,
+      backup: z.enum(['text', 'temporary', 'oversized', 'sensitive']),
+      newBytes: count.optional(),
+    })
+    .optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),

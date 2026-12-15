@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Mark, Pair } from './Access.js';
-import { CommandApproval } from './Commands.js';
+import { ApprovalCard } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
 import PermissionSelect from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
@@ -412,29 +412,33 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
         )}
         <div className="column controls">
-          {!pendingCommand && latestTurn && changes && changes.length > 0 && (
-            <div className="changeStrip">
-              <span>
-                {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
-              </span>
-              {changes.slice(0, 2).map((change) => (
-                <button
-                  type="button"
-                  title={change.path}
-                  key={change.path}
-                  onClick={() => setDetails({ turnId: latestTurn.id, path: change.path })}
-                >
-                  <FileText />
-                  <span>{change.path}</span>
-                </button>
-              ))}
-              {changes.length > 2 && (
-                <button type="button" className="linkButton" onClick={() => setDetails(true)}>
-                  查看全部
-                </button>
-              )}
-            </div>
-          )}
+          {!pendingCommand &&
+            !c.running?.fileApproval &&
+            latestTurn &&
+            changes &&
+            changes.length > 0 && (
+              <div className="changeStrip">
+                <span>
+                  {changes[0]?.applied ? '本轮修改' : '本轮建议'} · {changes.length} 个文件
+                </span>
+                {changes.slice(0, 2).map((change) => (
+                  <button
+                    type="button"
+                    title={change.path}
+                    key={change.path}
+                    onClick={() => setDetails({ turnId: latestTurn.id, path: change.path })}
+                  >
+                    <FileText />
+                    <span>{change.path}</span>
+                  </button>
+                ))}
+                {changes.length > 2 && (
+                  <button type="button" className="linkButton" onClick={() => setDetails(true)}>
+                    查看全部
+                  </button>
+                )}
+              </div>
+            )}
           {c.notice && !projectSettings && (
             <p role="alert" className="error">
               {c.notice}
@@ -450,13 +454,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
-          {c.running && pendingCommand ? (
-            <CommandApproval
-              key={pendingCommand.id}
+          {c.running && (pendingCommand || c.running.fileApproval) ? (
+            <ApprovalCard
+              key={c.running.fileApproval?.id ?? pendingCommand?.id}
               command={pendingCommand}
               turn={c.running}
               online={c.online}
-              decide={c.decideCommand}
+              decide={c.decide}
               stop={c.cancel}
             />
           ) : (

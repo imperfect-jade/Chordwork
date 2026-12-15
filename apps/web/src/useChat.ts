@@ -239,15 +239,17 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setNotice(explain(error));
     }
   }
-  const decideCommand = useCallback(
+  const decide = useCallback(
     async (chatId: string, turnId: string, id: string, allow: boolean) => {
       try {
-        await client.decideCommand({ chatId, turnId, id, allow });
+        if (running?.fileApproval?.id === id)
+          await client.decideFile({ chatId, turnId, id, allow });
+        else await client.decideCommand({ chatId, turnId, id, allow });
       } catch (error) {
         setNotice(explain(error));
       }
     },
-    [client],
+    [client, running?.fileApproval?.id],
   );
   return {
     id,
@@ -276,7 +278,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
-    decideCommand,
+    decide,
     loading: (!!id && !data) || (!!projectId && !project),
   };
 }

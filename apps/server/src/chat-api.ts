@@ -313,6 +313,10 @@ export class ChatApi {
         const { chatId, id } = parse(cancelSchema, data);
         return reply(res, await this.engine.cancel(chatId, id));
       }
+      if (path === '/v1/files/decision') {
+        this.engine.decideFile(parse(commandDecisionSchema, data));
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/commands/decision') {
         this.engine.decideCommand(parse(commandDecisionSchema, data));
         return reply(res, { ok: true });

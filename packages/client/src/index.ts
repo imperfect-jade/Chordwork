@@ -6,6 +6,7 @@ import {
   HEALTH_PATH,
   parseServiceHealth,
   type ServiceHealth,
+  type Turn,
 } from '@chordwork/contracts';
 
 export {
@@ -14,6 +15,16 @@ export {
   SERVER_PORT_FILE,
   type ServiceHealth,
 } from '@chordwork/contracts';
+
+export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
+  const warning = {
+    text: '原文将保存在本机文件历史，可撤销。',
+    temporary: '仅本次服务运行期间可恢复，重启后临时副本失效。',
+    oversized: '超过 2 MiB，不会保存副本。删除后无法通过 Chordwork 恢复。',
+    sensitive: '疑似包含凭据，不会保存副本。删除后无法通过 Chordwork 恢复。',
+  }[file.backup];
+  return { title: file.action === 'delete' ? '确认删除文件？' : '确认整体替换文件？', warning };
+}
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';

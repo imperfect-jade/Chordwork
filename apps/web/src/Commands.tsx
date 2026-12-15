@@ -1,4 +1,9 @@
-import { type CommandRecord, commandFileStatus, type Turn } from '@chordwork/client';
+import {
+  type CommandRecord,
+  commandFileStatus,
+  fileApprovalDetail,
+  type Turn,
+} from '@chordwork/client';
 import { Terminal } from 'lucide-react';
 import { useRef, useState } from 'react';
 
@@ -56,14 +61,14 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
   );
 }
 
-export function CommandApproval({
+export function ApprovalCard({
   command,
   turn,
   online,
   decide,
   stop,
 }: {
-  command: CommandRecord;
+  command: CommandRecord | undefined;
   turn: Turn;
   online: boolean;
   decide: (chatId: string, turnId: string, id: string, allow: boolean) => Promise<void>;
@@ -71,40 +76,62 @@ export function CommandApproval({
 }) {
   const [busy, setBusy] = useState(false);
   const preview = useRef<HTMLDialogElement>(null);
+  const file = turn.fileApproval;
+  const id = file?.id ?? command?.id;
   async function submit(allow: boolean) {
-    if (busy || !online) return;
+    if (busy || !online || !id) return;
     setBusy(true);
     try {
-      await decide(turn.chatId, turn.id, command.id, allow);
+      await decide(turn.chatId, turn.id, id, allow);
     } finally {
       setBusy(false);
     }
   }
   return (
-    <section className="commandApproval" aria-label="命令审批">
-      <div className="approvalTitle">
-        <strong role="status">
-          <Terminal size={17} />
-          允许运行这条 PowerShell 命令吗？
-        </strong>
-        <button type="button" onClick={() => preview.current?.showModal()}>
-          查看全文
-        </button>
-      </div>
-      <dialog className="commandPreview" aria-label="完整命令" ref={preview}>
-        <div className="approvalTitle">
-          <strong>完整命令</strong>
-          <button type="button" onClick={() => preview.current?.close()}>
-            关闭
-          </button>
-        </div>
-        <pre dir="ltr" className="commandSource">
-          {command.command}
-        </pre>
-      </dialog>
-      <div className="approvalBody">
-        <CommandDetail command={command} />
-      </div>
+    <section className="commandApproval" aria-label={file ? '文件审批' : '命令审批'}>
+      {file ? (
+        <>
+          <strong role="status">{fileApprovalDetail(file).title}</strong>
+          <div className="approvalBody">
+            <pre className="commandSource" dir="ltr">
+              {file.path}
+            </pre>
+            <span className="commandScope">
+              原文件 {file.bytes.toLocaleString()} 字节
+              {file.newBytes !== undefined && ` → ${file.newBytes.toLocaleString()} 字节`}
+            </span>
+            <p className="commandWarning">{fileApprovalDetail(file).warning}</p>
+          </div>
+        </>
+      ) : (
+        command && (
+          <>
+            <div className="approvalTitle">
+              <strong role="status">
+                <Terminal size={17} />
+                允许运行这条 PowerShell 命令吗？
+              </strong>
+              <button type="button" onClick={() => preview.current?.showModal()}>
+                查看全文
+              </button>
+            </div>
+            <dialog className="commandPreview" aria-label="完整命令" ref={preview}>
+              <div className="approvalTitle">
+                <strong>完整命令</strong>
+                <button type="button" onClick={() => preview.current?.close()}>
+                  关闭
+                </button>
+              </div>
+              <pre dir="ltr" className="commandSource">
+                {command.command}
+              </pre>
+            </dialog>
+            <div className="approvalBody">
+              <CommandDetail command={command} />
+            </div>
+          </>
+        )
+      )}
       <div className="commandActions">
         <button type="button" disabled={busy || !online} onClick={() => void stop(turn)}>
           停止任务
@@ -123,7 +150,7 @@ export function CommandApproval({
           disabled={busy || !online}
           onClick={() => void submit(true)}
         >
-          批准一次
+          {file ? (file.action === 'delete' ? '确认删除' : '确认替换') : '批准一次'}
         </button>
       </div>
     </section>

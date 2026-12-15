@@ -265,6 +265,10 @@ export class ChatClient {
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
   }
+  async decideFile(decision: CommandDecision) {
+    await this.request('files/decision', decision);
+  }
+
   async decideCommand(decision: CommandDecision) {
     await this.request('commands/decision', decision);
   }
