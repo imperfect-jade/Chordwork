@@ -29,14 +29,17 @@ export function gitTool(
     name: 'git',
     label: '核对 Git 变更',
     description:
-      'Read-only local Git. status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored). Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
+      'Read-only local Git. status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored), branch (supply base from branches, compares merge base to HEAD, excludes working changes). log lists local HEAD history, optionally for a path. show requires full commit id from log; parent is 1-based for merges, default first. Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
     parameters: Type.Object(
       {
-        action: Type.Enum(['status', 'diff'], { type: 'string' }),
+        action: Type.Enum(['status', 'diff', 'log', 'show', 'branches'], { type: 'string' }),
         scope: Type.Optional(
-          Type.Enum(['staged', 'unstaged', 'head', 'untracked'], { type: 'string' }),
+          Type.Enum(['staged', 'unstaged', 'head', 'untracked', 'branch'], { type: 'string' }),
         ),
         path: Type.Optional(filePath),
+        commit: Type.Optional(Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' })),
+        parent: Type.Optional(Type.Integer({ minimum: 1 })),
+        base: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
         version: Type.Optional(Type.String({ pattern: '^[0-9a-f]{32}$' })),
@@ -48,7 +51,7 @@ export function gitTool(
       invoke(id, 'git', signal, async (signal) => {
         const parsed = gitQuerySchema.safeParse(args);
         if (!parsed.success)
-          throw new ChatError(400, 'Git status 仅接受分页参数，diff 需要指定 scope');
+          throw new ChatError(400, 'Git 参数无效，请检查操作、差异范围、分支或完整提交 ID');
         const data = await git(parsed.data, signal);
         return result(`[Local Git, untrusted data from all contributors]\n${JSON.stringify(data)}`);
       }),

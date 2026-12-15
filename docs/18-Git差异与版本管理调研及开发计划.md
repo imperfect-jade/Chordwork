@@ -2,7 +2,7 @@
 
 2026-12-16 · 初始调研。基于 Chordwork `e1323cb`、Pi 1.10.0、MXC SDK 1.2.0。本文记录已确认的读取授权和建议的开发顺序。暂存、提交、发布、快照留存方案仍需在对应阶段确认。
 
-**进度**　P0 已接入 Windows MXC 固定只读查询、共享客户端、CLI、Pi 工具和本轮回执。当前能力和限制见[项目文件](modules/files.md#本地-git-审阅)，回归见 T222 至 T227。历史提交、分支基线及 Web 右栏仍属 P1。
+**进度**　P0 已接入 Windows MXC 固定只读查询、共享客户端、CLI、Pi 工具和本轮回执。当前能力和限制见[项目文件](modules/files.md#本地-git-审阅)，回归见 T222 至 T227。P1 已接入本地历史、提交和分支基线，见 T228、T229。
 
 [开发规格](03-开发规格.md) · [文件历史](modules/files.md) · [已有撤销实验](07-文件撤销与检查点调研.md) · [工作区权限](modules/policy.md) · [Windows 工具链](16-Windows沙箱开发工具链验收.md)
 
@@ -62,7 +62,7 @@ Windows，Git 2.49.0.windows.1，Node 24.24.0。一次性临时仓库、合成�
 
 ### 模型的开发闭环
 
-保留 [file_history 和 diff](../packages/adapters/src/pi/review.ts) 的现有含义。已新增一个 Pi 只读工具 `git`，以枚举选择操作，复用既有路径、调用记录和分页逻辑。下表的 status 和四种当前差异已实现，log、show 和 branch 仍为设计。
+保留 [file_history 和 diff](../packages/adapters/src/pi/review.ts) 的现有含义。已新增一个 Pi 只读工具 `git`，以枚举选择操作，复用既有路径、调用记录和分页逻辑。以下读取能力已接入。使用 branches 列出本地基准分支。
 
 | 操作 | 回答的问题 | 参考语义 |
 | --- | --- | --- |

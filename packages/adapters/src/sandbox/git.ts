@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   ChatError,
   type GitEntry,
@@ -9,15 +8,14 @@ import {
 import { recordedPatch } from '../patch.js';
 import { containsSecret, safeText } from '../sensitive.js';
 import type { ProjectFiles } from '../storage/files.js';
+import { changed, fingerprint, heads, history, mergeBase } from './git-history.js';
 import { type Delta, parseDiff, parseStatus } from './git-output.js';
 import { type RunGit, withGit } from './git-runner.js';
 
 const maxBytes = 40 * 1024;
-const changed = () => new ChatError(409, 'Git 比对内容已变化，请从第一页重新查询');
 const unsupported = (path: string) =>
   !path || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) || /^\.git(\/|$)/i.test(path);
 const diffArgs = [
-  'diff',
   '--no-ext-diff',
   '--no-textconv',
   '--no-color',
@@ -27,14 +25,14 @@ const diffArgs = [
 ];
 
 function page(root: string, result: Omit<GitResult, 'version'>, query: GitQuery) {
-  const version = createHash('sha256')
-    .update(JSON.stringify([root, query.action === 'diff' ? query.path : null, result]))
-    .digest('hex')
-    .slice(0, 32);
+  const { offset: _offset, version: _version, limit: _limit, ...selection } = query;
+  const version = fingerprint(root, selection, result);
   const offset = query.offset ?? 0;
   if ((offset || query.version) && query.version !== version) throw changed();
   const rows =
-    result.patch === undefined ? result.entries : (result.patch.match(/[^\n]*\n|[^\n]+$/g) ?? []);
+    result.patch === undefined
+      ? (result.branches ?? result.entries)
+      : (result.patch.match(/[^\n]*\n|[^\n]+$/g) ?? []);
   if (offset > rows.length) throw new ChatError(400, 'Git 结果偏移超出范围');
   let end = offset;
   let bytes = 0;
@@ -50,7 +48,9 @@ function page(root: string, result: Omit<GitResult, 'version'>, query: GitQuery)
     ...result,
     version,
     ...(result.patch === undefined
-      ? { entries: result.entries.slice(offset, end) }
+      ? result.branches
+        ? { branches: result.branches.slice(offset, end) }
+        : { entries: result.entries.slice(offset, end) }
       : { patch: rows.slice(offset, end).join('') }),
     ...(end < rows.length && { nextOffset: end }),
   };
@@ -80,7 +80,7 @@ async function patch(
   run: RunGit,
   delta: Delta,
   args: string[],
-  staged: boolean,
+  committed: boolean,
 ) {
   const { entry, before, after } = delta;
   if (
@@ -89,9 +89,9 @@ async function patch(
     entry.modes?.some((m) => m === '160000' || m === '120000')
   )
     throw new ChatError(415, '二进制、冲突、链接和子模块只提供状态');
-  const disk = staged ? null : files.readForDiff(entry.path);
+  const disk = committed ? null : files.readForDiff(entry.path);
   await blob(run, before);
-  if (staged) await blob(run, after);
+  if (committed) await blob(run, after);
   else if (disk !== null) await safeText(disk);
   // Git sees only validated literal paths from the summary. Check raw metadata
   // again so a different delta cannot be substituted between the two calls.
@@ -104,7 +104,7 @@ async function patch(
     entry.path,
   ]);
   const split = data.indexOf('\0\0');
-  if (split === -1 || (!staged && disk !== files.readForDiff(entry.path))) throw changed();
+  if (split === -1 || (!committed && disk !== files.readForDiff(entry.path))) throw changed();
   const verified = parseDiff(data.slice(0, split + 1));
   if (verified.length !== 1 || JSON.stringify(verified[0]) !== JSON.stringify(delta))
     throw changed();
@@ -118,15 +118,17 @@ export async function inspectGit(
   warnings: string[],
   signal: AbortSignal,
 ) {
-  const scope = query.action === 'status' ? 'status' : query.scope;
-  const path = query.action === 'diff' ? query.path : undefined;
+  const scope = query.action === 'diff' ? query.scope : query.action;
+  const path = 'path' in query ? query.path : undefined;
   if (path && !(await visible(files, path))) throw new ChatError(403, '不允许查询该路径');
   const status = parseStatus(
     await run([
       'status',
       '--porcelain=v2',
       '--branch',
-      '--untracked-files=all',
+      scope === 'status' || scope === 'untracked'
+        ? '--untracked-files=all'
+        : '--untracked-files=no',
       '--ignore-submodules=dirty',
       '-z',
     ]),
@@ -134,12 +136,56 @@ export async function inspectGit(
   const { branch, head } = status;
   if (branch && (unsupported(branch) || (await containsSecret(branch))))
     throw new ChatError(403, '分支名称无法安全展示');
+  const root = files.checkAvailable();
+  const base = { branch, head, entries: [], scope };
+  const notices = () => [...new Set(warnings)];
+  const shallow = files.readForDiff('.git/shallow');
+  if (shallow) warnings.push('浅克隆仅包含本地可见历史');
+  if (query.action === 'log') {
+    const version = fingerprint(root, scope, head, branch, shallow, query.path);
+    if ((query.offset || query.version) && query.version !== version) throw changed();
+    const result = await history(run, query, head, warnings);
+    return { ...base, ...result, version, warnings: notices() };
+  }
+  if (query.action === 'branches') {
+    const branches = await heads(run, warnings);
+    return page(root, { ...base, branches, warnings: notices() }, query);
+  }
+  const extra: Pick<GitResult, 'commits' | 'comparison'> = {};
+  let revisions: string[] = [];
+  let initial = false;
+  if (query.action === 'show') {
+    const { commits } = await history(run, query, head, warnings);
+    const commit = commits[0];
+    if (!commit) throw new ChatError(404, '未找到提交');
+    if (shallow?.split(/\r?\n/).includes(commit.id))
+      throw new ChatError(409, '浅克隆边界缺少父提交，无法展示完整差异');
+    const from = commit.parents[(query.parent ?? 1) - 1];
+    if (!from && (query.parent || commit.parents.length))
+      throw new ChatError(400, '该提交没有指定的父提交');
+    extra.commits = commits;
+    extra.comparison = { from: from ?? null, to: commit.id };
+    initial = !from;
+    revisions = from ? [from, commit.id] : [commit.id];
+  } else if (query.action === 'diff' && query.scope === 'branch') {
+    if (!head) throw new ChatError(409, '当前分支还没有提交');
+    const comparison = await mergeBase(run, query.base, head, warnings);
+    extra.comparison = comparison;
+    revisions = [comparison.from, head];
+  }
+  let snapshot: string | undefined;
+  function checkSnapshot(data: unknown) {
+    snapshot = fingerprint(root, branch, head, scope, extra.comparison, data);
+    if ('snapshot' in query && query.snapshot && query.snapshot !== snapshot) throw changed();
+  }
   let entries = status.entries;
   let body: string | undefined;
   if (files.gitPath('.gitmodules') || entries.some((e) => e.modes?.includes('160000')))
     warnings.push('子模块只比较引用，不递归读取内部修改');
   if (scope === 'untracked') {
-    entries = entries.filter((e) => e.status === '??' && (!path || e.path === path));
+    entries = entries.filter((e) => e.status === '??');
+    checkSnapshot(entries);
+    if (path) entries = entries.filter((e) => e.path === path);
     if (path && entries.length) {
       const text = files.readForDiff(path);
       if (text === null) throw changed();
@@ -147,16 +193,19 @@ export async function inspectGit(
     }
   } else if (scope !== 'status') {
     const args = [
+      ...(initial ? ['diff-tree', '--no-commit-id', '-r', '--root'] : ['diff']),
       ...diffArgs,
       '--raw',
       '--no-abbrev',
       '--numstat',
       '-z',
-      ...(scope === 'staged' ? ['--cached'] : scope === 'head' && head ? [head] : []),
+      ...(scope === 'staged' ? ['--cached'] : scope === 'head' && head ? [head] : revisions),
     ];
     if (scope === 'head' && !head)
       throw new ChatError(409, '仓库尚无首次提交，请分别查看 staged、unstaged 和 untracked');
-    const deltas = parseDiff(await run(args)).filter(
+    const output = await run(args);
+    checkSnapshot(output);
+    const deltas = parseDiff(output).filter(
       ({ entry }) => !path || entry.path === path || entry.from === path,
     );
     entries = deltas.map((d) => d.entry);
@@ -166,7 +215,7 @@ export async function inspectGit(
       for (const name of [delta.entry.path, delta.entry.from]) {
         if (name && !(await visible(files, name))) throw new ChatError(403, '变更路径无法安全展示');
       }
-      body = await patch(files, run, delta, args, scope === 'staged');
+      body = await patch(files, run, delta, args, scope === 'staged' || !!extra.comparison);
     }
   }
   const allowed: GitEntry[] = [];
@@ -182,8 +231,10 @@ export async function inspectGit(
       scope,
       head,
       branch,
+      ...extra,
+      ...(snapshot && { snapshot }),
       entries: allowed,
-      warnings: [...new Set(warnings)],
+      warnings: notices(),
       ...(body !== undefined && { patch: body }),
     },
     query,
@@ -193,7 +244,11 @@ export async function inspectGit(
 export function queryGit(files: ProjectFiles, input: GitQuery, signal: AbortSignal) {
   const parsed = gitQuerySchema.safeParse(input);
   if (!parsed.success) throw new ChatError(400, 'Git 查询参数无效');
-  return withGit(files, signal, (run, warnings) =>
-    inspectGit(files, parsed.data, run, warnings, signal),
+  return withGit(
+    files,
+    signal,
+    (run, warnings) => inspectGit(files, parsed.data, run, warnings, signal),
+    parsed.data.action === 'branches' ||
+      (parsed.data.action === 'diff' && parsed.data.scope === 'branch'),
   );
 }

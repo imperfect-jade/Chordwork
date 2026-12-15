@@ -124,6 +124,10 @@ $projectId = '替换为项目ID'
 node apps/cli/dist/main.js git status $projectId --json
 node apps/cli/dist/main.js git diff $projectId staged
 node apps/cli/dist/main.js git diff $projectId unstaged "src/a.ts"
+node apps/cli/dist/main.js git log $projectId "src/a.ts"
+node apps/cli/dist/main.js git show $projectId $commitId "src/a.ts"
+node apps/cli/dist/main.js git branches $projectId
+node apps/cli/dist/main.js git diff $projectId branch main
 ```
 
 Pi 1.10.0 的内置工具没有独立的仓库查询。通过 `defineTool` 注册只读 `git`，复用上述查询实现。在支持 Windows MXC 的主机上，只有开启文件访问的普通项目会话可以使用。独立对话、关闭文件访问、工作流讨论均不注册。工具不会主动加载 Git 内容。模型按需请求的结果会进入供应商上下文，输出标记为不可信数据。调试事件只记录 Git 调用及状态，不附带路径、补丁或参数。工具无法取得写入权限，也不能替代 `read` 的读取覆盖。
@@ -131,6 +135,10 @@ Pi 1.10.0 的内置工具没有独立的仓库查询。通过 `defineTool` 注�
 - 修改前按需调用 `git({action:"status"})`。对已有改动分别请求 `git({action:"diff",scope:"staged",path:"src/a.ts"})` 和 `unstaged`，保留用户原有内容。
 - 交付前用 `diff` 查看本轮记录，用 `diff({turn:1,path:"src/a.ts",compare:"after_to_disk"})` 核对后续变化。Git 差异包含其他人的修改，不能单独用于归属判断。命令执行期间还可能有外部编辑。测试结论需要真实执行结果。
 - 状态使用 Git porcelain v2。双列中第一列是索引，第二列是工作区，`.` 表示该列未变，`??` 表示未跟踪。无提交时 HEAD 为空，分离时分支为空。差异范围为 `staged`（HEAD 到索引）、`unstaged`（索引到磁盘）、`head`（HEAD 到当前已跟踪内容）、`untracked`（未跟踪且未被忽略）。省略路径取摘要，给出精确项目相对路径取补丁。未跟踪使用已有新建补丁。空仓库首次提交前分别查暂存与未暂存。
+- `git({action:"log",path})` 按 HEAD 查询本地提交。路径可省略，使用字面路径，不跨改名追溯。默认 30 条，最多 100 条。先检查完整说明，再给出最多 200 字符的首行、提交时间（Unix 秒）、完整 ID 与父提交。可疑说明显示为隐藏，不返回作者或邮箱字段。
+- `git({action:"show",commit,path})` 使用完整提交 ID。默认相对第一父提交，合并提交可指定从 1 开始的 `parent`（CLI 追加 `--parent 2`）。首次提交对比空树。浅克隆边界缺少父提交时明确提示。
+- `git({action:"branches"})` 列出本地分支。`git({action:"diff",scope:"branch",base:"main",path})` 从唯一共同祖先比较至当前 HEAD，排除未提交修改。基准只接受列表内的精确名称。共同祖先不存在或不唯一时不猜测基线。按需将仓库内的本地分支引用复制到隔离目录，合并松散引用和打包引用、查找共同祖先、提交遍历和生成补丁均使用原生 Git。
+- 提交和分支查询同样支持按路径展开。客户端可附摘要的 `snapshot` 检查比较双方及 Git 摘要是否变化，补丁在展开时读取。相同路径和行数不能保证磁盘内容未变，已展开的内容需手动刷新。
 - 正常响应包含 `warnings` 和 `version`。有警告或 `nextOffset` 时不能声称检查完整。CLI 续页在原查询后追加 `--page <nextOffset> <version>`。偏移从 0 起，摘要按条目、补丁按行，默认 200、最多 500，分页内容预算 40 KiB。续页重查，内容或范围变化需重新开始。客户端合并同一实例内未指定取消信号的相同在途请求，不缓存完成结果。
 - 授权根必须是普通工作树根。拒绝外部 Git 目录、共享对象库、受限路径和不支持的扩展布局，不向上探测。只比较子模块引用。缺少 Git、MXC、仓库或对象均返回错误。不会初始化、暂存、联网或回退为宿主命令。
 - 直接调用 Git。工作区、原索引、对象库只读。临时 Git 目录仅装入当前 HEAD、所需引用、项目 info/exclude 和 info/attributes，隔离全局配置。由 Git 自身解析本地配置，只保留比较所需的标量，忽略 hooks、fsmonitor 和外部程序。过滤器、外部包含等可能改变结果时给出警告。此模式与使用个人全局忽略、LFS 等配置的终端可能有差异。普通 PowerShell 仍需逐条审批。

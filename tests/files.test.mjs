@@ -2889,3 +2889,46 @@ test('CLI default project access, new chat overrides and permission reset use th
   );
   assert.equal(requests.length, 3);
 });
+
+test('T229 Windows CLI, client and Pi share local Git history without leaking old credentials', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const path = 'src/old.txt';
+  const steps = [];
+  const { root, run, requests, web, input, id, command } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+  );
+  const git = initGit(root);
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
+  writeFileSync(join(root, path), 'API_KEY=private-history-marker\n');
+  git('add', path, '.gitignore');
+  git('commit', '-qm', 'API_KEY=private-title-marker');
+  git('branch', 'stable');
+  writeFileSync(join(root, path), 'safe\n');
+  git('commit', '-qam', 'remove old value');
+  const commit = git('rev-parse', 'HEAD').trim();
+  const queries = [
+    { action: 'log', path },
+    { action: 'show', commit, path },
+    { action: 'branches' },
+    { action: 'diff', scope: 'branch', base: 'stable' },
+  ];
+  steps.push(...queries.map((args) => ({ tool: 'git', args })), { parts: ['done'] });
+  const turn = await run();
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'denied', 'completed', 'completed'],
+  );
+  assert.doesNotMatch(JSON.stringify(requests), /private-history-marker|private-title-marker/);
+  const data = (n) => JSON.parse(requests[n].body.messages.at(-1).content.split('\n').at(-1));
+  assert.deepEqual(await command(['git', 'log', id, path]), data(1));
+  assert.deepEqual(await web.git(id, 0, queries[2]), data(3));
+  assert.deepEqual(await command(['git', 'diff', id, 'branch', 'stable']), data(4));
+  assert.equal((await command(['git', 'show', id, commit])).entries[0].path, path);
+  const diagnostics = await web.debugPage({ chatId: input.chatId, turnId: input.id });
+  assert.doesNotMatch(
+    JSON.stringify(diagnostics),
+    /private-history-marker|private-title-marker|remove old value|old\.txt/,
+  );
+});

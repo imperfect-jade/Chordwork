@@ -174,3 +174,72 @@ test('T224 Windows MXC Git queries ignore executable configuration, leave reposi
   await assert.rejects(live(status), { status: 403 });
   assert.equal(existsSync(join(root, '.git/index.lock')), false);
 });
+
+for (const real of [false, true])
+  test('T228 Git history, merge parent and branch comparisons ' +
+    (real ? 'on Windows MXC' : 'from native Git'), { skip: real && skip }, async (t) => {
+    const { write, init, live } = fixture(t);
+    const { git, query } = init();
+    const inspect = real ? live : query;
+    const log = { action: 'log' };
+    const path = '文件 [a].txt';
+    const head = () => git('rev-parse', 'HEAD').trim();
+    assert.deepEqual((await inspect(log)).commits, []);
+    write(path, 'initial\n');
+    write('token.txt', 'API_KEY=private-git-marker\n');
+    git('add', '.');
+    git('commit', '-qm', 'first');
+    const first = head();
+    git('branch', 'team/base');
+    git('pack-refs', '--all');
+    git('switch', '-qc', 'feature/ui');
+    write(path, 'feature\n');
+    git('rm', '-q', 'token.txt');
+    git('commit', '-qam', 'feature title', '-m', 'API_KEY=private-message-marker');
+    const feature = head();
+    git('switch', '-q', 'main');
+    write('main.txt', 'main\n');
+    git('add', 'main.txt');
+    git('commit', '-qm', 'on main');
+    git('merge', '--no-ff', '-qm', 'merged', 'feature/ui');
+    const merge = head();
+    write(path, 'dirty\n');
+    const index = await inspect({ action: 'branches' });
+    assert.deepEqual(
+      index.branches.map((b) => b.name),
+      ['feature/ui', 'main', 'team/base'],
+    );
+    const one = await inspect({ ...log, limit: 1 });
+    assert.equal(one.commits[0].id, merge);
+    assert.equal(one.commits[0].parents[1], feature);
+    const two = await inspect({ ...log, offset: one.nextOffset, version: one.version });
+    assert.equal(two.commits.find((c) => c.id === feature).title, null);
+    assert.doesNotMatch(JSON.stringify(two), /private-message-marker|feature title/);
+    assert.equal((await inspect({ ...log, path })).commits[0].id, feature);
+    const show = { action: 'show', commit: merge };
+    assert.deepEqual(
+      (await inspect({ ...show, parent: 2 })).entries.map((e) => e.path),
+      ['main.txt'],
+    );
+    const created = await inspect({ ...show, commit: first, path });
+    assert.equal(created.comparison.from, null);
+    assert.match(created.patch, /new file mode/);
+    const selected = await inspect({ ...show, path });
+    assert.match(selected.patch, /\+feature/);
+    assert.doesNotMatch(selected.patch, /dirty/);
+    await assert.rejects(inspect({ ...show, path: 'token.txt' }), { status: 403 });
+    const branch = { ...diff('branch'), base: 'team/base' };
+    const comparison = await inspect(branch);
+    assert.deepEqual(comparison.comparison, { from: first, to: merge, base: first });
+    const detail = await inspect({ ...branch, path, snapshot: comparison.snapshot });
+    assert.match(detail.patch, /\+feature/);
+    assert.doesNotMatch(detail.patch, /dirty/);
+    await assert.rejects(inspect({ ...branch, base: 'HEAD~1' }), { status: 404 });
+    git('branch', '-f', 'team/base', feature);
+    await assert.rejects(inspect({ ...branch, path, snapshot: comparison.snapshot }), {
+      status: 409,
+    });
+    git('commit', '-qam', 'later');
+    await assert.rejects(inspect({ ...log, offset: 1, version: one.version }), { status: 409 });
+    assert.equal(gitQuerySchema.safeParse({ ...show, commit: 'HEAD~1' }).success, false);
+  });

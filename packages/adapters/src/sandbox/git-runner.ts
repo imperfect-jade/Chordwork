@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ChatError } from '@chordwork/core';
 import type { ProjectFiles } from '../storage/files.js';
 import { contains } from '../storage/paths.js';
@@ -14,7 +14,12 @@ const damaged = () => new ChatError(409, 'Git 仓库元数据不完整，请检�
 
 // Give Git a private, read-only metadata directory. Keep the real object store and
 // index read-only. Never load live repository configuration during status/diff.
-function metadata(files: ProjectFiles, scratch: string) {
+async function metadata(
+  files: ProjectFiles,
+  scratch: string,
+  branches: boolean,
+  signal: AbortSignal,
+) {
   const root = files.gitPath('.git');
   if (!root)
     throw new ChatError(404, '项目根目录没有 Git 仓库。若只打开了子目录，请另行授权仓库根目录');
@@ -67,7 +72,32 @@ function metadata(files: ProjectFiles, scratch: string) {
     const text = read(`.git/${path}`);
     if (text !== null) writeFileSync(join(scratch, path), text);
   };
-  if (branch) {
+  mirror('shallow');
+  if (branches) {
+    // Git resolves packed/loose precedence. Only copy validated local heads.
+    mirror('packed-refs');
+    const pending = files.gitPath('.git/refs/heads', true) ? ['.git/refs/heads'] : [];
+    while (pending.length) {
+      signal.throwIfAborted();
+      const dir = pending.pop();
+      if (!dir) break;
+      watched.set(dir, watch(dir));
+      const listing = await files.list(dir);
+      if (listing.skipped) throw damaged();
+      for (const { path, directory } of listing.entries) {
+        if (path.endsWith('.lock')) continue;
+        if (directory) {
+          pending.push(path);
+          continue;
+        }
+        const value = read(path)?.trimEnd();
+        if (!value || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) throw damaged();
+        const target = join(scratch, path.slice(5));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, `${value}\n`);
+      }
+    }
+  } else if (branch) {
     const ref = `refs/heads/${branch}`;
     const value = read(`.git/${ref}`);
     if (value === null) mirror('packed-refs');
@@ -139,6 +169,7 @@ export async function withGit<T>(
   files: ProjectFiles,
   signal: AbortSignal,
   query: (run: RunGit, warnings: string[]) => Promise<T>,
+  branches = false,
 ) {
   const scope = files.commandScope();
   const system = process.env.SYSTEMROOT;
@@ -154,7 +185,7 @@ export async function withGit<T>(
   const deadline = AbortSignal.timeout(30000);
   const stop = AbortSignal.any([signal, deadline]);
   try {
-    const meta = metadata(files, scratch);
+    const meta = await metadata(files, scratch, branches, stop);
     const deniedPaths = await scope.deniedPaths(stop);
     const warnings: string[] = [];
 
@@ -222,6 +253,8 @@ export async function withGit<T>(
       verify();
       if (result.state !== 'exited') throw new ChatError(504, 'Git 查询超时');
       if (result.exitCode !== 0) {
+        if (args[0] === 'merge-base' && result.exitCode === 1)
+          throw new ChatError(409, '没有可用的共同祖先，请检查分支或浅克隆边界');
         if (
           /missing|bad object|unable to read|could not read|not a valid object|invalid object/i.test(
             err,
