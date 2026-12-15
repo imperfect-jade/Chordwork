@@ -222,3 +222,41 @@ test('a redirect cannot spend another grant or forward credentials', async (t) =
   assert.equal(requests.length, 1);
   assert.equal(sink.requests.length, 0);
 });
+
+test('T217 split compaction accounts for each stream once even if the second fails', async (t) => {
+  for (const fail of [false, true]) {
+    const { open, requests } = await setup(
+      t,
+      (_, i) =>
+        fail && i === 4
+          ? { status: 503 }
+          : {
+              input: i === 2 ? 7500 : 400 + i,
+              parts: [i === 2 ? 'long answer '.repeat(1450) : 'reply'],
+            },
+      { compaction },
+    );
+    const session = await open(4);
+    await session.run('old', () => {});
+    const rows = new Map();
+    const events = [];
+    await session.run(
+      'recent',
+      (e) => events.push(e),
+      (r) => rows.set(r.id, r),
+    );
+    assert.equal(requests.length, 4);
+    assert.deepEqual(
+      [...rows.values()].map((r) => [r.purpose, r.usage?.input]),
+      [
+        ['chat', 7500],
+        ['compaction', 403],
+        ['compaction', fail ? undefined : 404],
+      ],
+    );
+    assert.deepEqual(
+      events.filter((e) => e.type === 'usage').map((e) => e.input),
+      fail ? [7500, 403] : [7500, 403, 404],
+    );
+  }
+});

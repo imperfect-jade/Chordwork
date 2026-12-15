@@ -450,3 +450,78 @@ test('terminal sends and resumes an authenticated browser conversation with JSON
   await assert.rejects(run('send', 'new', '误发', '--project'), { stdout: '' });
   assert.equal(mock.requests.length, 5);
 });
+
+test('T219 T220 debug rows survive restart separately, expire and never replay a failed write', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cw-trace-'));
+  const path = join(dir, 'chat.db');
+  const mock = await modelServer(() => ({
+    parts: ['secret-marker'],
+    reasoning: ['thought-marker'],
+    cached: 0,
+  }));
+  t.after(() => {
+    mock.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { api, cli, web, close } = await serve(path);
+  const model = await setupModel(web, mock);
+  const chat = crypto.randomUUID();
+  const db = api.store.db;
+  const traces = api.store.traces;
+  const run = async (version) => {
+    const input = { ...message(model, chat, version), input: 'prompt-marker' };
+    const events = await collect(cli, input, () => web.send(input));
+    const turn = events.at(-1);
+    assert.equal(turn.status, 'completed');
+    assert.equal(turn.usage.input, 12);
+    assert.doesNotMatch(JSON.stringify(events), /cacheReported|definitions/);
+    return turn.id;
+  };
+  let first, broken, active;
+  try {
+    first = await run(0);
+    traces.setEnabled(false);
+    const disabled = await run(1);
+    traces.setEnabled(true);
+    assert.equal(db.prepare('select * from traces where turn=?').get(disabled), undefined);
+    const rows = db.prepare('select * from trace_rows').all();
+    assert.equal(rows.length, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /marker|test-key|explicit-model/);
+    assert.equal(JSON.parse(rows[0].data).cacheReported, true);
+    db.exec(
+      "CREATE TEMP TRIGGER fail_write BEFORE INSERT ON trace_rows BEGIN SELECT RAISE(FAIL,'fixture'); END",
+    );
+    broken = await run(2);
+    assert.equal(
+      db.prepare('select incomplete from traces where turn=?').get(broken).incomplete,
+      1,
+    );
+    assert.equal(mock.requests.length, 3);
+    active = disabled;
+    traces.begin(active);
+  } finally {
+    await close();
+  }
+  const { ChatStore } = await import('@chordwork/adapters');
+  const store = new ChatStore(path);
+  try {
+    const get = (id) => store.db.prepare('select * from traces where turn=?').get(id);
+    assert.equal(get(active).incomplete, 1);
+    assert.equal(get(first).incomplete, 0);
+    const expiry = get(first).ended + 7 * 86400000;
+    store.traces.prune(expiry - 1);
+    assert.ok(get(first));
+    store.traces.prune(expiry);
+    assert.equal(get(first), undefined);
+    assert.equal(store.db.prepare('select count(*) as n from trace_rows').get().n, 0);
+    const running = store.traces.begin(first);
+    store.traces.clear();
+    assert.equal(get(active), undefined);
+    assert.equal(get(broken), undefined);
+    assert.equal(get(first).ended, null);
+    running.finish(Date.now());
+    assert.equal(store.history(chat).turns.length, 3);
+  } finally {
+    store.close();
+  }
+});

@@ -11,12 +11,13 @@ import type {
   SavedContext,
   Turn,
 } from '@chordwork/core';
-
 import { recordedLines } from '../patch.js';
+import { TraceStore } from './trace.js';
 
 // Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
+  readonly traces?: TraceStore;
 
   constructor(path: string) {
     const sqlite: typeof import('node:sqlite') = createRequire(import.meta.url)('node:sqlite');
@@ -69,6 +70,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
         this.updateTurn(turn);
       }
       this.db.exec('COMMIT');
+      try {
+        this.traces = new TraceStore(this.db);
+      } catch {
+        process.emitWarning('Debug storage unavailable');
+      }
     } catch (error) {
       this.db.close();
       throw error;
@@ -324,6 +330,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
   }
 
   close() {
+    this.traces?.close();
     this.db.close();
   }
 }

@@ -11,7 +11,7 @@ import type {
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
-import type { AgentSession, ContextCheckpoint, ContextTurn } from './runtime.js';
+import type { AgentSession, ContextCheckpoint, ContextTurn, TraceSink } from './runtime.js';
 import {
   type CommandOptions,
   type CommandRequest,
@@ -28,6 +28,7 @@ export interface SavedContext extends ContextCheckpoint {
 }
 
 export interface ConversationStore {
+  traces?: { begin(turn: string): { write: TraceSink; finish(ended: number): void } | undefined };
   capture(chatId: string, version: string, bytes: Uint8Array): void;
   findProject(id: string): ProjectRecord | undefined;
   list(): Chat[];
@@ -392,6 +393,7 @@ export class Conversations {
     const { chat, turn } = job;
     const sequence = chat.version;
     let compacted: ContextCheckpoint | undefined;
+    const trace = this.store.traces?.begin(turn.id);
     this.watch(job);
     try {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
@@ -400,45 +402,49 @@ export class Conversations {
       });
       if (job.stopped) return;
       this.watch(job);
-      const result = await job.session.run(turn.input, (event) => {
-        if (job.stopped) return;
-        this.watch(job);
-        if (event.type === 'context-checkpoint') {
-          compacted = event.checkpoint;
-          return;
-        }
-        if (event.type === 'text') turn.answer += event.delta;
-        else if (event.type === 'thinking') {
-          turn.thinking =
-            (turn.thinking ?? '') + (event.start && turn.thinking ? '\n\n' : '') + event.delta;
-        } else if (event.type === 'usage') {
-          turn.usage = addUsage(event, turn.usage);
-          if (event.purpose === 'compaction' && turn.compaction)
-            turn.compaction.usage = addUsage(event, turn.compaction.usage);
-        } else if (event.type === 'cache-usage') {
-          turn.cacheUsage = {
-            input: event.input + (turn.cacheUsage?.input ?? 0),
-            read: event.read + (turn.cacheUsage?.read ?? 0),
-          };
-        } else if (event.type === 'context-usage') {
-          turn.contextUsage = { used: event.used, capacity: event.capacity };
-        } else if (event.type === 'compaction') {
-          turn.compaction ??= { state: event.state, requests: 0, usage: null };
-          turn.compaction.state = event.state;
-        } else if (event.type === 'request') {
-          if (turn.requests !== undefined) turn.requests++;
-          if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
-        } else if (event.type === 'tool' && event.state !== 'started') {
-          turn.tools ??= [];
-          turn.tools.push({
-            action: event.action,
-            state: event.state,
-            file: event.file,
-            search: event.search,
-          });
-        } else return;
-        this.queuePublish(job);
-      });
+      const result = await job.session.run(
+        turn.input,
+        (event) => {
+          if (job.stopped) return;
+          this.watch(job);
+          if (event.type === 'context-checkpoint') {
+            compacted = event.checkpoint;
+            return;
+          }
+          if (event.type === 'text') turn.answer += event.delta;
+          else if (event.type === 'thinking') {
+            turn.thinking =
+              (turn.thinking ?? '') + (event.start && turn.thinking ? '\n\n' : '') + event.delta;
+          } else if (event.type === 'usage') {
+            turn.usage = addUsage(event, turn.usage);
+            if (event.purpose === 'compaction' && turn.compaction)
+              turn.compaction.usage = addUsage(event, turn.compaction.usage);
+          } else if (event.type === 'cache-usage') {
+            turn.cacheUsage = {
+              input: event.input + (turn.cacheUsage?.input ?? 0),
+              read: event.read + (turn.cacheUsage?.read ?? 0),
+            };
+          } else if (event.type === 'context-usage') {
+            turn.contextUsage = { used: event.used, capacity: event.capacity };
+          } else if (event.type === 'compaction') {
+            turn.compaction ??= { state: event.state, requests: 0, usage: null };
+            turn.compaction.state = event.state;
+          } else if (event.type === 'request') {
+            if (turn.requests !== undefined) turn.requests++;
+            if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
+          } else if (event.type === 'tool' && event.state !== 'started') {
+            turn.tools ??= [];
+            turn.tools.push({
+              action: event.action,
+              state: event.state,
+              file: event.file,
+              search: event.search,
+            });
+          } else return;
+          this.queuePublish(job);
+        },
+        trace?.write,
+      );
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;
 
@@ -463,6 +469,7 @@ export class Conversations {
             ? { ...compacted, contextStart: chat.contextStart ?? 0, workspaceAccess: !!task }
             : undefined;
         this.publish(job, context);
+        trace?.finish(chat.updated);
       } finally {
         await job.session?.close();
       }

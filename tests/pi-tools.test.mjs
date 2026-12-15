@@ -539,3 +539,39 @@ test('T215 T216 T219 measure actual Pi requests without changing the exchange', 
     );
   }
 });
+
+test('T216 T221 reverse completion, repeated and unknown tool results', async () => {
+  const { PiTrace } = await import('../packages/adapters/dist/pi/trace.js');
+  const rows = new Map();
+  const trace = new PiTrace((r) => rows.set(r.kind + r.id, r), new Set(['diff', 'grep', 'read']));
+  const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const call = (name) => ({ type: 'toolCall', id: name, name });
+  const tool = (name, n) => ({ role: 'tool', tool_call_id: name, content: 'x'.repeat(n) });
+  const send = (messages) => trace.begin(trace.measure({ messages }), 'chat', true);
+  const end = (id, n) =>
+    trace.end(id, { content: [{ type: 'text', text: 'x'.repeat(n) }] }, false, false);
+  trace.finish(
+    send([]),
+    { usage, stopReason: 'toolUse', content: [call('diff'), call('grep')] },
+    false,
+  );
+  trace.start('diff');
+  trace.start('grep');
+  end('grep', 600);
+  end('diff', 8400);
+  const pair = [tool('diff', 8400), tool('grep', 600)];
+  trace.finish(send(pair), { usage, stopReason: 'toolUse', content: [call('read')] }, false);
+  trace.start('read');
+  end('read', 1200);
+  send([...pair, tool('read', 1200), tool('missing', 42)]);
+  const tools = [...rows.values()].flatMap((row) => row.tools ?? []);
+  assert.deepEqual(
+    [false, true, null].map((flag) =>
+      tools.filter((x) => x.repeat === flag).reduce((n, x) => n + x.length, 0),
+    ),
+    [10200, 9000, 42],
+  );
+  assert.equal(rows.get('tool1').length, 8400);
+  assert.equal(rows.get('tool2').length, 600);
+  assert.equal(tools.at(-1).call, null);
+});
