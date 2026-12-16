@@ -1,0 +1,125 @@
+.pluginCenter {
+  overflow: auto;
+  padding: 20px 24px;
+  flex: 1;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pluginHeader,
+.pluginTabs,
+.pluginFilters,
+.pluginRow,
+.pluginHeader a,
+.pluginCenter label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pluginHeader {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.pluginHeader h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.pluginHeader a {
+  font-size: 13px;
+  color: var(--accent);
+  gap: 5px;
+  text-decoration: none;
+}
+.pluginHeader a:hover {
+  text-decoration: underline;
+}
+.pluginHeader svg {
+  width: 14px;
+}
+.pluginTabs,
+.pluginFilters {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pluginTabs button {
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.pluginTabs button[aria-pressed="true"] {
+  background: var(--pale);
+  color: var(--accent);
+}
+.pluginRow {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  gap: 16px;
+}
+.pluginRow > svg {
+  background: var(--pale);
+  color: var(--accent);
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: 10px;
+  flex: none;
+}
+.pluginRow > div:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.pluginRow small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.pluginCenter .pluginRow p {
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+.pluginCenter .pluginRow label {
+  display: flex;
+  white-space: nowrap;
+  gap: 6px;
+  margin: 0;
+  cursor: pointer;
+}
+.pluginCenter input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pluginFilters input[type="search"] {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+}
+.pluginFilters select {
+  font-size: 13px;
+}
+.pluginCenter [role="alert"] {
+  color: #b04845;
+}
+@media (max-width: 720px) {
+  .pluginCenter {
+    padding: 16px;
+  }
+  .pluginRow {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .pluginRow > svg {
+    display: none;
+  }
+  .pluginRow > div:first-of-type {
+    flex-basis: 55%;
+  }
+  .pluginFilters input[type="search"] {
+    flex-basis: 100%;
+  }
+  .pluginTabs button {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+}

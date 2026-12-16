@@ -12,7 +12,7 @@ import { projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-test('Pi Skill picker supports menu and dollar search for one turn', async (t) => {
+test('Plugin settings, MCP preview and single-turn Skill selection', async (t) => {
   const home = projectTemp('cw-picker-');
   const root = join(home, 'project');
   const agent = join(home, '.pi', 'agent');
@@ -77,6 +77,55 @@ test('Pi Skill picker supports menu and dollar search for one turn', async (t) =
   await page.goto(`${origin}/#pair=${await cli.pairingCode()}`);
   const input = page.getByLabel('输入消息');
   await input.fill('draft ');
+  const settings = async () => {
+    await button('设置').click();
+    await button('插件').click();
+  };
+  await settings();
+  const center = page.getByRole('region', { name: '插件管理' });
+  await center.getByText('请求调试', { exact: true }).waitFor();
+  const toggle = page.getByLabel('显示 Token 分布图');
+  await toggle.uncheck();
+  const trace = page.getByLabel('记录明细');
+  const enabled = (await cli.debugSettings()).enabled;
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/debug/settings') && r.request().postData()?.includes('enabled'),
+  );
+  await trace.setChecked(!enabled);
+  await saved;
+  assert.equal((await cli.debugSettings()).enabled, !enabled);
+  await trace.setChecked(enabled);
+  await button('MCP').click();
+  await center.getByText('未发现 MCP 服务声明').waitFor();
+  writeFileSync(
+    join(root, '.pi', 'mcp.json'),
+    JSON.stringify({ mcpServers: { example: { command: 'private-marker' } } }),
+  );
+  await center.getByRole('button', { name: '刷新' }).click();
+  await center.getByText('example', { exact: true }).waitFor();
+  assert.doesNotMatch(await center.innerText(), /private-marker/);
+  await button('第三方资源').click();
+  await page.getByLabel('资源范围').selectOption('project');
+  await page.getByLabel('资源类型').selectOption('skills');
+  await page.getByLabel('搜索插件').fill('absent');
+  await center.getByText('没有匹配项').waitFor();
+  await page.getByLabel('搜索插件').fill('sam');
+  await page.setViewportSize({ width: 375, height: 740 });
+  await button('本轮使用').waitFor();
+  assert.ok(await center.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await button('本轮使用').click();
+  await page.getByTitle('移除本轮 Skill').click();
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await button('展开侧栏').click();
+  await settings();
+  await toggle.waitFor();
+  assert.equal(await toggle.isChecked(), false);
+  await toggle.check();
+  await page
+    .getByRole('dialog', { name: '设置' })
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  assert.equal(await input.inputValue(), 'draft ');
   await button('更多操作').click();
   await button('选择 Skill').click();
   const sample = page.locator('.skillPicker button').filter({ hasText: 'sample' });

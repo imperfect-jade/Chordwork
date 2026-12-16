@@ -6,7 +6,7 @@
 
 ## Pi 资源
 
-`pi-discovery.test.mjs` 使用临时个人目录、两个项目和模拟模型，覆盖 T286、T287 的目录发现、项目隔离和单轮 Skill 选择部分。构建后可按下节的浏览器环境运行 `node --test tests/pi-resources.browser.mjs`，验证菜单、移除、`$` 筛选、键盘选择与发送。
+`pi-discovery.test.mjs` 使用临时个人目录、两个项目和模拟模型，覆盖 T286、T287 的目录发现、项目隔离和单轮 Skill 选择部分。构建后可按下节的浏览器环境运行 `node --test tests/pi-resources.browser.mjs`，验证设置中的插件开关、MCP 配置刷新、第三方筛选、窄屏选用、输入框菜单、移除、`$` 筛选、键盘选择与发送。
 
 ## 调试图表
 

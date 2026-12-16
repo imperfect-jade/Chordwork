@@ -36,6 +36,7 @@ import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
 
 const Debug = lazy(() => import('./Debug.js'));
+const Plugins = lazy(() => import('./Plugins.js'));
 const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
@@ -862,6 +863,24 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
         <Suspense fallback={<span role="status">正在加载设置…</span>}>
           <Services
             initial={settings}
+            plugins={
+              <Suspense fallback={<p role="status">正在加载插件…</p>}>
+                <Plugins
+                  key={c.scope}
+                  client={client}
+                  project={project}
+                  readable={!!c.permission && c.permission !== 'none'}
+                  ready={inputReady && !c.running}
+                  selected={c.skill?.id}
+                  select={(entry) => {
+                    c.setSkill(entry);
+                    if (innerWidth <= 760) setNav(false);
+                    setSettings(undefined);
+                    requestAnimationFrame(() => editor.current?.focus());
+                  }}
+                />
+              </Suspense>
+            }
             terminal={
               <section className="terminalSettings">
                 <h3>会话终端</h3>

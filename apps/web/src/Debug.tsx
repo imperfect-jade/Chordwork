@@ -9,6 +9,7 @@ import type {
 } from '@chordwork/client';
 import { Activity, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { chartId } from './debug/ChartSlot.js';
 import { input as inputTokens } from './debug/token-bar.js';
 import {
   numberText,
@@ -24,7 +25,7 @@ import './debug.css';
 // Set chartOptions to {} to ship the numeric view alone.
 const chartOptions = {
   plugin: {
-    id: 'chordwork.debug.token-distribution',
+    id: chartId,
     load: () => import('./debug/TokenDistribution.js'),
   },
 };

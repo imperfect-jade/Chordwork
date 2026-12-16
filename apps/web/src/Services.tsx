@@ -6,6 +6,7 @@ import {
   Cloud,
   Monitor,
   Plus,
+  Puzzle,
   RefreshCw,
   Search,
   Settings2,
@@ -21,6 +22,7 @@ const tabs = [
   ['api', '模型服务', Cloud],
   ['accounts', '订阅账户', UserRound],
   ['tools', '本机 Harness', Monitor],
+  ['plugins', '插件', Puzzle],
   ['terminal', '终端', Terminal],
 ] as const;
 type Page = (typeof tabs)[number][0] | 'pick' | 'form';
@@ -31,6 +33,7 @@ type Props = {
   locked: boolean;
   initial: 'pick' | 'api';
   terminal: React.ReactNode;
+  plugins: React.ReactNode;
   close: () => void;
   accept: (key: string) => void;
 };
@@ -303,6 +306,7 @@ export default function Services({
   locked,
   initial,
   terminal,
+  plugins,
   close,
   accept,
 }: Props) {
@@ -457,7 +461,9 @@ export default function Services({
               </button>
             )}
           </div>
-          {page === 'terminal' ? (
+          {page === 'plugins' ? (
+            plugins
+          ) : page === 'terminal' ? (
             terminal
           ) : page === 'api' ? (
             <div className="apiBrowser">

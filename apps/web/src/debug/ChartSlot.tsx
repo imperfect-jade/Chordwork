@@ -13,12 +13,19 @@ function preference(key: string) {
   }
 }
 
-export function ChartSlot({ plugin, children }: { plugin: ChartPlugin; children: Table }) {
-  const [{ visible, saved }, setPreference] = useState(() => preference(plugin.id));
-  const [attempt, retry] = useState(0);
+export const chartId = 'chordwork.debug.token-distribution';
+export function ChartPreference({
+  id,
+  children,
+}: {
+  id: string;
+  children?: (visible: boolean) => ReactNode;
+}) {
+  const [{ visible, saved }, setPreference] = useState(() => preference(id));
+
   function toggle(next: boolean) {
     try {
-      localStorage.setItem(plugin.id, String(next));
+      localStorage.setItem(id, String(next));
       setPreference({ visible: next, saved: true });
     } catch {
       setPreference({ visible: next, saved: false });
@@ -31,14 +38,24 @@ export function ChartSlot({ plugin, children }: { plugin: ChartPlugin; children:
         显示 Token 分布图
       </label>
       {!saved && <small role="status">无法保存偏好，本次仍可切换。</small>}
-      {visible ? (
-        <ChartBoundary key={attempt} retry={() => retry((n) => n + 1)} table={children}>
-          <LoadChart plugin={plugin}>{children}</LoadChart>
-        </ChartBoundary>
-      ) : (
-        children()
-      )}
+      {children?.(visible)}
     </>
+  );
+}
+export function ChartSlot({ plugin, children }: { plugin: ChartPlugin; children: Table }) {
+  const [attempt, retry] = useState(0);
+  return (
+    <ChartPreference id={plugin.id}>
+      {(visible) =>
+        visible ? (
+          <ChartBoundary key={attempt} retry={() => retry((n) => n + 1)} table={children}>
+            <LoadChart plugin={plugin}>{children}</LoadChart>
+          </ChartBoundary>
+        ) : (
+          children()
+        )
+      }
+    </ChartPreference>
   );
 }
 
