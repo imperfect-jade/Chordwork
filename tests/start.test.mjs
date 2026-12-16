@@ -26,7 +26,8 @@ test('busy default falls back to loopback, pairs via the CLI and cleans up on sh
   timeout: 20000,
 }, async (t) => {
   const { root, env } = isolated(t);
-  const blocker = createServer();
+  // A browser can reconnect to the default port while the real service is stopped.
+  const blocker = createServer((socket) => socket.destroy());
   try {
     blocker.listen(DEFAULT_PORT, '127.0.0.1');
     await once(blocker, 'listening');
