@@ -1,5 +1,6 @@
 import type { DebugTurn, RequestTrace, ToolTrace } from '@chordwork/client';
 import { useEffect, useRef } from 'react';
+import { input, scaleFor, type TokenBar, tokenBar } from './debug/token-bar.js';
 
 function groupTools<K>(tools: ToolTrace[], key: (t: ToolTrace) => K) {
   const map = new Map<K, ToolTrace[]>();
@@ -15,7 +16,6 @@ type Data = { requests: RequestTrace[]; tools: ToolTrace[]; jump: (key: string) 
 type Row = RequestTrace | ToolTrace;
 type Usage = DebugTurn['usage'] | undefined;
 export const numberText = (n?: number | null) => (n == null ? '—' : n.toLocaleString('zh-CN'));
-const input = (u: Usage) => (u ? u.input + u.cacheRead + u.cacheWrite : undefined);
 export const tokenCount = (u: Usage) =>
   u ? u.input + u.cacheRead + u.cacheWrite + u.output : undefined;
 const labels: Record<string, string> = {
@@ -44,19 +44,11 @@ const elapsed = (start?: number, end?: number) =>
   start === undefined || end === undefined ? '—' : `${numberText(Math.max(0, end - start))} ms`;
 const clock = (n?: number) =>
   n === undefined ? '—' : new Date(n).toLocaleTimeString('zh-CN', { hour12: false });
-function Bars({
-  usage,
-  read,
-  covered,
-  max,
-}: {
-  usage: Usage;
-  read: number;
-  covered: number;
-  max: number;
-}) {
-  const scale = 100 / max;
-  const width = (input(usage) ?? 0) * scale;
+function Bars({ input, output, cacheRead, reportedInput, scaleMax }: TokenBar) {
+  const scale = 100 / scaleMax;
+  const width = (input ?? 0) * scale;
+  const read = cacheRead ?? 0;
+  const covered = reportedInput ?? 0;
   return (
     <svg className="debugBars" viewBox="0 0 100 15" preserveAspectRatio="none" aria-hidden="true">
       <rect width={width} height="6" fill="#9287ec" />
@@ -67,7 +59,7 @@ function Bars({
         height="6"
         fill="url(#unreported)"
       />
-      <rect y="9" width={(usage?.output ?? 0) * scale} height="5" fill="#259e89" />
+      <rect y="9" width={(output ?? 0) * scale} height="5" fill="#259e89" />
     </svg>
   );
 }
@@ -81,7 +73,7 @@ export function RequestTable({
   jump: Data['jump'];
 }) {
   const rows = turns ?? requests;
-  const max = rows.reduce((m, r) => Math.max(m, input(r.usage) ?? 0, r.usage?.output ?? 0), 1);
+  const max = scaleFor(rows);
   return (
     <>
       <svg width="0" height="0" className="debugPattern" aria-hidden="true">
@@ -115,12 +107,7 @@ export function RequestTable({
           <tbody>
             {rows.map((r) => {
               const turn = 'seq' in r;
-              const read = turn
-                ? r.cacheUsage?.read
-                : r.cacheReported
-                  ? r.usage?.cacheRead
-                  : undefined;
-              const covered = turn ? r.cacheUsage?.input : r.cacheReported ? input(r.usage) : 0;
+              const bar = tokenBar(r, max);
               return (
                 <tr key={r.id}>
                   <td>
@@ -138,11 +125,11 @@ export function RequestTable({
                       : stateLabel(r.state)}
                   </td>
                   <td>
-                    <Bars usage={r.usage} read={read ?? 0} covered={covered ?? 0} max={max} />
+                    <Bars {...bar} />
                   </td>
-                  <td>{numberText(input(r.usage))}</td>
-                  <td>{numberText(read)}</td>
-                  <td>{numberText(r.usage?.output)}</td>
+                  <td>{numberText(bar.input)}</td>
+                  <td>{numberText(bar.cacheRead)}</td>
+                  <td>{numberText(bar.output)}</td>
                   <td>{numberText(tokenCount(r.usage))}</td>
                   <td>
                     {numberText(turn ? r.requests : r.state === 'blocked' ? undefined : carried(r))}

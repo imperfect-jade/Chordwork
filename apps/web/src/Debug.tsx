@@ -9,6 +9,7 @@ import type {
 } from '@chordwork/client';
 import { Activity, ChevronRight, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { input as inputTokens } from './debug/token-bar.js';
 import {
   numberText,
   RequestTable,
@@ -403,7 +404,7 @@ function Conversation({
 function Metrics({ rows }: { rows: DebugTurn[] }) {
   const sum = (get: (t: DebugTurn) => number | undefined) =>
     rows.reduce((n, t) => n + (get(t) ?? 0), 0);
-  const input = sum((t) => (t.usage ? t.usage.input + t.usage.cacheRead + t.usage.cacheWrite : 0));
+  const input = sum((t) => inputTokens(t.usage) ?? 0);
   const output = sum((t) => t.usage?.output);
   const covered = sum((t) => t.cacheUsage?.input);
   const hits = sum((t) => t.cacheUsage?.read);
