@@ -493,7 +493,9 @@ export class ChatApi {
         res.writeHead(200, { 'content-type': 'application/x-ndjson' });
         this.streams.add(res);
         res.write('{"type":"ready"}\n');
-        const heartbeat = setInterval(() => res.write('\n'), 15000);
+        const heartbeat = setInterval(() => {
+          if (!res.destroyed && !res.writableEnded) res.write('\n');
+        }, 15000);
         res.once('close', () => {
           clearInterval(heartbeat);
           this.streams.delete(res);

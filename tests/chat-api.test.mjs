@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,6 +76,33 @@ async function collect(client, input, send) {
     }
   }
 }
+
+test('event heartbeat stops when shutdown ends the response before close arrives', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const api = new ChatApi(':memory:');
+  const writes = [];
+  const stream = Object.assign(new EventEmitter(), {
+    writeHead() {},
+    write(line) {
+      writes.push(line);
+    },
+    end() {
+      this.writableEnded = true;
+    },
+  });
+  api.handle(
+    { method: 'GET', headers: { authorization: `Bearer ${api.cliToken}` } },
+    stream,
+    '/v1/events',
+  );
+  t.mock.timers.tick(15000);
+  assert.deepEqual(writes, ['{"type":"ready"}\n', '\n']);
+  await api.close();
+  assert.equal(stream.writableEnded, true);
+  t.mock.timers.tick(15000);
+  stream.emit('close');
+  assert.equal(writes.length, 2);
+});
 
 test('private endpoints need a token, pairing is one-use and endpoints are validated', async (t) => {
   const { web, cli, origin, close } = await serve();
