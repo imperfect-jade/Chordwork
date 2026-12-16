@@ -160,7 +160,9 @@ export function commandApproval(command: CommandRecord) {
   const scope =
     command.execution === 'escalated'
       ? `单次提权 · ${command.justification ?? ''} · ${source}`
-      : source;
+      : command.execution === 'workspace-write'
+        ? `可写沙箱 · ${source}`
+        : source;
   if (!review) return scope;
   const model = review.model;
   const usage = review.usage;

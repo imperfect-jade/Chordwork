@@ -690,6 +690,7 @@ exit 7`
       const turnId = crypto.randomUUID();
 
       let streamed = false;
+      let confirmed = false;
       for await (const event of cli.events(AbortSignal.timeout(20000))) {
         if (event.type === 'ready')
           await (allow ? web : cli).send({
@@ -710,11 +711,17 @@ exit 7`
           entry?.output ?? '',
           /API_KEY=|fixture-stdout-local|fixture-stderr-local/,
         );
-        assert.notEqual(entry?.state, 'waiting');
+        if (entry?.state === 'waiting' && !confirmed) {
+          assert.ok(allow);
+          assert.equal(entry.execution, 'workspace-write');
+          confirmed = true;
+          await cli.decideCommand({ chatId, turnId, id: entry.id, allow: true });
+        }
         if (entry?.state === 'running' && entry.output.includes('开始 original')) streamed = true;
         if (event.turn.status !== 'running') {
           assert.equal(event.turn.status, 'completed');
-          assert.equal(entry.approval, 'policy');
+          assert.equal(entry.approval, allow ? 'user' : 'policy');
+          assert.equal(confirmed, allow);
           assert.equal(entry.execution, allow ? 'workspace-write' : 'read-only');
           assert.equal(entry.cwd, bound.root);
           assert.doesNotMatch(

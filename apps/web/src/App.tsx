@@ -572,7 +572,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         project.sandboxRequired
                           ? '强制离线沙箱，禁止提权'
                           : c.permission === 'workspace-write'
-                            ? '沙箱内直接运行，脚本可以修改或删除项目文件。'
+                            ? '常规命令直接运行，脚本和风险操作需审查或本人确认。'
                             : '只读沙箱内直接运行，提权时询问我。'
                       }
                     >

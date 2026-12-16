@@ -43,16 +43,19 @@ export function ApprovalOptions({
 }) {
   return (
     <>
-      <option value="ask" data-detail={sandboxRequired ? '仅在离线沙箱内运行' : '离开沙箱前询问我'}>
+      <option
+        value="ask"
+        data-detail={sandboxRequired ? '仅限沙箱，风险命令询问我' : '风险命令和提权询问我'}
+      >
         {approvalNames.ask}
       </option>
       <option
         value="review"
         data-detail={
           sandboxRequired
-            ? '仅在离线沙箱内运行'
+            ? '仅限沙箱，独立审查风险命令'
             : writable
-              ? '独立审查提权请求，高风险时询问我'
+              ? '审查脚本与提权，高风险时询问我'
               : '只读会话提权时仍会询问我'
         }
       >

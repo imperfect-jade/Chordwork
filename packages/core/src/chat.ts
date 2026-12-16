@@ -8,6 +8,7 @@ import type {
   SendInput,
   Turn,
 } from '@chordwork/contracts';
+import { commandApproval } from './command-policy.js';
 import { ChatError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
@@ -58,6 +59,7 @@ interface Reviewer {
   model: ModelInfo;
   run(
     action: {
+      execution: 'workspace-write' | 'escalated';
       goal: string;
       command: string;
       shell: string;
@@ -455,11 +457,12 @@ export class Conversations {
     signal: AbortSignal,
   ) {
     const mode = job.turn.approvalMode ?? 'ask';
-    if (entry.execution !== 'escalated') {
-      entry.approval = entry.execution === 'full' ? 'full' : 'policy';
+    const route = commandApproval(entry);
+    if (route === 'full' || route === 'policy') {
+      entry.approval = route;
       return true;
     }
-    if (mode === 'review' && job.turn.permission === 'workspace-write') {
+    if (route === 'review' && mode === 'review' && job.turn.permission === 'workspace-write') {
       const denied = (job.turn.commands ?? [])
         .filter((c) => c.state === 'denied')
         .map((c) => c.command);
@@ -487,6 +490,7 @@ export class Conversations {
         try {
           const result = await reviewer.run(
             {
+              execution: entry.execution === 'escalated' ? 'escalated' : 'workspace-write',
               goal: job.turn.input,
               command: entry.command,
               shell: prepared.shell.kind,

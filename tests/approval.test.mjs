@@ -53,7 +53,7 @@ import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { projectTemp } from './support/project-temp.mjs';
 
-test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full host commands', {
+test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and full host commands', {
   skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
 }, async (t) => {
   const root = projectTemp('cw-review-');
@@ -175,13 +175,23 @@ test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full 
   ]);
   assert.deepEqual(
     first.commands.map((c) => c.approval),
-    ['policy', 'policy'],
+    ['policy', 'reviewer'],
   );
-  assert.equal(first.requests, 2);
-  assert.equal(first.usage.input, 24);
+  assert.equal(first.requests, 3);
+  assert.equal(first.usage.input, 36);
   assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'built');
   const existing = await run('review', [{ command: 'echo changed > dist/test' }]);
-  assert.equal(existing.commands[0].approval, 'policy');
+  assert.equal(existing.commands[0].approval, 'reviewer');
+  assert.equal(existing.commands[0].execution, 'workspace-write');
+  const destructive = await run('review', [{ command: 'rm dist/test' }], true);
+  assert.equal(destructive.commands[0].approval, 'user');
+  assert.equal(destructive.commands[0].state, 'denied');
+  assert.equal(destructive.commands[0].review, undefined);
+  risk = 'high';
+  const script = await run('review', [{ command: 'node project-task.cjs' }], true);
+  assert.equal(script.commands[0].review.decision, 'ask');
+  assert.equal(script.commands[0].execution, 'workspace-write');
+  risk = 'low';
   assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'changed');
   const low = await run('review', [elevated('echo low')]);
   assert.equal(low.commands[0].approval, 'reviewer');

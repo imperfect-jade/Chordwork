@@ -56,7 +56,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
         ? [
             options.workspace.approvalMode === 'full'
               ? `Host ${options.workspace.shell} starts in the project with unrestricted file and network access. Commands run without approval. Respect user intent. Never use commands to evade dedicated file or Git confirmations. Only supported project changes can be tracked.`
-              : `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root. Commands run directly in an offline sandbox. ${options.workspace.editable ? 'The project is writable except protected metadata.' : 'The project is read-only.'} ${options.workspace.sandboxRequired ? 'No host exceptions are permitted.' : 'If an operation requires leaving the sandbox, request sandbox_permissions=require_escalated with a specific justification for this command. Do not retry a denied action or use escalation to bypass file confirmations.'}`,
+              : `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root. Commands run in an offline sandbox. Non-routine writable commands may require review or user approval. ${options.workspace.editable ? 'The project is writable except protected metadata.' : 'The project is read-only.'} ${options.workspace.sandboxRequired ? 'No host exceptions are permitted.' : 'If an operation requires leaving the sandbox, request sandbox_permissions=require_escalated with a specific justification for this command. Do not retry a denied action or use escalation to bypass file confirmations.'}`,
           ]
         : []),
       'If a change is denied or verification fails, report that explicitly.',

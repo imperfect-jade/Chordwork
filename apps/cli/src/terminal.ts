@@ -351,7 +351,9 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log(
       'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
-    console.log('离线沙箱内直接运行，可写时脚本能修改或删除项目文件。提权仅对当次宿主命令生效。');
+    console.log(
+      '常规命令直接运行，可写沙箱中的风险命令需审查或本人确认。提权仅对当次宿主命令生效。',
+    );
     console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
