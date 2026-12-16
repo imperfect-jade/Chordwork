@@ -12,6 +12,8 @@ import {
 } from '@earendil-works/pi-mcp';
 import { safeText } from '../sensitive.js';
 
+import { coverage, evidence, redactWebText, resultId, webError } from './web-result.js';
+
 const version = '0.48.0';
 const unavailable = '网页 MCP 不可用，请检查本机 Node.js 和 pi-web-access 依赖';
 
@@ -66,11 +68,16 @@ export function webTools(
     name: createMcpToolName('pi-web-access', tool.name),
     executionMode: 'sequential',
     label: `pi-web-access / ${tool.name}`,
-    description: tool.description || tool.name,
+    description:
+      (tool.description || tool.name) +
+      (tool.name === 'source_check'
+        ? ' Chordwork defaults fetchContent to true. Set false for search only.'
+        : ''),
     parameters: normalizeMcpInputSchema(tool.inputSchema) as ToolDefinition['parameters'],
     async execute(_id, args, signal) {
       if (!signal || signal.aborted || !active()) throw new Error('网页授权已结束');
-      const params = args as Record<string, unknown>;
+      const params: Record<string, unknown> = { ...(args as Record<string, unknown>) };
+      if (tool.name === 'source_check') params.fetchContent ??= true;
       signal = AbortSignal.any([signal, grant.signal]);
       const argsText = await safeText(JSON.stringify(params));
       await grant.authorize(tool.name, argsText, signal);
@@ -79,13 +86,29 @@ export function webTools(
       const result = await client.callTool(tool.name, params, { signal }).catch(() => {
         throw new Error('网页 MCP 调用未完成');
       });
-      const raw = await toMcpModelContent('pi-web-access', result);
+      signal.throwIfAborted();
+      const blocks = await toMcpModelContent('pi-web-access', result);
+      const original = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+      if (result.isError) throw new Error(webError(original));
+      await safeText(original);
+      let clean = redactWebText(original);
+      if (tool.name === 'source_check') {
+        const id = resultId(original);
+        const stats =
+          id && tools.some((t) => t.name === 'get_search_content')
+            ? await evidence(client, id, signal)
+            : undefined;
+        clean = `${coverage(params.fetchContent === true, stats)}\n${clean}`;
+      }
+      const raw = [
+        { type: 'text' as const, text: clean },
+        ...blocks.filter((b) => b.type !== 'text'),
+      ];
       const { content } = await limitMcpContent(raw);
       const text = content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
       await safeText(text);
       signal.throwIfAborted();
       if (!active()) throw new Error('网页授权已结束');
-      if (result.isError) throw new Error(text || '网页 MCP 调用失败');
       return { content, details: { truncation: { truncated: content !== raw } } };
     },
   }));
