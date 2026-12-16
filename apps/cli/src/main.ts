@@ -9,7 +9,7 @@ import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
-  status | pair | models | list | resources [项目 ID]
+  status | pair | models | list | resources [项目 ID] | mcp [项目 ID]
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
   projects permission <项目 ID> none|read-only|workspace-write
@@ -66,7 +66,7 @@ async function main() {
       ['allow', 'deny'].includes(rest[1] ?? '')) ||
     command === 'files' ||
     command === 'git' ||
-    (command === 'resources' && args.length <= 2) ||
+    (['resources', 'mcp'].includes(command) && args.length <= 2) ||
     command === 'services' ||
     command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
@@ -95,6 +95,24 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'mcp') {
+    const files = await client.mcpPreview(id ? await getProject(client, id) : undefined);
+    console.log(
+      json
+        ? JSON.stringify(files)
+        : files
+            .map(
+              (f) =>
+                f.scope +
+                ' · ' +
+                (f.invalid
+                  ? '配置不可读取'
+                  : f.entries.map((e) => `${e.name} (${e.kind})`).join('、') || '空'),
+            )
+            .join('\n') || '未发现 MCP 配置',
+    );
+    return;
+  }
   if (command === 'resources') {
     const entries = await client.resources(id ? await getProject(client, id) : undefined);
     console.log(

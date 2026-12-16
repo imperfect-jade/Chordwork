@@ -97,6 +97,52 @@ async function scan(project?: Project, selected?: string) {
   }
   return { entries, skill: undefined };
 }
+// Pi exposes createMcpExtension but no standalone config reader at its public entry.
+// Only project non-secret declaration fields. Never resolve variables, merge or start servers.
+export function previewMcp(files?: ProjectFiles) {
+  const sources = [{ scope: 'user', path: resolve(getAgentDir(), 'mcp.json') }];
+  if (files)
+    sources.push({ scope: 'project', path: join(files.checkAvailable(), '.pi', 'mcp.json') });
+  return sources.flatMap(({ scope, path }) => {
+    try {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) return [];
+      if (!stat.isFile() || stat.size > 1024 * 1024 || realpathSync.native(path) !== path)
+        throw new Error();
+      const raw =
+        scope === 'project' && files ? files.read('.pi/mcp.json').text : readFileSync(path, 'utf8');
+      const data: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
+      if (!record(data)) throw new Error();
+      const servers = data.mcpServers === undefined ? {} : data.mcpServers;
+      if (!record(servers)) throw new Error();
+      const entries = Object.entries(servers).map(([name, value]) => {
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(name) || !record(value)) throw new Error();
+        const kind =
+          typeof value.command === 'string'
+            ? 'stdio'
+            : typeof value.url === 'string'
+              ? 'http'
+              : scope === 'project' &&
+                  Object.keys(value).every((k) =>
+                    ['enabled', 'exposure', 'toolExposure'].includes(k),
+                  )
+                ? 'override'
+                : 'unknown';
+        return {
+          name,
+          kind,
+          enabled: typeof value.enabled === 'boolean' ? value.enabled : undefined,
+        };
+      });
+      return [{ scope, entries, invalid: false }];
+    } catch {
+      return [{ scope, entries: [], invalid: true }];
+    }
+  });
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
 export async function discoverPiResources(project?: Project) {
   return (await scan(project)).entries;
 }

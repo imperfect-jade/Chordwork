@@ -67,6 +67,53 @@ test('T286 T287 discover Pi resources without activation and use only the select
     defaultPermission: 'read-only',
   });
   await assert.rejects(new ChatClient(url).resources(project), { status: 401 });
+  const personalConfig = join(agent, 'mcp.json');
+  const projectConfig = join(root, '.pi', 'mcp.json');
+  put(
+    personalConfig,
+    JSON.stringify({
+      mcpServers: {
+        docs: {
+          url: 'https://localhost/secret-marker',
+          headers: { Authorization: 'private-marker' },
+        },
+      },
+    }),
+  );
+  put(
+    projectConfig,
+    JSON.stringify({
+      mcpServers: {
+        docs: { enabled: false },
+        local: {
+          command: process.execPath,
+          args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)},'started')`],
+          env: { TOKEN: 'private-marker' },
+        },
+      },
+    }),
+  );
+  await assert.rejects(new ChatClient(url).mcpPreview(project), { status: 401 });
+  assert.deepEqual(await cli.mcpPreview(), [
+    { scope: 'user', entries: [{ name: 'docs', kind: 'http' }], invalid: false },
+  ]);
+  assert.deepEqual(await cli.mcpPreview(project), [
+    { scope: 'user', entries: [{ name: 'docs', kind: 'http' }], invalid: false },
+    {
+      scope: 'project',
+      entries: [
+        { name: 'docs', kind: 'override', enabled: false },
+        { name: 'local', kind: 'stdio' },
+      ],
+      invalid: false,
+    },
+  ]);
+  put(projectConfig, '{private-marker');
+  assert.deepEqual((await cli.mcpPreview(project))[1], {
+    scope: 'project',
+    invalid: true,
+    entries: [],
+  });
   const entries = await cli.resources(project);
   assert.deepEqual(
     entries.map((e) => e.name).sort(),

@@ -8,6 +8,7 @@ import {
   localFolders,
   ProjectFiles,
   prepareGitOperation,
+  previewMcp,
   projectAccess,
   queryGit,
   recordedPatch,
@@ -234,8 +235,13 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
-      if (path === '/v1/resources') {
+      if (path === '/v1/resources' || path === '/v1/resources/mcp') {
         const input = parse(resourceQuerySchema, await body(req));
+        if (path === '/v1/resources/mcp')
+          return reply(
+            res,
+            previewMcp('projectId' in input ? this.files(input.projectId, input) : undefined),
+          );
         return reply(
           res,
           await discoverPiResources(

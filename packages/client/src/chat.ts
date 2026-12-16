@@ -29,6 +29,7 @@ import {
   hostSchema,
   indexSchema,
   listingSchema,
+  mcpPreviewSchema,
   modelSchema,
   type PermissionChange,
   pairingSchema,
@@ -139,6 +140,17 @@ export class ChatClient {
     return response;
   }
 
+  async mcpPreview(project?: { id: string; bindingVersion: number }, signal?: AbortSignal) {
+    return mcpPreviewSchema.parse(
+      await (
+        await this.request(
+          'resources/mcp',
+          project ? { projectId: project.id, bindingVersion: project.bindingVersion } : {},
+          signal,
+        )
+      ).json(),
+    );
+  }
   async resources(project?: { id: string; bindingVersion: number }, signal?: AbortSignal) {
     return resourceListSchema.parse(
       await (

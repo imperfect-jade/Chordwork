@@ -38,6 +38,19 @@ const skillRef = z.object({
   name: z.string(),
   scope: z.enum(['user', 'project']),
 });
+export const mcpPreviewSchema = z.array(
+  z.strictObject({
+    scope: z.enum(['user', 'project']),
+    entries: z.array(
+      z.strictObject({
+        name: z.string(),
+        kind: z.enum(['stdio', 'http', 'override', 'unknown']),
+        enabled: z.boolean().optional(),
+      }),
+    ),
+    invalid: z.boolean(),
+  }),
+);
 export const resourceListSchema = z.array(
   skillRef.extend({
     kind: z.enum(['extensions', 'skills', 'prompts', 'themes']),
