@@ -23,8 +23,7 @@
 .debugTop label,
 .debugScope,
 .debugNotice,
-.debugTabs,
-.debugLegend {
+.debugTabs {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -95,7 +94,6 @@
 }
 .debug small,
 .debugNote,
-.debugLegend,
 .debugInspector p {
   font-size: 12px;
   color: #656978;
@@ -170,29 +168,6 @@
   font-size: 15px;
   margin: 16px 0 10px;
 }
-.debugLegend {
-  margin: 20px 0 9px;
-  flex-wrap: wrap;
-  gap: 15px;
-}
-.debugLegend span:before {
-  content: "";
-  display: inline-block;
-  margin-right: 5px;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: #9287ec;
-}
-.debugLegend span:nth-child(2):before {
-  background: #5141b3;
-}
-.debugLegend span:nth-child(3):before {
-  background: repeating-linear-gradient(135deg, #9287ec 0 2px, #e2dfff 2px 4px);
-}
-.debugLegend span:last-child:before {
-  background: #259e89;
-}
 .debugTable {
   overflow: auto;
   border: 1px solid var(--line);
@@ -235,17 +210,6 @@
 .debugTable summary {
   cursor: pointer;
   color: var(--accent);
-}
-.debug svg.debugBars {
-  width: 100%;
-  min-width: 100px;
-  height: 16px;
-  vertical-align: middle;
-}
-.debug svg.debugPattern {
-  position: absolute;
-  width: 0;
-  height: 0;
 }
 .debugSplit {
   display: grid;
@@ -338,9 +302,7 @@
   .debugTimeline {
     max-height: 205px;
   }
-  .debugLegend {
-    gap: 8px;
-  }
+
   .debugScope:first-child small {
     margin-left: 0;
   }
@@ -348,4 +310,16 @@
   .debugTable td {
     padding: 8px;
   }
+}
+.debugChartToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 10px 10px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+.debugChartToggle input {
+  accent-color: var(--accent);
+  margin: 0;
 }

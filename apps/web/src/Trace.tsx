@@ -1,6 +1,7 @@
 import type { DebugTurn, RequestTrace, ToolTrace } from '@chordwork/client';
 import { useEffect, useRef } from 'react';
-import { input, scaleFor, type TokenBar, tokenBar } from './debug/token-bar.js';
+import { type Chart, type ChartPlugin, ChartSlot } from './debug/ChartSlot.js';
+import { input, scaleFor, tokenBar } from './debug/token-bar.js';
 
 function groupTools<K>(tools: ToolTrace[], key: (t: ToolTrace) => K) {
   const map = new Map<K, ToolTrace[]>();
@@ -44,59 +45,27 @@ const elapsed = (start?: number, end?: number) =>
   start === undefined || end === undefined ? '—' : `${numberText(Math.max(0, end - start))} ms`;
 const clock = (n?: number) =>
   n === undefined ? '—' : new Date(n).toLocaleTimeString('zh-CN', { hour12: false });
-function Bars({ input, output, cacheRead, reportedInput, scaleMax }: TokenBar) {
-  const scale = 100 / scaleMax;
-  const width = (input ?? 0) * scale;
-  const read = cacheRead ?? 0;
-  const covered = reportedInput ?? 0;
+type TableProps = { turns?: DebugTurn[]; requests: RequestTrace[]; jump: Data['jump'] };
+export function RequestTable({ plugin, ...props }: TableProps & { plugin?: ChartPlugin }) {
+  if (!plugin || !(props.turns ?? props.requests).length) return <UsageTable {...props} />;
   return (
-    <svg className="debugBars" viewBox="0 0 100 15" preserveAspectRatio="none" aria-hidden="true">
-      <rect width={width} height="6" fill="#9287ec" />
-      <rect width={read * scale} height="6" fill="#5141b3" />
-      <rect
-        x={covered * scale}
-        width={Math.max(0, width - covered * scale)}
-        height="6"
-        fill="url(#unreported)"
-      />
-      <rect y="9" width={(output ?? 0) * scale} height="5" fill="#259e89" />
-    </svg>
+    <ChartSlot plugin={plugin}>{(chart) => <UsageTable {...props} chart={chart} />}</ChartSlot>
   );
 }
-export function RequestTable({
-  turns,
-  requests,
-  jump,
-}: {
-  turns?: DebugTurn[];
-  requests: RequestTrace[];
-  jump: Data['jump'];
-}) {
+
+function UsageTable({ turns, requests, jump, chart }: TableProps & { chart?: Chart | undefined }) {
   const rows = turns ?? requests;
-  const max = scaleFor(rows);
+  const max = chart ? scaleFor(rows) : 1;
   return (
     <>
-      <svg width="0" height="0" className="debugPattern" aria-hidden="true">
-        <defs>
-          <pattern id="unreported" patternUnits="userSpaceOnUse" width="4" height="4">
-            <rect width="4" height="4" fill="#e2dfff" />
-            <path d="M0 4 L4 0" stroke="#9287ec" strokeWidth="1.5" />
-          </pattern>
-        </defs>
-      </svg>
-      <div className="debugLegend">
-        <span>输入</span>
-        <span>其中缓存读取</span>
-        <span>缓存未报告</span>
-        <span>输出</span>
-      </div>
+      {chart && <chart.Legend />}
       <div className="debugTable">
         <table>
           <thead>
             <tr>
               <th>{turns ? '回合' : '请求'}</th>
               <th>状态</th>
-              <th>Token 分布</th>
+              {chart && <th>Token 分布</th>}
               <th>输入</th>
               <th>缓存读取</th>
               <th>输出</th>
@@ -124,9 +93,11 @@ export function RequestTable({
                           : stateLabel(r.status)
                       : stateLabel(r.state)}
                   </td>
-                  <td>
-                    <Bars {...bar} />
-                  </td>
+                  {chart && (
+                    <td>
+                      <chart.Bars {...bar} />
+                    </td>
+                  )}
                   <td>{numberText(bar.input)}</td>
                   <td>{numberText(bar.cacheRead)}</td>
                   <td>{numberText(bar.output)}</td>

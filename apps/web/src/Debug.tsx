@@ -21,6 +21,13 @@ import {
 import { explain } from './useChat.js';
 import './debug.css';
 
+// Set chartOptions to {} to ship the numeric view alone.
+const chartOptions = {
+  plugin: {
+    id: 'chordwork.debug.token-distribution',
+    load: () => import('./debug/TokenDistribution.js'),
+  },
+};
 type Props = {
   client: ChatClient;
   chats: Chat[];
@@ -379,7 +386,7 @@ function Conversation({
       ) : (
         <>
           {tab === '用量概览' ? (
-            <RequestTable requests={requests} jump={jump} />
+            <RequestTable {...chartOptions} requests={requests} jump={jump} />
           ) : tab === '调用追踪' ? (
             <TraceView
               requests={requests}
@@ -472,7 +479,7 @@ function TurnTable({
           <option value="requests">请求次数降序</option>
         </select>
       </div>
-      <RequestTable turns={sorted} requests={[]} jump={choose} />
+      <RequestTable {...chartOptions} turns={sorted} requests={[]} jump={choose} />
     </>
   );
 }
