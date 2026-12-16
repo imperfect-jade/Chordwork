@@ -34,7 +34,7 @@ import { ChangePill } from './Changes.js';
 import { ApprovalCard } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
 import type { GitView } from './GitReview.js';
-import PermissionSelect from './PermissionSelect.js';
+import PermissionSelect, { ApprovalOptions } from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
@@ -592,14 +592,10 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         <option value="inherit">
                           跟随项目 · {approvalNames[project.defaultApproval ?? 'ask']}
                         </option>
-                        <option value="ask">询问我</option>
-                        <option value="review">帮我批准</option>
-                        <option
-                          value="full"
-                          disabled={project.sandboxRequired || c.permission !== 'workspace-write'}
-                        >
-                          完全访问
-                        </option>
+                        <ApprovalOptions
+                          sandboxRequired={project.sandboxRequired}
+                          writable={c.permission === 'workspace-write'}
+                        />
                       </select>
                     </label>
                   )}

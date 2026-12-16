@@ -25,7 +25,11 @@
   padding: 5px 11px;
 }
 .changePill {
-  margin: 0 0 8px 3px;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  justify-content: center;
+  margin: 0 auto 8px;
   color: #545662;
 }
 .changePill:hover {

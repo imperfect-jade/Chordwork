@@ -1,4 +1,4 @@
-import type { Permission } from '@chordwork/client';
+import { approvalNames, type Permission } from '@chordwork/client';
 
 const labels: Record<Permission, string> = {
   'workspace-write': '工作区可写',
@@ -31,5 +31,46 @@ export default function PermissionSelect({ id, value, projectDefault, disabled, 
         </option>
       ))}
     </select>
+  );
+}
+
+export function ApprovalOptions({
+  sandboxRequired,
+  writable,
+}: {
+  sandboxRequired: boolean | undefined;
+  writable: boolean;
+}) {
+  return (
+    <>
+      <option value="ask" data-detail={sandboxRequired ? '仅在离线沙箱内运行' : '离开沙箱前询问我'}>
+        {approvalNames.ask}
+      </option>
+      <option
+        value="review"
+        data-detail={
+          sandboxRequired
+            ? '仅在离线沙箱内运行'
+            : writable
+              ? '独立审查提权请求，高风险时询问我'
+              : '只读会话提权时仍会询问我'
+        }
+      >
+        {approvalNames.review}
+      </option>
+      <option
+        value="full"
+        disabled={sandboxRequired || !writable}
+        data-detail={
+          sandboxRequired
+            ? '此项目强制使用离线沙箱'
+            : !writable
+              ? '需要先开启工作区写入'
+              : '可联网、读写或删除账户可访问的文件'
+        }
+      >
+        {approvalNames.full}
+      </option>
+    </>
   );
 }

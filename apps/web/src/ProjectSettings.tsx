@@ -6,7 +6,7 @@ import {
 } from '@chordwork/client';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import PermissionSelect from './PermissionSelect.js';
+import PermissionSelect, { ApprovalOptions } from './PermissionSelect.js';
 import { folderState } from './ProjectTree.js';
 
 interface Props {
@@ -59,14 +59,10 @@ export default function ProjectSettings(props: Props) {
             disabled={disabled}
             onChange={(e) => void props.setPolicy('project', e.target.value)}
           >
-            <option value="ask">询问我</option>
-            <option value="review">帮我批准</option>
-            <option
-              value="full"
-              disabled={project.sandboxRequired || project.defaultPermission !== 'workspace-write'}
-            >
-              完全访问
-            </option>
+            <ApprovalOptions
+              sandboxRequired={project.sandboxRequired}
+              writable={project.defaultPermission === 'workspace-write'}
+            />
           </select>
           <small>只读会话不能使用完全访问，仍按询问我处理。</small>
         </dd>
