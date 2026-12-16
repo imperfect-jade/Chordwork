@@ -6,7 +6,7 @@
 
 ## 单 Agent 项目文件
 
-`files.test.mjs` 和 `workspace-review.test.mjs` 默认使用真实项目文件服务和 Pi，对前台 Shell 单独模拟。文件测试验证未提供 Shell 时的工具范围，取消审批测试提供一条可计数的命令，确保取消后执行次数为零。Windows 上设置 `CHORDWORK_TEST_MXC=1` 后两者都改用实际的探测与执行器，要求 PowerShell 通过独立检查。Node 版本满足要求不能保证执行主机支持 MXC。
+`chat-api.test.mjs` 的项目文件压缩用例、`files.test.mjs` 和 `workspace-review.test.mjs` 默认使用真实项目文件服务和 Pi，对前台 Shell 单独模拟。文件测试验证未提供 Shell 时的工具范围，取消审批测试提供一条可计数的命令，确保取消后执行次数为零。Windows 上设置 `CHORDWORK_TEST_MXC=1` 后这些用例改用实际的探测与执行器，要求 PowerShell 通过独立检查。Node 版本满足要求不能保证执行主机支持 MXC。
 
 需要核对磁盘实际路径的临时工程使用 `tests/support/project-temp.mjs`，避免 Windows 的 `TEMP` 短路径别名与项目绑定的完整路径不一致。
 

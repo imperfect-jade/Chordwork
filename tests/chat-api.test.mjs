@@ -11,9 +11,11 @@ import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
+import { liveShell, projectApi } from './support/project-api.mjs';
+import { projectTemp } from './support/project-temp.mjs';
 
 async function serve(path = ':memory:') {
-  const api = new ChatApi(path);
+  const api = projectApi(path);
   const server = createLocalServer(api);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -298,7 +300,7 @@ test('T60 a split text turn uses one summary request and restores its complete t
 });
 
 test('T26/T64 file compaction obeys the request limit and is isolated by access and directory identity', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'cw-compact-files-'));
+  const root = projectTemp('cw-compact-files-');
   const mock = await modelServer((body) => {
     const last = body.messages.at(-1);
     if (last.role === 'tool') return { parts: ['file-answer-private'] };
@@ -343,7 +345,8 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     assert.equal(events.at(-1).status, 'completed');
     return events.at(-1);
   }
-  await send('read the fixture');
+  const first = await send('read the fixture');
+  if (!liveShell) assert.equal(first.shellNotice, '测试环境未启用前台命令');
   assert.match(JSON.stringify(mock.requests[1].body.messages), /raw-file-private/);
   const filler = ' project context'.repeat(475);
   await send(`first${filler}`);
