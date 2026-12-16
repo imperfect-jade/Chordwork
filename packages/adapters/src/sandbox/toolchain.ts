@@ -14,7 +14,7 @@ function identity(path: string, directory: boolean) {
 }
 
 // Resolve the service runtime and Git for Windows without executing any host probes.
-export function windowsToolchain(project: string) {
+export function windowsToolchain(project: string, bash = false) {
   const paths = new Map<string, { directory: boolean; stamp: string }>();
   const bins = new Set<string>();
   const tools: NonNullable<PreparedCommand['toolchain']> = [];
@@ -53,7 +53,11 @@ export function windowsToolchain(project: string) {
     if (grant([path, join(npm, 'bin', 'npm-cli.js'), join(npm, 'bin', 'npm-prefix.js')], npm))
       tools.push({ name: 'npm.cmd', path });
   }
-  for (const entry of (process.env.PATH ?? '').split(delimiter)) {
+  let launcher: string | undefined;
+  const standard = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].flatMap((base) =>
+    base ? [join(base, 'Git', 'cmd')] : [],
+  );
+  for (const entry of [...(bash ? standard : []), ...(process.env.PATH ?? '').split(delimiter)]) {
     if (
       !/^(cmd|bin)$/i.test(basename(entry)) ||
       !outsideProject(entry) ||
@@ -77,12 +81,59 @@ export function windowsToolchain(project: string) {
     } catch {
       continue;
     }
-    if (!grant([path, ...libraries])) continue;
+    if (bash) {
+      const root = dirname(entry);
+      const usr = join(root, 'usr', 'bin');
+      const start = join(root, 'bin', 'bash.exe');
+      if (
+        !outsideProject(root) ||
+        !identity(root, true) ||
+        !identity(usr, true) ||
+        !identity(join(usr, 'msys-2.0.dll'), false)
+      )
+        continue;
+      let runtime: string[];
+      try {
+        runtime = readdirSync(usr)
+          .filter(
+            (name) =>
+              /^msys-[\w+.-]+\.dll$/i.test(name) ||
+              /^(sh|env|cat|sed|grep|sort|head|tail|wc|tr|mkdir|rm|cp|mv|ls|pwd|dirname|basename|cygpath|mktemp|sleep|touch|find|xargs|cut|awk|chmod|diff|uniq|tee|printf)\.exe$/i.test(
+                name,
+              ),
+          )
+          .map((name) => join(usr, name));
+      } catch {
+        continue;
+      }
+      if (
+        !grant([
+          start,
+          join(usr, 'bash.exe'),
+          join(root, 'etc', 'fstab'),
+          path,
+          ...libraries,
+          ...runtime,
+        ])
+      )
+        continue;
+      launcher = start;
+      bins.add(usr);
+      bins.add(dirname(start));
+      const npmScript = join(dirname(node), 'npm');
+      if (tools.some((t) => t.name === 'npm.cmd')) grant([npmScript]);
+    } else if (!grant([path, ...libraries])) continue;
     bins.add(bin);
     tools.push({ name: 'git', path });
     break;
   }
   return {
+    launcher,
+    npmScript: paths.has(join(dirname(node), 'npm')),
+    bindExecutable(path: string) {
+      if (!outsideProject(dirname(path)) || !grant([path]))
+        throw new ChatError(503, '无法验证解释器安装');
+    },
     tools,
     enumeratePaths: [...bins],
     readonlyPaths: [...paths.keys()],
