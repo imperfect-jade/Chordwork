@@ -190,6 +190,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
           }
         },
     await fileHistoryContext(options.workspace?.fileHistory),
+    options.skillBody,
   );
   const { session } = await createAgentSession({
     ...connection,

@@ -25,7 +25,7 @@
 
 ### 当前实现与实验证据
 
-- [resources.ts](../../packages/adapters/src/pi/resources.ts) 只提供宿主控制的内置扩展，处理文件历史、工作目录与压缩前事件。Skills、提示词和主题的发现结果为空。[runtime.ts](../../packages/adapters/src/pi/runtime.ts) 显式传入工具列表。改造必须保留现有宿主钩子，继续禁止从工作目录自动加载代码或指令。
+- [resources.ts](../../packages/adapters/src/pi/resources.ts) 只提供宿主控制的内置扩展，处理文件历史、工作目录与压缩前事件。[目录发现与单轮选择](plugin-center.md#3-恢复可控的自动发现)由服务端调用 Pi 包管理器，选中的 Skill 正文通过 context 事件加入本轮。[runtime.ts](../../packages/adapters/src/pi/runtime.ts) 显式传入工具列表。改造必须保留现有宿主钩子，继续禁止从工作目录自动加载代码或指令。
 - 使用仓库锁定的 Pi 1.10.0、临时目录、内存会话和[回环模拟模型](../../tests/support/model.mjs)验证。用 `DefaultResourceLoader.extensionFactories` 加载一个内联加法扩展，与宿主内置扩展组合。模拟模型在三组中均尝试调用 `cw_sample`。表中只统计测试扩展。
 
 | 条件 | 初始化 | `before_agent_start` | 工具执行 | 模型收到计算结果 |

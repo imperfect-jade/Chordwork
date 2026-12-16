@@ -31,6 +31,7 @@ import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
 import RightPanel from './RightPanel.js';
+import { SkillPicker } from './SkillPicker.js';
 import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
 
@@ -92,6 +93,9 @@ type SelectedChange = { turnId: string; path?: string | undefined };
 
 function Workspace({ client, expire }: { client: ChatClient; expire: () => void }) {
   const c = useChat(client, expire);
+  const [picker, setPicker] = useState<'menu' | 'shortcut'>();
+  const pickSkill = !!picker;
+  const shortcut = /(?:^|\s)\$([\p{L}\p{N}_-]*)$/u;
   const [debug, setDebug] = useState(false);
   const showDebug = () => {
     setDebug(true);
@@ -491,6 +495,18 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     {fullWarning}
                   </strong>
                 )}
+                {c.skill && (
+                  <button
+                    type="button"
+                    className="reportChip"
+                    disabled={c.sending}
+                    onClick={() => c.setSkill()}
+                    title="移除本轮 Skill"
+                  >
+                    <span>Skill · {c.skill.name}</span>
+                    <X />
+                  </button>
+                )}
                 {c.frameReport && (
                   <button
                     type="button"
@@ -514,8 +530,32 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     c.loading ? '正在读取对话…' : discussion ? '与主 Agent 讨论需求…' : '随心输入'
                   }
                   value={c.draft}
-                  onChange={(e) => c.setDraft(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    c.setDraft(next);
+                    if (picker === 'shortcut' && !shortcut.test(next))
+                      actions.current?.hidePopover();
+                    if (
+                      inputReady &&
+                      !c.running &&
+                      e.target.selectionStart === next.length &&
+                      /(?:^|\s)\$$/.test(next)
+                    ) {
+                      setPicker('shortcut');
+                      actions.current?.showPopover();
+                    }
+                  }}
                   onKeyDown={(e) => {
+                    if (picker === 'shortcut' && e.key === 'ArrowDown') {
+                      const first =
+                        actions.current?.querySelector<HTMLButtonElement>('.skillPicker button');
+                      if (first) {
+                        e.preventDefault();
+                        first.focus();
+                      }
+                    }
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && picker === 'shortcut')
+                      actions.current?.hidePopover();
                     if (
                       e.key === 'Enter' &&
                       !e.shiftKey &&
@@ -537,7 +577,38 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   >
                     <Plus />
                   </button>
-                  <div id="composeActions" className="composeActions" ref={actions} popover="auto">
+                  <div
+                    id="composeActions"
+                    className="composeActions"
+                    ref={actions}
+                    popover="auto"
+                    onToggle={(e) => {
+                      if (e.newState === 'closed') setPicker(undefined);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={pickSkill}
+                      disabled={!inputReady || !!c.running}
+                      onClick={() => setPicker(pickSkill ? undefined : 'menu')}
+                    >
+                      选择 Skill
+                    </button>
+                    {pickSkill && inputReady && !c.running && (
+                      <SkillPicker
+                        filter={picker === 'shortcut' ? (shortcut.exec(c.draft)?.[1] ?? '') : ''}
+                        key={c.scope}
+                        client={client}
+                        project={c.permission && c.permission !== 'none' ? project : undefined}
+                        select={(entry) => {
+                          if (picker === 'shortcut')
+                            c.setDraft(c.draft.replace(/\$[\p{L}\p{N}_-]*$/u, ''));
+                          c.setSkill(entry);
+                          actions.current?.hidePopover();
+                          editor.current?.focus();
+                        }}
+                      />
+                    )}
                     {project && c.permission && (
                       <label htmlFor="sessionPermission">
                         会话权限

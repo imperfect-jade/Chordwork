@@ -1,6 +1,7 @@
 export { inspectHost } from './harnesses/inspect.js';
 export { recordedPatch } from './patch.js';
 export { reviewCommand } from './pi/approval.js';
+export { discoverPiResources, resolvePiSkill } from './pi/discovery.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';
 export { prepareWindowsCommand, projectAccess } from './sandbox/foreground.js';
 export { queryGit } from './sandbox/git.js';

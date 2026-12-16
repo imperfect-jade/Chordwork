@@ -6,6 +6,7 @@ import {
   type History,
   type Permission,
   type Project,
+  type ResourceEntry,
   ServiceError,
   type ShellChange,
   type Turn,
@@ -76,6 +77,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       ? (override ?? project.defaultPermission)
       : undefined;
   const scope = JSON.stringify([draftKey, projectId, project?.bindingVersion, permission]);
+  const [choice, chooseSkill] = useState<{ scope: string; entry: ResourceEntry }>();
+  const skill = choice?.scope === scope ? choice.entry : undefined;
+  const setSkill = (entry?: ResourceEntry) => chooseSkill(entry ? { scope, entry } : undefined);
   const [report, setReport] = useState<{ scope: string; path: string }>();
   const frameReport = report?.scope === scope ? report.path : '';
   const setFrameReport = (path: string) => setReport({ scope, path });
@@ -295,6 +299,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         projectId,
         bindingVersion: project?.bindingVersion,
         input: draft,
+        skillId: skill?.id,
         frameReport: frameReport.trim() || undefined,
         permission,
         approvalMode: permission && permission !== 'none' ? approval : undefined,
@@ -311,6 +316,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       });
       setDraft('');
       setReport(undefined);
+      setSkill();
       setInitialPermission(undefined);
       setInitialShell('auto');
       setInitialApproval(undefined);
@@ -370,6 +376,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     draft,
     setDraft,
     frameReport,
+    skill,
+    setSkill,
+    scope,
     setFrameReport,
     notice,
     online,

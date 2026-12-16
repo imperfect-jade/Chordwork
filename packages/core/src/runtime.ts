@@ -20,6 +20,7 @@ export interface ContextTurn {
 // Only the host may construct a session. This interface is never an HTTP payload.
 export interface SessionOptions {
   instructions: string;
+  skillBody?: string | undefined;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
   history?: readonly ContextTurn[];

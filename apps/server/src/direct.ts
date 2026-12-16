@@ -5,7 +5,11 @@ interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'wo
   connection: PiConnection;
   maxRequests: number | null | RequestBudget;
   discussion?: boolean;
-  continuity?: { sequence: number; checkpoint: SessionOptions['checkpoint'] };
+  continuity?: {
+    sequence: number;
+    checkpoint: SessionOptions['checkpoint'];
+    skillBody?: string | undefined;
+  };
 }
 
 // Internal service entry point only. A health check never loads Pi or selects a model.
@@ -20,6 +24,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
     ...(options.continuity
       ? {
           sequence: options.continuity.sequence,
+          skillBody: options.continuity.skillBody,
           ...(options.continuity.checkpoint ? { checkpoint: options.continuity.checkpoint } : {}),
           ...(!options.workspace ? { compactionBudget: new RequestBudget(1) } : {}),
         }

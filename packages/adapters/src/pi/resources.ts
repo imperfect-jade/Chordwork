@@ -38,29 +38,40 @@ type BeforeCompact = (
   event: SessionBeforeCompactEvent,
 ) => Promise<SessionBeforeCompactResult | undefined>;
 
-// No discovery, including on SDK reload. The host decides which context may leave the machine.
+// discovery.ts inventories all four Pi resource types. Only the host-selected snapshot
+// may enter this turn. Never re-import arbitrary code on an SDK reload.
 export function resources(
   instructions: string,
   cwd: string | undefined,
   beforeCompact?: BeforeCompact,
   fileHistory?: string,
+  skillBody?: string,
 ): ResourceLoader {
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
   // Pi transforms a copy for each request. Keep this snapshot out of stored user turns and summaries.
-  if (fileHistory)
+  if (fileHistory || skillBody)
     handlers.set('context', [
       async (event) => {
         const { messages } = event as ContextEvent;
         const index = messages.findLastIndex((message) => message.role === 'user');
-        messages.splice(Math.max(0, index), 0, {
-          role: 'custom',
-          customType: 'file-history',
-          content: fileHistory,
-          display: false,
-          timestamp: Date.now(),
-        });
+        if (skillBody)
+          messages.splice(Math.max(0, index), 0, {
+            role: 'custom',
+            customType: 'selected-skill',
+            content: `<skill>\n${skillBody}\n</skill>`,
+            display: false,
+            timestamp: Date.now(),
+          });
+        if (fileHistory)
+          messages.splice(Math.max(0, index), 0, {
+            role: 'custom',
+            customType: 'file-history',
+            content: fileHistory,
+            display: false,
+            timestamp: Date.now(),
+          });
         return { messages };
       },
     ]);

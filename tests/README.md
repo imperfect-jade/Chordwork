@@ -4,6 +4,10 @@
 
 [验收用例](../docs/modules/acceptance.md)是设计清单。提交时说明实际运行的检查，不将模拟结果当作真实厂商接入成功。真实服务测试应显式启用并使用获准的凭据。
 
+## Pi 资源
+
+`pi-discovery.test.mjs` 使用临时个人目录、两个项目和模拟模型，覆盖 T286、T287 的目录发现、项目隔离和单轮 Skill 选择部分。构建后可按下节的浏览器环境运行 `node --test tests/pi-resources.browser.mjs`，验证菜单、移除、`$` 筛选、键盘选择与发送。
+
 ## 调试图表
 
 常规测试包含 `debug-chart.test.mjs` 的数值和字段边界。可选浏览器测试使用生产构建、临时项目与回环模拟服务。在已有 Playwright 和 Chromium 的环境中执行 `npm run build` 后运行 `node --test tests/debug-chart.browser.mjs`。外部 Playwright 可通过 `NODE_PATH` 指向其所在的 node_modules，使用已安装的 Edge 时设置 `CHORDWORK_BROWSER_CHANNEL=msedge`。测试显式模拟脚本下载失败和组件异常。

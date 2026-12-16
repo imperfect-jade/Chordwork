@@ -29,6 +29,22 @@ export const reviewerSchema = z.strictObject({ key: key.nullable() });
 const preference = z.enum(['auto', 'bash', 'powershell']);
 export const shellChangeSchema = z.strictObject({ chatId: id, mode: preference });
 export type ShellChange = z.infer<typeof shellChangeSchema>;
+export const resourceQuerySchema = z.union([
+  z.strictObject({ projectId: id, bindingVersion: bindingVersionSchema }),
+  z.strictObject({}),
+]);
+const skillRef = z.object({
+  id: fileVersion,
+  name: z.string(),
+  scope: z.enum(['user', 'project']),
+});
+export const resourceListSchema = z.array(
+  skillRef.extend({
+    kind: z.enum(['extensions', 'skills', 'prompts', 'themes']),
+    source: z.string(),
+  }),
+);
+export type ResourceEntry = z.infer<typeof resourceListSchema>[number];
 const reportPath = z.string().min(1).max(4096);
 export const sendSchema = z.strictObject({
   id,
@@ -43,6 +59,7 @@ export const sendSchema = z.strictObject({
   approvalMode: approvalModeSchema.optional(),
   initialApproval: approvalModeSchema.optional(),
   confirmFull: z.literal(true).optional(),
+  skillId: fileVersion.optional(),
   frameReport: reportPath.optional(),
   maxRequests: maxRequests.optional(),
   input: z.string().trim().min(1).max(8000),
@@ -122,6 +139,7 @@ export const turnSchema = z.object({
   input: z.string(),
   answer: z.string(),
   thinking: z.string().optional(),
+  skill: skillRef.optional(),
   requests: count.optional(),
   frameReport: z
     .object({ path: reportPath, version: fileVersion, pluginVersion: z.string() })

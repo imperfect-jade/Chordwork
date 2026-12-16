@@ -39,6 +39,7 @@ import {
   rebindPreviewSchema,
   recoveryPreviewSchema,
   reportSchema,
+  resourceListSchema,
   type SaveService,
   type SendInput,
   type ServiceAction,
@@ -89,6 +90,7 @@ export type {
   RecoveryPreview,
   RecoveryTarget,
   RequestTrace,
+  ResourceEntry,
   SaveService,
   SearchResult,
   SendInput,
@@ -137,6 +139,17 @@ export class ChatClient {
     return response;
   }
 
+  async resources(project?: { id: string; bindingVersion: number }, signal?: AbortSignal) {
+    return resourceListSchema.parse(
+      await (
+        await this.request(
+          'resources',
+          project ? { projectId: project.id, bindingVersion: project.bindingVersion } : {},
+          signal,
+        )
+      ).json(),
+    );
+  }
   async debugSettings(action?: DebugAction) {
     return debugSettingsSchema.parse(await (await this.request('debug/settings', action)).json());
   }

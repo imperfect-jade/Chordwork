@@ -830,3 +830,30 @@ small,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.skillPicker {
+  padding: 4px 6px 10px;
+  max-height: 36dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.skillPicker input {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px;
+}
+.composeActions .skillPicker button {
+  display: grid;
+  text-align: left;
+  gap: 1px;
+}
+.composeActions .skillPicker small,
+.skillPicker details {
+  color: var(--muted);
+  font-size: 12px;
+}
+.skillPicker summary {
+  cursor: pointer;
+}

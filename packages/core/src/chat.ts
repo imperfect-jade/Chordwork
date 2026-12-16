@@ -53,7 +53,11 @@ type Open = (
   history: ContextTurn[],
   discussion: boolean,
   task: FileTask | undefined,
-  context: { sequence: number; checkpoint: ContextCheckpoint | undefined },
+  context: {
+    sequence: number;
+    checkpoint: ContextCheckpoint | undefined;
+    skillBody?: string | undefined;
+  },
 ) => Promise<AgentSession>;
 interface Reviewer {
   model: ModelInfo;
@@ -161,7 +165,11 @@ export class Conversations {
     if (job) job.chat.projectId = projectId;
   }
 
-  send(input: SendInput, model: ModelInfo | undefined): Turn {
+  send(
+    input: SendInput,
+    model: ModelInfo | undefined,
+    skill?: NonNullable<Turn['skill']> & { body: string },
+  ): Turn {
     if (this.closing) throw new ChatError(503, '服务正在关闭');
     const { chatId, id, version, modelKey } = input;
     const previous = this.store.findTurn(id);
@@ -170,6 +178,7 @@ export class Conversations {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
+        previous.skill?.id !== input.skillId ||
         previous.frameReport?.path !== input.frameReport ||
         previous.maxRequests !== input.maxRequests ||
         previous.permission !== input.permission ||
@@ -224,6 +233,8 @@ export class Conversations {
         throw new ChatError(409, '权限已变化，请刷新并核对后发送');
     }
     const { read: useFiles, write: editable } = workspacePermissions(input.permission);
+    if (input.skillId !== skill?.id || (skill?.scope === 'project' && !useFiles))
+      throw new ChatError(403, '未授权使用此 Skill');
     if (input.frameReport && !useFiles) throw new ChatError(403, '帧时间报告需要项目文件读取权限');
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
@@ -262,6 +273,7 @@ export class Conversations {
       bindingVersion: project?.bindingVersion,
       omitted,
       input: input.input,
+      skill: skill ? { id: skill.id, name: skill.name, scope: skill.scope } : undefined,
       permission: input.permission,
       initialPermission: input.initialPermission,
       initialShell: input.initialShell,
@@ -421,7 +433,7 @@ export class Conversations {
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
-    job.done = this.execute(job, history, checkpoint, task);
+    job.done = this.execute(job, history, checkpoint, task, skill?.body);
     return turn;
   }
 
@@ -684,6 +696,7 @@ export class Conversations {
     history: ContextTurn[],
     checkpoint: ContextCheckpoint | undefined,
     task?: FileTask,
+    skillBody?: string,
   ) {
     const { chat, turn } = job;
     const sequence = chat.version;
@@ -716,6 +729,7 @@ export class Conversations {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         sequence,
         checkpoint,
+        skillBody,
       });
       if (job.stopped) return;
       this.watch(job);

@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
+  discoverPiResources,
   editGitIndex,
   inspectHost,
   localFolders,
@@ -10,6 +11,7 @@ import {
   projectAccess,
   queryGit,
   recordedPatch,
+  resolvePiSkill,
   reviewCommand,
   type systemCredentials,
 } from '@chordwork/adapters';
@@ -43,6 +45,7 @@ import {
   rebindPreviewRequestSchema,
   recoveryApplyRequestSchema,
   recoveryPreviewRequestSchema,
+  resourceQuerySchema,
   reviewerSchema,
   saveServiceSchema,
   sendSchema,
@@ -231,6 +234,17 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/resources') {
+        const input = parse(resourceQuerySchema, await body(req));
+        return reply(
+          res,
+          await discoverPiResources(
+            'projectId' in input
+              ? { id: input.projectId, files: this.files(input.projectId, input) }
+              : undefined,
+          ),
+        );
+      }
       if (path === '/v1/git/index') {
         const input = parse(gitIndexRequest, await body(req));
         const controller = new AbortController();
@@ -461,7 +475,18 @@ export class ChatApi {
       }
       if (path === '/v1/messages') {
         const input = parse(sendSchema, data);
-        return reply(res, this.engine.send(input, this.services.resolve(input.modelKey)?.info));
+        const skill = input.skillId
+          ? await resolvePiSkill(
+              input.skillId,
+              input.projectId && input.permission && input.permission !== 'none'
+                ? { id: input.projectId, files: this.files(input.projectId, input) }
+                : undefined,
+            )
+          : undefined;
+        return reply(
+          res,
+          this.engine.send(input, this.services.resolve(input.modelKey)?.info, skill),
+        );
       }
       if (path === '/v1/cancel') {
         const { chatId, id } = parse(cancelSchema, data);
