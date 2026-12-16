@@ -55,9 +55,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const data = history?.chat.id === id ? history : undefined;
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const projectId = id ? chat?.projectId : draftProject || undefined;
-  const limitKey = `requestLimit:${projectId}`;
-  const limit = limits[limitKey] ?? Number(localStorage.getItem(limitKey));
-  function setLimit(value: number) {
+  function getLimit(projectId: string) {
+    const key = `requestLimit:${projectId}`;
+    return limits[key] ?? Number(localStorage.getItem(key));
+  }
+  const limit = projectId ? getLimit(projectId) : 0;
+  function setLimit(projectId: string, value: number) {
+    const limitKey = `requestLimit:${projectId}`;
     localStorage.setItem(limitKey, String(value));
     setLimits((old) => ({ ...old, [limitKey]: value }));
   }
@@ -79,15 +83,19 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const selectedApproval = approvalOverride ?? project?.defaultApproval ?? 'ask';
   const approval =
     selectedApproval === 'full' && permission !== 'workspace-write' ? 'ask' : selectedApproval;
-  async function setPolicy(scope: 'project' | 'chat' | 'reviewer', value: string) {
-    if (!project || setting || sending || running) return;
+  async function setPolicy(
+    scope: 'project' | 'chat' | 'reviewer',
+    value: string,
+    target = project,
+  ) {
+    if (!target || setting || sending || (scope === 'chat' && running)) return;
     setNotice('');
     setSetting(true);
     try {
       if (scope === 'reviewer') await client.setReviewer(value || null);
       else {
         const mode = value as ApprovalMode | 'inherit';
-        const full = mode === 'full' || (mode === 'inherit' && project.defaultApproval === 'full');
+        const full = mode === 'full' || (mode === 'inherit' && target.defaultApproval === 'full');
         if (
           full &&
           !window.confirm(
@@ -96,18 +104,18 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         )
           return;
         const flags = {
-          bindingVersion: project.bindingVersion,
+          bindingVersion: target.bindingVersion,
           confirmFull: full ? (true as const) : undefined,
         };
         if (scope === 'chat' && !id) {
           setInitialApproval(
-            mode === 'inherit' ? undefined : { mode, version: project.bindingVersion },
+            mode === 'inherit' ? undefined : { mode, version: target.bindingVersion },
           );
           return;
         }
         if (scope === 'chat') await client.setApproval({ chatId: id, mode, ...flags });
         else if (mode !== 'inherit')
-          await client.setApproval({ projectId: project.id, mode, ...flags });
+          await client.setApproval({ projectId: target.id, mode, ...flags });
       }
       setRefresh((n) => n + 1);
     } catch (error) {
@@ -229,11 +237,15 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     select(next);
   }
 
-  async function changePermission(scope: 'project' | 'chat', mode: Permission | 'inherit') {
-    if (!project || setting || sending || running) return;
+  async function changePermission(
+    scope: 'project' | 'chat',
+    mode: Permission | 'inherit',
+    target = project,
+  ) {
+    if (!target || setting || sending || (scope === 'chat' && running)) return;
     if (scope === 'chat' && !id) {
       setInitialPermission(
-        mode === 'inherit' ? undefined : { mode, fileHistoryFrom: project.fileHistoryFrom },
+        mode === 'inherit' ? undefined : { mode, fileHistoryFrom: target.fileHistoryFrom },
       );
       return;
     }
@@ -241,12 +253,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     setNotice('');
     try {
       if (scope === 'chat')
-        await client.setPermission({ chatId: id, mode, bindingVersion: project.bindingVersion });
+        await client.setPermission({ chatId: id, mode, bindingVersion: target.bindingVersion });
       else if (mode !== 'inherit')
         await client.setPermission({
-          projectId: project.id,
+          projectId: target.id,
           mode,
-          bindingVersion: project.bindingVersion,
+          bindingVersion: target.bindingVersion,
         });
       setRefresh((n) => n + 1);
     } catch (e) {
@@ -346,7 +358,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     setPolicy,
     shell: id ? (chat?.shellPreference ?? 'auto') : initialShell,
     setting,
-    limit,
+    getLimit,
     setLimit,
     turns: data?.turns ?? [],
     draft,

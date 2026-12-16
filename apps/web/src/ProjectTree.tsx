@@ -6,6 +6,7 @@ import {
   FolderOpen,
   MessageSquare,
   Plus,
+  Settings2,
   Workflow,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -24,6 +25,7 @@ interface Props {
   projectId: string | undefined;
   query: string;
   choose: (chatId: string, projectId?: string) => void;
+  settings: (projectId: string) => void;
   discuss: (project: Project) => void;
   drag: ReturnType<typeof useConversationDrag>;
   openMove: (chat: Chat) => void;
@@ -66,6 +68,7 @@ export function ProjectTree({
   projectId,
   query,
   choose,
+  settings,
   discuss,
   drag,
   openMove,
@@ -98,43 +101,53 @@ export function ProjectTree({
             key={p.id}
             {...drag.target(p.id, () => setCollapsed((old) => ({ ...old, [p.id]: false })))}
           >
-            <button
-              type="button"
-              className={p.id === projectId ? 'folder activeFolder' : 'folder'}
-              aria-expanded={open}
-              title={p.root}
-              disabled={!!term}
-              onClick={() => setCollapsed((old) => ({ ...old, [p.id]: open }))}
-            >
-              <ChevronRight className={open ? 'expanded' : ''} />
-              {open ? <FolderOpen /> : <Folder />}
-              <span>{p.name}</span>
-              {p.status !== 'ready' ? (
-                <i className="offline" title={folderState[p.status]} />
-              ) : (
-                !open && all.some((c) => c.running) && <i className="busy" />
-              )}
-            </button>
-            {open && (
+            <div className="projectRow">
+              <button
+                type="button"
+                className={p.id === projectId ? 'folder activeFolder' : 'folder'}
+                aria-expanded={open}
+                title={p.root}
+                disabled={!!term}
+                onClick={() => setCollapsed((old) => ({ ...old, [p.id]: open }))}
+              >
+                <ChevronRight className={open ? 'expanded' : ''} />
+                {open ? <FolderOpen /> : <Folder />}
+                <span>{p.name}</span>
+                {p.status !== 'ready' ? (
+                  <i className="offline" title={folderState[p.status]} />
+                ) : (
+                  !open && all.some((c) => c.running) && <i className="busy" />
+                )}
+              </button>
+              <div className="projectButtons">
+                <button
+                  type="button"
+                  title="项目设置"
+                  aria-label={`${p.name} 项目设置`}
+                  onClick={() => settings(p.id)}
+                >
+                  <Settings2 />
+                </button>
+                <button
+                  type="button"
+                  title="新建对话"
+                  aria-label={`在${p.name}中新建对话`}
+                  onClick={() => choose('', p.id)}
+                >
+                  <Plus />
+                </button>
+                <button
+                  type="button"
+                  title="新建工作流"
+                  aria-label={`在${p.name}中新建工作流`}
+                  onClick={() => discuss(p)}
+                >
+                  <Workflow />
+                </button>
+              </div>
+            </div>
+            {open && items.length > 0 && (
               <div className="projectItems">
-                <div className="projectButtons">
-                  <button
-                    type="button"
-                    aria-label={`在${p.name}中新建对话`}
-                    onClick={() => choose('', p.id)}
-                  >
-                    <Plus />
-                    对话
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`在${p.name}中新建工作流`}
-                    onClick={() => discuss(p)}
-                  >
-                    <Workflow />
-                    工作流
-                  </button>
-                </div>
                 {items.map((c) => (
                   <Entry key={c.id} chat={c} current={current} choose={choose} />
                 ))}

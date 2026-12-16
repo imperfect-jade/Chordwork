@@ -300,16 +300,13 @@ h1 {
   gap: 6px;
   flex: none;
 }
-.composeContext button {
+.projectChoice {
+  display: flex;
+  align-items: center;
   min-width: 0;
   gap: 6px;
-  padding: 4px 6px;
 }
-.composeContext button:where(:last-child) {
-  flex: none;
-  color: var(--muted);
-}
-.composeContext :where(button) span {
+.projectChoice span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -352,7 +349,7 @@ h1 {
   min-height: 32px;
 }
 .composeStack button:where(:hover:not(:disabled, .send)),
-.approvalChoice:where(:hover) {
+:is(.approvalChoice, .projectChoice):where(:hover) {
   background: var(--pale);
   color: var(--accent);
 }
@@ -413,12 +410,12 @@ h1 {
   color: #595d70;
   font-weight: 500;
 }
-.approvalChoice {
+:is(.approvalChoice, .projectChoice) {
   position: relative;
   border-radius: 8px;
   padding: 4px;
 }
-.approvalChoice select {
+:is(.approvalChoice, .projectChoice) select {
   position: absolute;
   inset: 0;
   color: transparent;
@@ -430,10 +427,10 @@ h1 {
   cursor: pointer;
   font: inherit;
 }
-:where(.approvalChoice) select option {
+:where(.approvalChoice, .projectChoice) select option {
   color: #242630;
 }
-.approvalChoice:focus-within {
+:is(.approvalChoice, .projectChoice):focus-within {
   outline: 2px solid #978fe0;
 }
 .scopeNote {

@@ -31,7 +31,7 @@ export default function ProjectSettings(props: Props) {
   return (
     <dialog className="sheet projectSettings" ref={dialog} onCancel={close} aria-label="项目设置">
       <div className="row">
-        <h2>项目设置</h2>
+        <h2>项目设置 · {project.name}</h2>
         <button type="button" className="icon" aria-label="关闭项目设置" onClick={close}>
           <X />
         </button>

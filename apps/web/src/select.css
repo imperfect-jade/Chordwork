@@ -27,7 +27,7 @@ select:focus-visible {
   ::picker(select) {
     appearance: base-select;
   }
-  .approvalChoice select {
+  :is(.approvalChoice, .projectChoice) select {
     appearance: base-select;
     outline: none;
   }
@@ -36,7 +36,7 @@ select:focus-visible {
     font-size: 11px;
     align-self: center;
   }
-  .approvalChoice select::picker-icon {
+  :is(.approvalChoice, .projectChoice) select::picker-icon {
     display: none;
   }
   select::picker(select),
@@ -112,7 +112,7 @@ select:focus-visible {
   select option[value="full"]:enabled:is(:hover, :focus-visible, :checked) {
     background: #fff0e6;
   }
-  .approvalChoice select::picker(select) {
+  :is(.approvalChoice, .projectChoice) select::picker(select) {
     width: min(300px, calc(100vw - 72px));
   }
   .projectSettings select[aria-label="项目默认命令审批"]::picker(select) {

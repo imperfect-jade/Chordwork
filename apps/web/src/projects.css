@@ -41,13 +41,18 @@
     opacity: 0;
   }
 }
+.projectRow {
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+}
 .newActions button[data-conversation-target="ready"],
-.projectGroup[data-conversation-target="ready"] > .folder {
+.projectGroup[data-conversation-target="ready"] > .projectRow {
   outline: 1px dashed var(--line);
   outline-offset: -1px;
 }
 .newActions button[data-conversation-target="over"],
-.projectGroup[data-conversation-target="over"] > .folder {
+.projectGroup[data-conversation-target="over"] > .projectRow {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   background: var(--pale);
@@ -60,6 +65,8 @@
   margin-top: 20px;
 }
 .recent button.folder {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   gap: 7px;
   padding: 8px 6px;
@@ -95,16 +102,18 @@
 .entry:where(.selected) small {
   color: inherit;
 }
-.projectButtons button {
-  padding: 4px 9px;
-  gap: 6px;
-  width: auto;
-  color: #706e7e;
-  font-weight: 400;
-  font-size: 12px;
+.projectButtons {
+  gap: 0;
 }
-.projectButtons svg {
-  width: 14px;
+.projectButtons button {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+  color: #706e7e;
+}
+.projectSettings h2 {
+  overflow-wrap: anywhere;
 }
 .recent button:where(:hover) {
   background: #ebebf3;

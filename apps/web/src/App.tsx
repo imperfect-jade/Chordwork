@@ -4,7 +4,6 @@ import {
   ArrowUp,
   ChevronDown,
   CodeXml,
-  Ellipsis,
   ExternalLink,
   FileText,
   Folder,
@@ -17,7 +16,6 @@ import {
   Plus,
   Search,
   Settings,
-  Settings2,
   Square,
   Workflow,
   X,
@@ -110,7 +108,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     (turnId: string, path?: string) => setDetails({ turnId, path }),
     [],
   );
-  const [projectSettings, setProjectSettings] = useState(false);
+  const [settingsProjectId, setSettingsProjectId] = useState('');
+  const projectSettings = c.projects.find((p) => p.id === settingsProjectId);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
   const [actionNotice, setActionNotice] = useState('');
   const [moving, setMoving] = useState(false);
@@ -153,7 +152,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     c.choose(id, projectId);
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
-    setProjectSettings(false);
+    setSettingsProjectId('');
     setActionNotice('');
   };
   const inputReady = c.online && !c.loading && !c.sending && !c.setting;
@@ -257,6 +256,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               projectId={c.projectId}
               query={query}
               choose={choose}
+              settings={setSettingsProjectId}
               discuss={(p) => setAction({ kind: 'discuss', project: p })}
               drag={drag}
               openMove={(chat) => {
@@ -336,15 +336,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               >
                 <ExternalLink />
                 <span>在 VS Code 中打开</span>
-              </button>
-              <button
-                type="button"
-                className="icon"
-                aria-label="项目设置"
-                title="项目设置"
-                onClick={() => setProjectSettings(true)}
-              >
-                <Settings2 />
               </button>
               <button
                 type="button"
@@ -468,29 +459,30 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             />
           ) : (
             <div className="composeStack">
-              {project && (
+              {!c.id && (
                 <div className="composeContext">
                   <span>
                     <Laptop />
                     此计算机
                   </span>
-                  <button
-                    type="button"
-                    title={`在 VS Code 中打开 ${project.root}`}
-                    disabled={project.status !== 'ready' || !inputReady}
-                    onClick={() => void openInCode()}
-                  >
+                  <label className="projectChoice" title={project?.root ?? '选择项目'}>
                     <Folder />
-                    <span>{project.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="更多项目设置"
-                    title="项目设置"
-                    onClick={() => setProjectSettings(true)}
-                  >
-                    <Ellipsis />
-                  </button>
+                    <span>{project?.name ?? '选择项目'}</span>
+                    <ChevronDown />
+                    <select
+                      aria-label="选择项目"
+                      value={c.projectId ?? ''}
+                      disabled={!inputReady}
+                      onChange={(event) => choose('', event.target.value)}
+                    >
+                      <option value="">独立对话</option>
+                      {c.projects.map((p) => (
+                        <option key={p.id} value={p.id} title={p.root} data-detail={p.root}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
               )}
               <div className="composer">
@@ -699,23 +691,30 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           )}
         </RightPanel>
       )}
-      {project && projectSettings && (
+      {projectSettings && (
         <ProjectSettings
-          project={project}
-          permission={c.permission}
-          limit={c.limit}
-          disabled={!inputReady || !!c.running}
+          project={projectSettings}
+          permission={
+            projectSettings.id === c.projectId
+              ? (c.permission ?? projectSettings.defaultPermission)
+              : projectSettings.defaultPermission
+          }
+          limit={c.getLimit(projectSettings.id)}
+          disabled={
+            !inputReady ||
+            c.index.chats.some((chat) => chat.projectId === projectSettings.id && chat.running)
+          }
           notice={c.notice}
-          close={() => setProjectSettings(false)}
+          close={() => setSettingsProjectId('')}
           recheck={c.reload}
           rebind={() => {
-            setProjectSettings(false);
-            setAction({ kind: 'rebind', project });
+            setSettingsProjectId('');
+            setAction({ kind: 'rebind', project: projectSettings });
           }}
           index={c.index}
-          setPolicy={c.setPolicy}
-          changeDefault={(value) => void c.changePermission('project', value)}
-          setLimit={c.setLimit}
+          setPolicy={(scope, value) => c.setPolicy(scope, value, projectSettings)}
+          changeDefault={(value) => void c.changePermission('project', value, projectSettings)}
+          setLimit={(value) => c.setLimit(projectSettings.id, value)}
         />
       )}
       {action && (
