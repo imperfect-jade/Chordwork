@@ -37,7 +37,7 @@ export function gitTool(
     label: '核对 Git 变更',
     description:
       (editGit
-        ? 'For explicit user requests only: init, stage or unstage one path (optional 1-based hunk when modifying text), each requires one user approval. Never retry denial. Read actions: '
+        ? 'For explicit user requests only: stage or unstage one path directly (optional 1-based hunk for modified text and version from the path diff). Preserve unrelated changes. Only init requires user approval. Never retry denial. Read actions: '
         : 'Read-only local Git. ') +
       ' status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored), branch (supply base from branches, compares merge base to HEAD, excludes working changes). log lists local HEAD history, optionally for a path. show requires full commit id from log; parent is 1-based for merges, default first. Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
     parameters: Type.Object(
@@ -75,7 +75,7 @@ export function gitTool(
           if (edit.success) {
             await editGit(edit.data, signal);
             return result(
-              'Approved Git operation completed: ' +
+              'Git operation completed: ' +
                 edit.data.action +
                 '. Check git status. No commit created.',
             );

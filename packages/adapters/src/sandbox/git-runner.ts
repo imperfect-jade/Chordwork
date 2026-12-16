@@ -272,7 +272,7 @@ export async function withGit<T>(
       verify();
       if (result.state !== 'exited') throw new ChatError(504, 'Git 查询超时');
       if (result.exitCode !== 0) {
-        if (args[0] === 'apply') throw new ChatError(409, '差异块与当前暂存区不匹配，请重新预览');
+        if (args[0] === 'apply') throw new ChatError(409, '差异块与当前暂存区不匹配，请刷新后重试');
         if (writable && args[0] === 'add')
           throw new ChatError(409, 'Git 无法暂存该文件，请检查忽略规则、权限和文件状态');
         if (args[0] === 'merge-base' && result.exitCode === 1)

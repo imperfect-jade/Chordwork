@@ -2,6 +2,7 @@ import type {
   CommandRecord,
   FileChange,
   GitEdit,
+  GitIndexEdit,
   GitPlan,
   GitQuery,
   GitResult,
@@ -89,8 +90,8 @@ export interface ProjectSource {
 /** Files and command preparation must refer to the same project binding. */
 export interface ProjectAccess {
   files: ProjectSource;
-  prepareGitEdit?(
-    edit: GitEdit,
+  editGitIndex?(edit: GitIndexEdit, signal: AbortSignal): Promise<void>;
+  prepareGitInit?(
     signal: AbortSignal,
   ): Promise<{ plan: GitPlan; apply(signal: AbortSignal): Promise<void> }>;
   git?(query: GitQuery, signal: AbortSignal): Promise<GitResult>;

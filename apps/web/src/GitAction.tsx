@@ -6,7 +6,6 @@ import {
   type Project,
 } from '@chordwork/client';
 import { useEffect, useRef, useState } from 'react';
-import { PatchLines } from './FileReview.js';
 import { explain } from './useChat.js';
 
 export function GitAction({
@@ -29,19 +28,29 @@ export function GitAction({
   const controller = useRef<AbortController>(undefined);
   const label = gitLabel(edit.action);
   useEffect(() => () => controller.current?.abort(), []);
-  async function preview() {
+  async function run() {
+    if (busy) return;
     const abort = new AbortController();
     controller.current = abort;
     fail('');
     wait(true);
     try {
-      const result = await client.previewGit(
-        project.id,
-        project.bindingVersion,
-        edit.action !== 'init' && hunk ? { ...edit, hunk } : edit,
-        abort.signal,
-      );
-      if (!abort.signal.aborted) show(result);
+      if (edit.action === 'init') {
+        const result = await client.previewGit(
+          project.id,
+          project.bindingVersion,
+          edit,
+          abort.signal,
+        );
+        if (!abort.signal.aborted) show(result);
+      } else {
+        await client.editGitIndex(
+          project.id,
+          project.bindingVersion,
+          hunk ? { ...edit, hunk } : edit,
+        );
+        if (!abort.signal.aborted) done();
+      }
     } catch (e) {
       if (!abort.signal.aborted) fail(explain(e));
     } finally {
@@ -71,14 +80,9 @@ export function GitAction({
       {plan ? (
         <section aria-label="Git 操作预览">
           <strong>
-            {label} · {plan.edit.action === 'init' ? project.root : plan.edit.path}
+            {label} · {project.root}
           </strong>
-          {plan.from && <p>原路径 · {plan.from}</p>}
-          <p>
-            {plan.branch ?? '分离 HEAD'} · {plan.head?.slice(0, 8) ?? '尚无提交'}
-          </p>
           <p>{plan.warning}</p>
-          {plan.patch && <PatchLines visible={plan.patch} />}
           <div className="gitActionBar">
             <button
               type="button"
@@ -110,8 +114,8 @@ export function GitAction({
               ))}
             </select>
           )}
-          <button type="button" className="outline" disabled={busy} onClick={() => void preview()}>
-            {busy ? '正在预检…' : `预览${label}`}
+          <button type="button" className="outline" disabled={busy} onClick={() => void run()}>
+            {busy ? '处理中…' : edit.action === 'init' ? `预览${label}` : label}
           </button>
         </div>
       )}

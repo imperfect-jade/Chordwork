@@ -64,7 +64,7 @@ function append(previous: GitResult | undefined, page: GitResult) {
 function usePage({ client, project }: Source, initial: GitQuery) {
   const [query, request] = useState(initial);
   const [data, setData] = useState<GitResult>();
-  const [missing, setMissing] = useState(false);
+  const [status, setStatus] = useState<number>();
   const [error, fail] = useState('');
   const [busy, loading] = useState(true);
   useEffect(() => {
@@ -78,7 +78,7 @@ function usePage({ client, project }: Source, initial: GitQuery) {
       .catch((e) => {
         if (!signal.aborted) {
           fail(explain(e));
-          setMissing(e instanceof ServiceError && e.status === 404);
+          setStatus(e instanceof ServiceError ? e.status : undefined);
         }
       })
       .finally(() => {
@@ -118,11 +118,18 @@ function usePage({ client, project }: Source, initial: GitQuery) {
       ))}
     </>
   );
-  return { data, notice, more, error, missing };
+  return {
+    data,
+    notice,
+    more,
+    error,
+    missing: status === 404,
+    noText: status === 413 || status === 415,
+  };
 }
 
 function GitPatch({ query, done, ...source }: Source & { query: Detail; done: () => void }) {
-  const { data, notice, more, error } = usePage(source, query);
+  const { data, notice, more, noText } = usePage(source, query);
   const [full, setFull] = useState(false);
   const patch = data?.patch;
   const entry = data?.entries[0];
@@ -135,7 +142,7 @@ function GitPatch({ query, done, ...source }: Source & { query: Detail; done: ()
   return (
     <div className="recordedDiff">
       {notice}
-      {(data || error) &&
+      {(data || noText) &&
         query.path &&
         (scope === 'unstaged' || scope === 'staged' || scope === 'untracked') && (
           <GitAction
@@ -147,6 +154,7 @@ function GitPatch({ query, done, ...source }: Source & { query: Detail; done: ()
               path: query.path,
               scope,
               snapshot: query.snapshot,
+              version: data?.version,
             }}
           />
         )}

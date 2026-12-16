@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { localFolders, ProjectFiles, prepareGitEdit } from '@chordwork/adapters';
+import {
+  editGitIndex,
+  localFolders,
+  ProjectFiles,
+  prepareGitInit,
+  queryGit,
+} from '@chordwork/adapters';
 import { gitEditSchema } from '@chordwork/contracts';
 import { initGit } from './support/git.mjs';
 import { projectTemp } from './support/project-temp.mjs';
@@ -15,12 +21,13 @@ function repo(t) {
   mkdirSync(root);
   const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
   const signal = AbortSignal.timeout(160000);
-  const preview = (action, path, hunk) =>
-    prepareGitEdit(files, path ? { action, path, hunk } : { action }, signal);
-  const apply = async (...args) => (await preview(...args)).apply(signal);
+  const apply = (action, path, hunk, version) =>
+    editGitIndex(files, { action, path, hunk, version }, signal);
+  const diff = (path) => queryGit(files, { action: 'diff', scope: 'unstaged', path }, signal);
   return {
     root,
-    preview,
+    init: () => prepareGitInit(files, signal),
+    diff,
     apply,
     signal,
     write: (path, text) => writeFileSync(join(root, path), text),
@@ -28,12 +35,13 @@ function repo(t) {
   };
 }
 test('T231 MXC init, unborn index, staged creation, deletion and binary', { skip }, async (t) => {
-  const { root, preview, apply, signal, write, read } = repo(t);
-  const init = await preview('init');
+  const { root, init: preview, apply, signal, write, read } = repo(t);
+  const init = await preview();
   assert.equal(existsSync(join(root, '.git')), false);
   await init.apply(signal);
+  await assert.rejects(init.apply(signal), { status: 409 });
   assert.equal(read('.git/HEAD').toString().trim(), 'ref: refs/heads/main');
-  await assert.rejects(preview('init'), { status: 409 });
+  await assert.rejects(preview(), { status: 409 });
   const name = '文件 [x].txt';
   write(name, 'initial\n');
   await apply('stage', name);
@@ -55,7 +63,7 @@ test('T231 MXC init, unborn index, staged creation, deletion and binary', { skip
 test('T232 MXC stages and unstages one native hunk, preserves other edits, rejects stale and locked index', {
   skip,
 }, async (t) => {
-  const { root, preview, apply, signal, write, read } = repo(t);
+  const { root, diff, apply, write, read } = repo(t);
   const git = initGit(root);
   const path = 'a.txt';
   const lines = Array.from({ length: 30 }, (_, i) => String(i + 1));
@@ -71,32 +79,39 @@ test('T232 MXC stages and unstages one native hunk, preserves other edits, rejec
   save();
   const disk = read(path),
     index = read('.git/index');
-  const selection = await preview('stage', path, 2);
-  assert.equal(selection.plan.hunks, 2);
-  assert.match(selection.plan.patch, /\+agent/);
-  assert.doesNotMatch(selection.plan.patch, /user disk/);
-  assert.deepEqual(read('.git/index'), index);
-  await selection.apply(signal);
-  await assert.rejects(selection.apply(signal), { status: 409 });
+  const selection = await diff(path);
+  write('b', 'other');
+  git('add', 'b');
+  const externalIndex = read('.git/index');
+  assert.match(selection.patch, /\+agent/);
+  assert.notDeepEqual(externalIndex, index);
+  await apply('stage', path, 2, selection.version);
+  assert.equal(git('show', ':b'), 'other');
+  await assert.rejects(apply('stage', path, 2, selection.version), { status: 409 });
   assert.match(git('show', ':a.txt'), /existing staged[\s\S]*agent/);
   assert.doesNotMatch(git('show', ':a.txt'), /user disk/);
   await apply('unstage', path, 2);
   assert.deepEqual(read(path), disk);
   assert.doesNotMatch(git('show', ':a.txt'), /user disk|agent/);
   assert.match(git('show', ':a.txt'), /existing staged/);
-  const stale = await preview('stage', path);
-  write('b', 'other');
-  git('add', 'b');
+  const stale = await diff(path);
+  lines[25] = 'different';
+  save();
   const external = read('.git/index');
-  await assert.rejects(stale.apply(signal), { status: 409 });
+  await assert.rejects(apply('stage', path, 2, stale.version), { status: 409 });
   assert.deepEqual(read('.git/index'), external);
-  const adjacent = await preview('stage', path, 2);
+  const adjacent = await diff(path);
   lines[24] = 'concurrent';
   save();
-  await assert.rejects(adjacent.apply(signal), { status: 409 });
+  await assert.rejects(apply('stage', path, 2, adjacent.version), { status: 409 });
   assert.deepEqual(read('.git/index'), external);
+  const changed = await diff(path);
+  git('add', path);
+  const updated = read('.git/index');
+  await assert.rejects(apply('stage', path, 2, changed.version), { status: 409 });
+  assert.deepEqual(read('.git/index'), updated);
   write('.git/index.lock', 'other');
-  await assert.rejects(preview('stage', path), { status: 409 });
+  await assert.rejects(apply('stage', path), { status: 409 });
   assert.equal(read('.git/index.lock').toString(), 'other');
 });
 
@@ -124,7 +139,7 @@ test('T234 adjacent unstaged content prevents applying an isolated turn patch to
 test('T236 MXC rejects a single-path stage that implicitly removes a tracked ancestor', {
   skip,
 }, async (t) => {
-  const { root, preview, write, read } = repo(t);
+  const { root, apply, write, read } = repo(t);
   const git = initGit(root);
   write('item', 'original');
   git('add', 'item');
@@ -133,7 +148,7 @@ test('T236 MXC rejects a single-path stage that implicitly removes a tracked anc
   mkdirSync(join(root, 'item'));
   write('item/new', 'child');
   const index = read('.git/index');
-  await assert.rejects(preview('stage', 'item/new'), { status: 409, message: /其他路径/ });
+  await assert.rejects(apply('stage', 'item/new'), { status: 409, message: /其他路径/ });
   assert.deepEqual(read('.git/index'), index);
   assert.equal(git('show', ':item'), 'original');
   assert.equal(read('item/new').toString(), 'child');

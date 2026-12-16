@@ -10,6 +10,8 @@
 
 沿用 [Codex 的工作区权限和按需审批](https://learn.chatgpt.com/docs/agent-approvals-security)与 [DeepSeek Harness 的权限预设](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/base/cordis.patch.yml#L233-L270)。项目编辑权限仅覆盖文件工具，不能用它推导命令执行、网络、发布或跨项目访问权限。普通单 Agent 采用授权范围内直接编辑、事后查看差异的方式。工作树用于隔离并行写任务。工作流的计划仍须用户确认才能开始执行。
 
+普通项目会话沿用有效文件权限控制本地 Git 工具。工作区可写时可直接暂存和取消暂存，无需逐次审批。只读会话仅可查询，关闭文件访问时不提供 Git 工具。初始化仓库仍需本人确认。此授权不包含提交、丢弃磁盘修改、联网或任意写入 `.git`。
+
 授权目录内的隐藏文件和 Git 忽略项可按路径访问。搜索过滤和只读元数据的具体范围见[项目文件](files.md#访问权限与搜索范围)。
 
 ## 帮我批准与完全访问

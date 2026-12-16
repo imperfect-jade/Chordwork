@@ -67,34 +67,33 @@ export const gitResultSchema = z.strictObject({
 export type GitQuery = z.infer<typeof gitQuerySchema>;
 export type GitResult = z.infer<typeof gitResultSchema>;
 export type GitEntry = z.infer<typeof entry>;
-export const gitEditSchema = z.union([
-  z.strictObject({ action: z.literal('init') }),
-  z.strictObject({
-    action: z.enum(['stage', 'unstage']),
-    path,
-    hunk: z.int().positive().optional(),
-    snapshot: version.optional(),
-    scope: z.enum(['staged', 'unstaged', 'untracked']).optional(),
-  }),
-]);
-export const gitPreviewRequest = z.strictObject({
+const init = z.strictObject({ action: z.literal('init') });
+export const gitIndexEditSchema = z.strictObject({
+  action: z.enum(['stage', 'unstage']),
+  path,
+  hunk: z.int().positive().optional(),
+  snapshot: version.optional(),
+  scope: z.enum(['staged', 'unstaged', 'untracked']).optional(),
+  version: version.optional(),
+});
+export const gitEditSchema = z.union([init, gitIndexEditSchema]);
+export type GitIndexEdit = z.infer<typeof gitIndexEditSchema>;
+export const gitIndexRequest = z.strictObject({
   projectId: z.uuid(),
   bindingVersion: bindingVersionSchema,
-  edit: gitEditSchema,
+  edit: gitIndexEditSchema,
 });
+export const gitPreviewRequest = gitIndexRequest.extend({ edit: init });
 export const gitApplyRequest = z.strictObject({
   projectId: z.uuid(),
   bindingVersion: bindingVersionSchema,
   confirmation: z.uuid(),
 });
 export const gitPlanSchema = z.strictObject({
-  edit: gitEditSchema,
+  edit: init,
   branch: z.string().nullable(),
   head: z.string().nullable(),
-  from: path.optional(),
-  patch: z.string().optional(),
   warning: z.string(),
-  hunks: z.int().nonnegative(),
 });
 export const gitPreviewSchema = gitPlanSchema.extend({ confirmation: z.uuid() });
 export type GitEdit = z.infer<typeof gitEditSchema>;

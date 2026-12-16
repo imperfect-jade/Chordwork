@@ -24,11 +24,12 @@ const diffArgs = [
   '--ignore-submodules=dirty',
 ];
 
-function page(root: string, result: Omit<GitResult, 'version'>, query: GitQuery) {
+function page(root: string, result: Omit<GitResult, 'version'>, query: GitQuery, full = false) {
   const { offset: _offset, version: _version, limit: _limit, ...selection } = query;
   const version = fingerprint(root, selection, result);
   const offset = query.offset ?? 0;
   if ((offset || query.version) && query.version !== version) throw changed();
+  if (full) return { ...result, version };
   const rows =
     result.patch === undefined
       ? (result.branches ?? result.entries)
@@ -117,7 +118,7 @@ export async function inspectGit(
   run: RunGit,
   warnings: string[],
   signal: AbortSignal,
-  preview = false,
+  forIndex = false,
 ) {
   const scope = query.action === 'diff' ? query.scope : query.action;
   const path = 'path' in query ? query.path : undefined;
@@ -135,7 +136,7 @@ export async function inspectGit(
     ]),
   );
   if (
-    preview &&
+    forIndex &&
     path &&
     status.entries.some(
       (e) => e.path === path && (e.status.includes('U') || ['AA', 'DD'].includes(e.status)),
@@ -146,7 +147,7 @@ export async function inspectGit(
     try {
       return await get();
     } catch (e) {
-      if (preview && e instanceof ChatError && [413, 415].includes(e.status)) return undefined;
+      if (forIndex && e instanceof ChatError && [413, 415].includes(e.status)) return undefined;
       throw e;
     }
   }
@@ -256,8 +257,7 @@ export async function inspectGit(
     warnings: notices(),
     ...(body !== undefined && { patch: body }),
   };
-  if (preview) return { ...result, version: fingerprint(result) };
-  return page(files.checkAvailable(), result, query);
+  return page(files.checkAvailable(), result, query, forIndex);
 }
 
 export function queryGit(files: ProjectFiles, input: GitQuery, signal: AbortSignal) {

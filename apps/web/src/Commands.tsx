@@ -109,7 +109,7 @@ export function ApprovalCard({
             )}
             {detail.rows && (
               <details>
-                <summary>{file.git ? '查看 Git 差异' : '查看删除清单'}</summary>
+                <summary>查看删除清单</summary>
                 <pre className="commandSource" dir="ltr">
                   {detail.rows.join('\n')}
                 </pre>

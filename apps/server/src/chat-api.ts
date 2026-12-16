@@ -2,10 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
+  editGitIndex,
   inspectHost,
   localFolders,
   ProjectFiles,
-  prepareGitEdit,
+  prepareGitInit,
   projectAccess,
   queryGit,
   recordedPatch,
@@ -28,6 +29,7 @@ import {
   fileRequestSchema,
   folderSelectionSchema,
   gitApplyRequest,
+  gitIndexRequest,
   gitPreviewRequest,
   gitRequestSchema,
   gitResultSchema,
@@ -204,6 +206,13 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/git/index') {
+        const input = parse(gitIndexRequest, await body(req));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        await editGitIndex(this.files(input.projectId, input), input.edit, controller.signal);
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/git/preview' || path === '/v1/git/apply') {
         const controller = new AbortController();
         res.once('close', () => controller.abort());
@@ -213,11 +222,7 @@ export class ChatApi {
         if (path === '/v1/git/preview') {
           const input = parse(gitPreviewRequest, data);
           const { projectId, bindingVersion } = input;
-          const prepared = await prepareGitEdit(
-            this.files(projectId, input),
-            input.edit,
-            controller.signal,
-          );
+          const prepared = await prepareGitInit(this.files(projectId, input), controller.signal);
           const confirmation = randomUUID();
           if (this.gitPlans.size >= 64) throw new ChatError(429, '待确认操作过多，请稍后重新预览');
           this.gitPlans.set(confirmation, {

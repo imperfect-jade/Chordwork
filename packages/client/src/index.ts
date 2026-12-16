@@ -22,12 +22,12 @@ export function gitLabel(action: 'init' | 'stage' | 'unstage') {
 }
 export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   if (file.git) {
-    const { edit, head, branch, warning, patch } = file.git;
+    const { edit, head, branch, warning } = file.git;
     return {
       title: `确认${gitLabel(edit.action)}？`,
       summary: `${branch ?? '分离 HEAD'} · ${head?.slice(0, 8) ?? '尚无提交'}`,
       warning,
-      rows: patch ? [patch] : undefined,
+      rows: undefined,
       unavailable: [],
     };
   }

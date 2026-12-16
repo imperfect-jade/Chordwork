@@ -16,7 +16,7 @@ import {
   fileEntrySchema,
   fileRecoverySchema,
   folderSelectionSchema,
-  type GitEdit,
+  type GitIndexEdit,
   type GitQuery,
   type GitResult,
   gitPreviewSchema,
@@ -63,6 +63,7 @@ export type {
   FileEntry,
   FileRecovery,
   GitEdit,
+  GitIndexEdit,
   GitPlan,
   GitPreview,
   GitQuery,
@@ -197,7 +198,19 @@ export class ChatClient {
       ).json(),
     ).root;
   }
-  async previewGit(projectId: string, bindingVersion: number, edit: GitEdit, signal?: AbortSignal) {
+  async editGitIndex(projectId: string, bindingVersion: number, edit: GitIndexEdit) {
+    await this.request(
+      'git/index',
+      { projectId, bindingVersion, edit },
+      AbortSignal.timeout(35000),
+    );
+  }
+  async previewGit(
+    projectId: string,
+    bindingVersion: number,
+    edit: { action: 'init' },
+    signal?: AbortSignal,
+  ) {
     return gitPreviewSchema.parse(
       await (
         await this.request(

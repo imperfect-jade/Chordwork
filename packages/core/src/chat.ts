@@ -198,7 +198,8 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand, commandTools, git, prepareGitEdit } = this.access(project);
+      const { files, prepareCommand, commandTools, git, prepareGitInit, editGitIndex } =
+        this.access(project);
       turn.changes = [];
       const confirm: NonNullable<Parameters<typeof prepareFiles>[4]> = async (request, signal) => {
         if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
@@ -232,15 +233,15 @@ export class Conversations {
       );
       workspace.review = review;
       if (git) workspace.git = git;
-      if (editable && prepareGitEdit)
+      if (editable && prepareGitInit && editGitIndex)
         workspace.editGit = async (edit, signal) => {
-          const { plan, apply } = await prepareGitEdit(edit, signal);
+          if (edit.action !== 'init') return editGitIndex(edit, signal);
+          const { plan, apply } = await prepareGitInit(signal);
           await confirm(
             {
               action: 'git',
               git: plan,
-              path: edit.action === 'init' ? files.checkAvailable() : edit.path,
-              source: plan.from,
+              path: files.checkAvailable(),
               bytes: 0,
               backup: 'index',
             },

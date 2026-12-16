@@ -157,13 +157,15 @@ test('T162 file tools, search and commands share project boundaries and reserved
   );
 });
 
-test('T233 Git user preview, CLI confirmation and Pi approvals use the same guarded index', {
+test('T233 Web, CLI and writable Pi directly stage and unstage, only init needs approval', {
   skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
 }, async (t) => {
   const path = 'src/sample.txt';
   const steps = [
+    { tool: 'git', args: { action: 'init' } },
     { tool: 'write', args: { path, content: 'created\n' } },
     { tool: 'git', args: { action: 'stage', path } },
+    { tool: 'git', args: { action: 'diff', scope: 'staged', path } },
     { tool: 'git', args: { action: 'unstage', path } },
     { parts: ['done'] },
     { parts: ['readonly'] },
@@ -173,31 +175,33 @@ test('T233 Git user preview, CLI confirmation and Pi approvals use the same guar
     (_, n) => steps[n - 1],
     true,
   );
-  await assert.rejects(guest.previewGit(id, 0, { action: 'init' }), { status: 401 });
-  const git = initGit(root);
-  writeFileSync(join(root, '.gitignore'), 'private/\n');
-  writeFileSync(join(root, 'ready.txt'), 'manual\n');
   const before = { action: 'stage', path: 'ready.txt' };
-  await assert.rejects(web.previewGit(id, 1, before), { status: 409 });
-  await assert.rejects(web.previewGit(id, 0, { ...before, patch: 'fake' }), { status: 400 });
-  const plan = await web.previewGit(id, 0, before);
-  assert.match(plan.patch, /\+manual/);
-  assert.deepEqual(await command(['git', 'apply', id, plan.confirmation]), { ok: true });
-  await assert.rejects(cli.applyGit(id, 0, plan.confirmation), { status: 409 });
-  const revert = await command(['git', 'unstage', id, 'ready.txt']);
-  await web.applyGit(id, 0, revert.confirmation);
-  assert.equal(git('diff', '--cached'), '');
+  await assert.rejects(guest.editGitIndex(id, 0, before), { status: 401 });
+  await assert.rejects(web.editGitIndex(id, 1, before), { status: 409 });
+  await assert.rejects(web.editGitIndex(id, 0, { ...before, patch: 'fake' }), { status: 400 });
+  await assert.rejects(web.editGitIndex(id, 0, { action: 'init' }), { status: 400 });
+  await assert.rejects(web.previewGit(id, 0, before), { status: 400 });
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
   const approvals = [];
   const turn = await runTurn(web, input, (request) => {
     approvals.push(request.git.edit.action);
-    assert.match(request.git.patch, /\+created/);
-    return approvals.length === 1;
+    return request.git.edit.action === 'init';
   });
-  assert.deepEqual(approvals, ['stage', 'unstage']);
+  assert.deepEqual(approvals, ['init']);
+  assert.match(requests[4].body.messages.at(-1).content, /\+created/);
   assert.deepEqual(
     turn.tools.map((e) => e.state),
-    ['completed', 'completed', 'denied'],
+    ['completed', 'completed', 'completed', 'completed', 'completed'],
   );
+  const git = initGit(root, false);
+  assert.equal(git('diff', '--cached'), '');
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'created\n');
+  writeFileSync(join(root, 'ready.txt'), 'manual\n');
+  await web.editGitIndex(id, 0, before);
+  assert.equal(git('show', ':ready.txt'), 'manual\n');
+  assert.deepEqual(await command(['git', 'unstage', id, 'ready.txt']), { ok: true });
+  assert.equal(git('diff', '--cached'), '');
+  assert.deepEqual(await command(['git', 'stage', id, path]), { ok: true });
   assert.equal(git('show', ':src/sample.txt'), 'created\n');
   const preview = await web.previewRecovery({
     chatId: input.chatId,
@@ -206,10 +210,13 @@ test('T233 Git user preview, CLI confirmation and Pi approvals use the same guar
     bindingVersion: 0,
   });
   assert.match(preview.warning, /src\/sample\.txt/);
+  await web.editGitIndex(id, 0, { action: 'unstage', path });
+  assert.equal(git('diff', '--cached'), '');
   await web.setPermission({ chatId: input.chatId, mode: 'read-only' });
   await runTurn(cli, { ...input, version: 1, id: crypto.randomUUID(), permission: 'read-only' });
   const spec = requests.at(-1).body.tools.find((t) => t.function.name === 'git').function;
-  assert.ok(!spec.parameters.properties.action.enum.includes('stage'));
+  for (const action of ['init', 'stage', 'unstage'])
+    assert.ok(!spec.parameters.properties.action.enum.includes(action));
 });
 
 test('T163 rebinding invalidates file, search and command handles even if the old folder still exists', async (t) => {

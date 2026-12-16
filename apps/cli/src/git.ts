@@ -9,7 +9,7 @@ export const gitUsage = `  git status <项目ID>
   git diff <项目ID> branch <本地基准分支> [路径]
   git init <项目ID>
   git stage|unstage <项目ID> <相对路径> [--hunk 差异块序号]
-  git apply <项目ID> <预览确认码>
+  git apply <项目ID> <初始化确认码>
   续页追加 --page <偏移> <结果版本>，可选 --json`;
 
 export async function gitCommand(client: ChatClient, args: string[], json: boolean) {
@@ -25,29 +25,24 @@ export async function gitCommand(client: ChatClient, args: string[], json: boole
       await client.applyGit(id, bindingVersion, scope);
       return json ? JSON.stringify({ ok: true }) : 'Git 操作已完成';
     }
-    const edit =
-      action === 'init' && values.length === 2
-        ? ({ action } as const)
-        : (action === 'stage' || action === 'unstage') &&
-            scope &&
-            (values.length === 3 || (values.length === 5 && path === '--hunk'))
-          ? ({
-              action,
-              path: scope,
-              hunk: values.length === 5 ? Number(values[4]) : undefined,
-            } as const)
-          : null;
-    if (!edit) throw new Error(gitUsage);
-    const plan = await client.previewGit(id, bindingVersion, edit);
+    if (
+      (action === 'stage' || action === 'unstage') &&
+      scope &&
+      (values.length === 3 || (values.length === 5 && path === '--hunk'))
+    ) {
+      const hunk = values.length === 5 ? Number(values[4]) : undefined;
+      await client.editGitIndex(id, bindingVersion, { action, path: scope, hunk });
+      return json
+        ? JSON.stringify({ ok: true })
+        : `已${gitLabel(action)} · ${scope}${hunk ? ` · 块 ${hunk}` : ''}`;
+    }
+    if (action !== 'init' || values.length !== 2) throw new Error(gitUsage);
+    const plan = await client.previewGit(id, bindingVersion, { action });
     if (json) return JSON.stringify(plan);
     return [
-      gitLabel(edit.action),
-      plan.branch ?? '分离 HEAD',
-      plan.head,
-      plan.from,
-      edit.action === 'init' ? id : edit.path,
+      gitLabel(action),
+      id,
       plan.warning,
-      plan.patch,
       `确认请运行 npm run cli -- git apply ${id} ${plan.confirmation}`,
     ]
       .filter(Boolean)
