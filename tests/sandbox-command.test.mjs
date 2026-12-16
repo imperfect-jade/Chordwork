@@ -160,9 +160,9 @@ test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC
   }
 });
 
-function fakeGit(root) {
+function fakeGit(root, layout = 'mingw64') {
   const cmd = join(root, 'cmd');
-  const bin = join(root, 'mingw64', 'bin');
+  const bin = join(root, layout, 'bin');
   mkdirSync(cmd, { recursive: true });
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(cmd, 'git.exe'), 'fixture');
@@ -186,6 +186,8 @@ test('T178 tool discovery ignores project PATH entries and preserves PowerShell 
 }, (t) => {
   const { root, files, project } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const alternative = fakeGit(join(root, 'new Git'), 'ucrt64');
+  assert.ok(withPath(alternative.cmd, files).commandTools.includes('git'));
   const untrusted = fakeGit(project);
   const access = withPath(untrusted.cmd, files);
   assert.ok(!access.commandTools.includes('git'));

@@ -60,8 +60,13 @@ export function windowsToolchain(project: string) {
       !identity(join(entry, 'git.exe'), false)
     )
       continue;
-    const bin = join(dirname(entry), 'mingw64', 'bin');
-    if (!outsideProject(bin) || !identity(bin, true)) continue;
+    const bin = ['mingw64', 'ucrt64']
+      .map((layout) => join(dirname(entry), layout, 'bin'))
+      .find(
+        (dir) =>
+          outsideProject(dir) && identity(dir, true) && identity(join(dir, 'git.exe'), false),
+      );
+    if (!bin) continue;
     const path = join(bin, 'git.exe');
     // Grant the native binary and runtime libraries, leaving credential helpers out.
     let libraries: string[];
