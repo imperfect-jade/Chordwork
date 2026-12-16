@@ -195,7 +195,11 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     options.skillBody,
   );
   const web = options.webAccess
-    ? await (await import('./web-access.js')).openWebAccess(active, options.webAccess)
+    ? await (await import('./web-access.js')).openWebAccess(
+        active,
+        options.webAccess,
+        (id, summary) => current?.trace?.mcp(id, summary),
+      )
     : undefined;
   if (web) customTools.push(...web.tools);
   const { session } = await createAgentSession({

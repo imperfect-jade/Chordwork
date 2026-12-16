@@ -7,7 +7,7 @@ const leak = `fetch failed\nFallback options:\n  • Set fetchRouting.allowRemot
 const unsafe = /private-user|web-search.json|API_KEY|fetchRouting|Fallback options|127\.0\.0\.1/;
 const responseId = 'mxq8jhkx9sp1qw';
 const response = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
-function setup(callTool, authorize = async () => {}) {
+function setup(callTool, authorize = async () => {}, audit) {
   const tools = webTools(
     { callTool },
     ['fetch_content', 'get_search_content', 'source_check', 'web_search'].map((name) => ({
@@ -16,6 +16,7 @@ function setup(callTool, authorize = async () => {}) {
     })),
     () => true,
     { signal: new AbortController().signal, authorize },
+    audit,
   );
   return async (name, args = {}) =>
     (
@@ -64,6 +65,7 @@ test('M2 M4 mixed successes and cached JSON suppress paths and instructions befo
 });
 test('M1 source check defaults to retrieval before approval and keeps explicit false', async () => {
   for (const value of [undefined, false, true]) {
+    let trace;
     const expected = value ?? true;
     const run = setup(
       async (name, args) => {
@@ -88,10 +90,18 @@ test('M1 source check defaults to retrieval before approval and keeps explicit f
         );
       },
       async (_, args) => assert.equal(JSON.parse(args).fetchContent, expected),
+      (_, summary) => {
+        trace = summary();
+      },
     );
     const text = await run('source_check', { claim: 'public', fetchContent: value });
     assert.doesNotMatch(text, unsafe);
     assert.match(text, expected ? /已读取 1.*失败 1.*未尝试 1/ : /未请求正文/);
     assert.match(text, /不能据此/);
+    assert.equal(trace.responseId, responseId);
+    assert.equal(trace.args.fetchContent, expected);
+    assert.equal(trace.evidence.failed, expected ? 1 : 0);
+    assert.doesNotMatch(JSON.stringify(trace), unsafe);
+    assert.doesNotMatch(JSON.stringify(trace), /public/);
   }
 });

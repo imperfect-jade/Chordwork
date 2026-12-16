@@ -118,6 +118,10 @@ export class PiTrace {
       this.write(call);
     }
   }
+  mcp(id: string, summary: () => NonNullable<ToolTrace['mcp']>) {
+    const call = this.byId.get(id);
+    if (call?.name.startsWith('mcp__pi_web_access__')) call.mcp = summary();
+  }
   end(id: string, result: unknown, failed: boolean, cancelled: boolean) {
     const call = this.byId.get(id);
     if (!call) return;

@@ -253,6 +253,55 @@ function RequestDetail({
     </>
   );
 }
+function WebDetail({ data }: { data: NonNullable<ToolTrace['mcp']> }) {
+  const e = data.evidence;
+  const labels: Record<keyof typeof data.args, string> = {
+    queries: '查询数',
+    urls: '网址数',
+    mode: '模式',
+    provider: '指定提供方',
+    numResults: '请求条数',
+    offset: '偏移',
+    limit: '上限',
+    urlIndex: '网址索引',
+    queryIndex: '查询索引',
+    findText: '页内检索',
+    fetchContent: '抓取正文',
+  };
+  const args = Object.entries(data.args).map(([key, v]) =>
+    [labels[key as keyof typeof labels], typeof v === 'boolean' ? (v ? '是' : '否') : v].join(' '),
+  );
+  return (
+    <>
+      <h4>网页 MCP</h4>
+      {args.length > 0 && <p>{args.join(' · ')}</p>}
+      {data.error && (
+        <p>
+          错误分类 <code>{data.error}</code>
+        </p>
+      )}
+      {data.responseId && (
+        <p>
+          responseId <code>{data.responseId}</code>
+        </p>
+      )}
+      {e && (
+        <p>
+          已读 {e.read} · 失败 {e.failed} · 未尝试 {e.total - e.read - e.failed} · 证据片段{' '}
+          {e.passages}
+          {e.summary ? ' · 含搜索摘要' : ''}
+          {e.errors.length > 0 && ` · ${e.errors.join(' / ')}`}
+        </p>
+      )}
+      {data.sha256 && (
+        <details>
+          <summary>返回文本 SHA-256</summary>
+          <code style={{ overflowWrap: 'anywhere' }}>{data.sha256}</code>
+        </details>
+      )}
+    </>
+  );
+}
 function ToolDetail({
   row: t,
   requests,
@@ -279,6 +328,7 @@ function ToolDetail({
         结果 {numberText(t.length)} 字符 ·{' '}
         {t.truncated == null ? '截断未知' : t.truncated ? '已截断' : '未截断'}
       </p>
+      {t.mcp && <WebDetail data={t.mcp} />}
       <h4>携带结果的请求</h4>
       {used.map((r) => (
         <button key={r.id} type="button" onClick={() => jump(keyOf(r))}>

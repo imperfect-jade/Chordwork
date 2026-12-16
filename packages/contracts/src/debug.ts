@@ -29,6 +29,45 @@ const request = z.object({
   toolNames: z.array(z.string().max(128)).optional(),
   tools: z.array(z.object({ call: id.nullable(), length: count, repeat: z.boolean().nullable() })),
 });
+const webError = z
+  .string()
+  .regex(
+    /^(?:BLOCKED_ADDRESS|DNS|TLS|TIMEOUT|EXTRACTION|INVALID_ARGUMENTS|CACHE_MISS|FETCH_FAILED|MCP_ERROR|HTTP_[45]\d\d)$/,
+  );
+const webTrace = z.object({
+  args: z.object({
+    queries: count.optional(),
+    urls: count.optional(),
+    numResults: count.optional(),
+    offset: count.optional(),
+    limit: count.optional(),
+    urlIndex: count.optional(),
+    queryIndex: count.optional(),
+    findText: z.boolean().optional(),
+    fetchContent: z.boolean().optional(),
+    mode: z.enum(['raw', 'answer', 'extract']).optional(),
+    provider: z.enum(['exa', 'auto', 'brave', 'tavily', 'perplexity', 'gemini']).optional(),
+  }),
+  responseId: z
+    .string()
+    .regex(/^[a-z0-9]{14}$/)
+    .optional(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  error: webError.optional(),
+  evidence: z
+    .object({
+      total: count,
+      read: count,
+      failed: count,
+      passages: count,
+      summary: z.boolean(),
+      errors: z.array(webError),
+    })
+    .optional(),
+});
 const tool = z.object({
   kind: z.literal('tool'),
   id,
@@ -40,6 +79,7 @@ const tool = z.object({
   state: z.enum(['pending', 'running', 'completed', 'failed', 'cancelled', 'denied']),
   length: count.optional(),
   truncated: z.boolean().optional(),
+  mcp: webTrace.optional(),
   approval: z
     .object({
       start: count,

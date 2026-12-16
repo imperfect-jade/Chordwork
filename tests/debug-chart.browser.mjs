@@ -83,6 +83,29 @@ test('T258 T262 T266 optional chart stays local across failure, disable and remo
     page.on('request', (req) => {
       if (req.url().endsWith('/v1/debug')) queries++;
     });
+    if (mode === 'off')
+      await page.route('**/v1/debug', async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        for (const row of json.rows) {
+          if (row.kind !== 'tool') continue;
+          row.name = 'mcp__pi_web_access__source_check';
+          row.mcp = {
+            args: { queries: 1, fetchContent: true },
+            responseId: 'mxq8jhkx9sp1qw',
+            sha256: 'a'.repeat(64),
+            evidence: {
+              total: 3,
+              read: 2,
+              failed: 1,
+              passages: 6,
+              summary: true,
+              errors: ['BLOCKED_ADDRESS'],
+            },
+          };
+        }
+        await route.fulfill({ response, json });
+      });
     await page.route('**/TokenDistribution-*.js', async (route) => {
       loads++;
       if (mode === 'delayed') await gate.promise;
@@ -153,6 +176,19 @@ test('T258 T262 T266 optional chart stays local across failure, disable and remo
     assert.equal(queries, 2);
     assert.equal(mock.requests.length, 2);
     assert.equal((await cli.debugSettings()).enabled, true);
+    if (mode === 'off') {
+      await button('调用追踪').click();
+      await page
+        .locator('.debugTimeline button')
+        .filter({ hasText: 'mcp__pi_web_access__source_check' })
+        .click();
+      const detail = page.locator('.debugInspector');
+      assert.match(await detail.innerText(), /抓取正文 是/);
+      assert.match(await detail.innerText(), /mxq8jhkx9sp1qw/);
+      assert.match(await detail.innerText(), /已读 2.*失败 1.*BLOCKED_ADDRESS/);
+      await detail.locator('summary').click();
+      assert.ok((await detail.innerText()).includes('a'.repeat(64)));
+    }
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('textarea').first().inputValue(), 'draft');
     await button('调试').click();

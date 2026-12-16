@@ -122,6 +122,10 @@ test('T288 review delegates web escalation to user, scoped to one chat and revoc
     await cli.decideWeb({ ...d, allow: true });
   };
   assert.equal((await run(first, approve)).status, 'completed');
+  const { rows } = await cli.debugPage({ chatId: first.chatId, turnId: first.id });
+  const failed = rows.find((r) => r.kind === 'tool');
+  assert.equal(failed.state, 'failed');
+  assert.ok(failed.mcp?.error);
   assert.deepEqual((await cli.index()).webSessions, [first.chatId]);
   assert.equal((await run(next(1))).status, 'completed');
   let asked = false;
@@ -290,6 +294,12 @@ test('T288 real Node.js MCP handshake, fetch and pagination with a mock model', 
       requests[row.id - 1].body.tools.map((t) => t.function.name),
     );
   }
+  const [fetch, read] = rows.filter((r) => r.kind === 'tool');
+  assert.match(fetch.mcp.responseId, /^[a-z0-9]{14}$/);
+  assert.equal(read.mcp.responseId, fetch.mcp.responseId);
+  assert.equal(fetch.mcp.args.urls, 1);
+  assert.equal(read.mcp.args.urlIndex, 0);
+  assert.match(read.mcp.sha256, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(rows), /iana\.org/);
   await cli.setWebAccess({ enabled: false });
   await run({ ...message(), chatId: input.chatId, version: 1 });

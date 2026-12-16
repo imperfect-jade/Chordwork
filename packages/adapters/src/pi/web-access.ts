@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { ChatError, type SessionOptions } from '@chordwork/core';
+import { ChatError, type SessionOptions, type ToolTrace } from '@chordwork/core';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import {
   createMcpToolName,
@@ -12,7 +13,15 @@ import {
 } from '@earendil-works/pi-mcp';
 import { safeText } from '../sensitive.js';
 
-import { coverage, evidence, redactWebText, resultId, webError } from './web-result.js';
+import {
+  coverage,
+  type Evidence,
+  evidence,
+  redactWebText,
+  resultId,
+  webError,
+  webFailure,
+} from './web-result.js';
 
 const version = '0.48.0';
 const unavailable = '网页 MCP 不可用，请检查本机 Node.js 和 pi-web-access 依赖';
@@ -58,11 +67,45 @@ export async function checkWebAccess(signal: AbortSignal) {
   }
 }
 
+type WebTrace = NonNullable<ToolTrace['mcp']>;
+type Audit = (id: string, summary: () => WebTrace) => void;
+function webArgs(params: Record<string, unknown>) {
+  const args: WebTrace['args'] = {};
+  for (const key of ['offset', 'limit', 'urlIndex', 'queryIndex', 'numResults'] as const) {
+    const value = params[key];
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) args[key] = value;
+  }
+  if (params.query || params.queries)
+    args.queries = Array.isArray(params.queries) ? params.queries.length : 1;
+  if (params.url || params.urls) args.urls = Array.isArray(params.urls) ? params.urls.length : 1;
+  if (params.findText !== undefined) args.findText = true;
+  if (typeof params.fetchContent === 'boolean') args.fetchContent = params.fetchContent;
+  if (params.mode === 'raw' || params.mode === 'answer' || params.mode === 'extract')
+    args.mode = params.mode;
+  for (const provider of ['exa', 'auto', 'brave', 'tavily', 'perplexity', 'gemini'] as const)
+    if (params.provider === provider) args.provider = provider;
+  return args;
+}
+function responseId(name: string, params: Record<string, unknown>, text: string) {
+  if (name === 'get_search_content')
+    return typeof params.responseId === 'string' && /^[a-z0-9]{14}$/.test(params.responseId)
+      ? params.responseId
+      : undefined;
+  if (name === 'source_check') return resultId(text);
+  const index = text.lastIndexOf('\n---\n');
+  if (index < 0) return;
+  const footer = text.slice(index + 5);
+  return footer.match(
+    /(?:stored as responseId "|get_search_content\(\{ responseId: ")([a-z0-9]{14})"/,
+  )?.[1];
+}
+
 export function webTools(
   client: Pick<McpClient, 'callTool'>,
   tools: Tool[],
   active: () => boolean,
   grant: NonNullable<SessionOptions['webAccess']>,
+  audit?: Audit,
 ): ToolDefinition[] {
   return tools.map((tool) => ({
     name: createMcpToolName('pi-web-access', tool.name),
@@ -78,23 +121,33 @@ export function webTools(
       if (!signal || signal.aborted || !active()) throw new Error('网页授权已结束');
       const params: Record<string, unknown> = { ...(args as Record<string, unknown>) };
       if (tool.name === 'source_check') params.fetchContent ??= true;
+      const record = (extra: () => Omit<WebTrace, 'args'>) =>
+        audit?.(_id, () => ({ args: webArgs(params), ...extra() }));
+      record(() => ({}));
       signal = AbortSignal.any([signal, grant.signal]);
       const argsText = await safeText(JSON.stringify(params));
       await grant.authorize(tool.name, argsText, signal);
       signal.throwIfAborted();
       if (!active()) throw new Error('网页授权已结束');
       const result = await client.callTool(tool.name, params, { signal }).catch(() => {
+        record(() => ({ error: 'MCP_ERROR' }));
         throw new Error('网页 MCP 调用未完成');
       });
       signal.throwIfAborted();
       const blocks = await toMcpModelContent('pi-web-access', result);
       const original = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
-      if (result.isError) throw new Error(webError(original));
+      if (result.isError) {
+        record(() => ({
+          error: webFailure(original),
+        }));
+        throw new Error(webError(original));
+      }
       await safeText(original);
+      let stats: Evidence | undefined;
       let clean = redactWebText(original);
       if (tool.name === 'source_check') {
         const id = resultId(original);
-        const stats =
+        stats =
           id && tools.some((t) => t.name === 'get_search_content')
             ? await evidence(client, id, signal)
             : undefined;
@@ -109,6 +162,11 @@ export function webTools(
       await safeText(text);
       signal.throwIfAborted();
       if (!active()) throw new Error('网页授权已结束');
+      record(() => ({
+        responseId: responseId(tool.name, params, original),
+        sha256: createHash('sha256').update(text).digest('hex'),
+        evidence: stats,
+      }));
       return { content, details: { truncation: { truncated: content !== raw } } };
     },
   }));
@@ -117,6 +175,7 @@ export function webTools(
 export async function openWebAccess(
   active: () => boolean,
   grant: NonNullable<SessionOptions['webAccess']>,
+  audit?: Audit,
 ) {
   const web = await connect(grant.signal);
   const stop = () => void web.close().catch(() => {});
@@ -126,7 +185,7 @@ export async function openWebAccess(
       throw new ChatError(409, 'pi-web-access 未启用任何工具，请检查 web-search.json');
     grant.signal.throwIfAborted();
     return {
-      tools: webTools(web.client, web.tools, active, grant),
+      tools: webTools(web.client, web.tools, active, grant, audit),
       close: async () => {
         grant.signal.removeEventListener('abort', stop);
         await web.close();
