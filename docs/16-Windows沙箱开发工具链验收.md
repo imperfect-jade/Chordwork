@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Node.js | 使用本地服务自身的 `process.execPath`，避免选中 PATH 中另一套旧运行时 | Node 24.24.0、测试子进程、中文文本 |
 | npm | 使用该 Node 同目录的 `npm.cmd` 和配套 `node_modules/npm`。PowerShell 的 `npm` 指向 `npm.cmd` | npm 11.21.3、`npm test`、`npm.cmd run build`、项目内的 `tsc` |
-| Git | 从服务 PATH 的 `cmd` 或 `bin` 入口识别 Git for Windows 的 `mingw64/bin/git.exe` 及运行库 | Git 2.49.0.windows.1、`git status --short`、`git diff --no-index` |
+| Git | 从服务 PATH 的 `cmd` 或 `bin` 入口识别 Git for Windows 的 `mingw64/bin/git.exe` 或 `ucrt64/bin/git.exe` 及运行库 | Git 2.49.0.windows.1、[2.98.0.rc2.windows.1 安装版](19-Git-Bash与MXC兼容性实测.md#5-安装版升级复测)、`git status --short`、`git diff --no-index` |
 
 只使用项目外、可验证的本机安装。缺少某个工具时，其名称不会出现在检测结果中，其他可用工具与 PowerShell 仍可使用。仅支持上述安装布局。调整 PATH 或更新 Node 后，重启 Chordwork 服务再核对审批卡。已有服务不会继承其他终端会话的临时环境。
 

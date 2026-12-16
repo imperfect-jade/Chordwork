@@ -2,7 +2,7 @@
 
 单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。Windows 前台 PowerShell 已接入 Pi 与 MXC。后台任务、Linux Bash、进程输入和跨端提问仍在规划中。
 
-2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。本机 Git for Windows 2.49.0 的 Bash 无法启动，2.98.0-rc2 便携版在调整工具路径与临时目录后可执行前台任务。当前产品仍使用 PowerShell。
+2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。Git for Windows 2.49.0 的 Bash 无法启动。2.98.0-rc2 便携版及安装版在调整工具路径与临时目录后均可执行前台任务。后续优先接入 Git Bash，当前产品仍使用 PowerShell。
 
 [运行时](modules/runtime.md) · [权限与审批](modules/policy.md) · [沙箱选型](06-沙箱实现调研.md) · [文件恢复现状](modules/files.md#按轮恢复与历史检查点)
 
