@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Terminal,
   UserRound,
   X,
 } from 'lucide-react';
@@ -17,9 +18,10 @@ import { billing, refOf, ServiceForm, sources } from './ServiceForm.js';
 import { explain } from './useChat.js';
 
 const tabs = [
-  ['api', 'API 服务', Cloud],
+  ['api', '模型服务', Cloud],
   ['accounts', '订阅账户', UserRound],
   ['tools', '本机 Harness', Monitor],
+  ['terminal', '终端', Terminal],
 ] as const;
 type Page = (typeof tabs)[number][0] | 'pick' | 'form';
 type Props = {
@@ -28,6 +30,7 @@ type Props = {
   selected: ModelInfo | undefined;
   locked: boolean;
   initial: 'pick' | 'api';
+  terminal: React.ReactNode;
   close: () => void;
   accept: (key: string) => void;
 };
@@ -299,6 +302,7 @@ export default function Services({
   selected,
   locked,
   initial,
+  terminal,
   close,
   accept,
 }: Props) {
@@ -347,7 +351,7 @@ export default function Services({
       ref={dialog}
       className={page === 'pick' ? 'sheet chooseModel' : 'sheet manager'}
       onCancel={close}
-      aria-label={page === 'pick' ? '选择模型' : '模型服务'}
+      aria-label={page === 'pick' ? '选择模型' : '设置'}
     >
       <div className="row serviceHeader">
         {page === 'form' && (
@@ -362,7 +366,7 @@ export default function Services({
               ? original
                 ? '编辑服务'
                 : '添加 API 服务'
-              : '模型服务'}
+              : '设置'}
         </h2>
         <button type="button" aria-label="关闭" onClick={close}>
           <X />
@@ -416,7 +420,7 @@ export default function Services({
           </div>
           <button type="button" className="secondary" onClick={() => setPage('api')}>
             <Settings2 />
-            管理模型服务
+            设置 · 模型服务
           </button>
         </>
       ) : page === 'form' ? (
@@ -453,7 +457,9 @@ export default function Services({
               </button>
             )}
           </div>
-          {page === 'api' ? (
+          {page === 'terminal' ? (
+            terminal
+          ) : page === 'api' ? (
             <div className="apiBrowser">
               <div className="serviceList">
                 <div className="row">

@@ -69,9 +69,7 @@ svg {
 .row,
 .brand,
 header,
-.service,
 .search,
-.ideas,
 .hint {
   display: flex;
   align-items: center;
@@ -134,8 +132,7 @@ aside {
   border: 1px solid #e5e5eb;
   box-shadow: 0 1px 3px #191b3109;
 }
-.new:hover,
-.ideas button:where(:hover) {
+.new:hover {
   background: #f1f0fc;
   color: #5044bc;
 }
@@ -171,7 +168,7 @@ h3 {
 }
 .recent span,
 header strong,
-.picker span:where(:nth-child(2)) {
+.picker span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -208,12 +205,10 @@ header strong,
   color: var(--muted);
   font-size: 12px;
 }
-.service {
-  border-top: 1px solid #e6e6ec;
-  margin-top: 10px;
-  padding: 17px 14px 3px;
-  font-size: 12px;
-  color: #676a76;
+.settingsEntry span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 i {
   display: inline-block;
@@ -278,96 +273,194 @@ h1 {
   margin-bottom: auto;
   padding-bottom: clamp(30px, 14vh, 150px);
 }
+
+.composeStack {
+  color: #434654;
+  margin: 0 0 8px;
+  isolation: isolate;
+}
+.composeContext,
+.composeContext > span,
+.composeTools {
+  display: flex;
+  align-items: center;
+}
+.composeContext {
+  background: #f5f5fa;
+  color: #56596a;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  margin: 0 13px -12px;
+  padding: 5px 14px 17px;
+  gap: 8px;
+  border-radius: 16px 16px 0 0;
+  font-weight: 500;
+}
+.composeContext > span {
+  gap: 6px;
+  flex: none;
+}
+.composeContext button {
+  min-width: 0;
+  gap: 6px;
+  padding: 4px 6px;
+}
+.composeContext button:where(:last-child) {
+  flex: none;
+  color: var(--muted);
+}
+.composeContext :where(button) span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composeContext svg {
+  width: 15px;
+  height: 15px;
+}
 .composer {
   background: white;
-  border: 1px solid #dfe0e7;
+  border: 1px solid #dedfe8;
   border-radius: 21px;
-  padding: 17px 15px 13px;
+  padding: 12px 9px 7px;
   box-shadow:
-    0 5px 24px #28234b0a,
-    0 2px 5px #28234b06;
+    0 4px 18px #28234b0a,
+    0 1px 4px #28234b06;
 }
 .composer:focus-within {
-  border-color: #bcb7e0;
-  box-shadow:
-    0 5px 26px #50439d0e,
-    0 1px 3px #28234b08;
+  border-color: #bdb8e6;
 }
 .composer textarea {
   display: block;
   width: 100%;
   outline: none;
-  padding: 2px 5px;
+  padding: 0 5px;
   resize: none;
-  min-height: 74px;
+  min-height: 44px;
   max-height: 25vh;
   field-sizing: content;
   font-size: 15px;
-  line-height: 1.7;
-  margin-bottom: 10px;
+  line-height: 1.55;
+  caret-color: var(--accent);
+  color: #242630;
 }
 ::placeholder {
   color: #93959f;
 }
-.picker {
-  font-size: 13px;
-  max-width: calc(100% - 46px);
-  padding: 6px;
-  color: #535664;
+.composeTools {
+  gap: 4px;
+  min-height: 32px;
 }
-.pi {
-  display: grid;
-  place-items: center;
-  font:
-    italic 700 16px / 1 Georgia,
-    serif;
+.composeStack button:where(:hover:not(:disabled, .send)),
+.approvalChoice:where(:hover) {
   background: var(--pale);
   color: var(--accent);
-  width: 22px;
-  height: 22px;
+}
+.moreTools,
+.send {
+  padding: 0;
+  width: 30px;
+  height: 30px;
   flex: none;
-  border-radius: 7px;
+  border-radius: 50%;
+}
+.moreTools {
+  anchor-name: --compose-tools;
+}
+.composeActions {
+  border: 1px solid var(--line);
+  background: white;
+  color: #383a47;
+  border-radius: 16px;
+  width: min(244px, 90vw);
+  box-shadow: 0 10px 34px #26234221;
+  padding: 6px;
+  max-height: 70dvh;
+  overflow: auto;
+}
+@supports (position-area: top span-right) {
+  .composeActions {
+    position-anchor: --compose-tools;
+    position-area: top span-right;
+    position-try-fallbacks: flip-block, flip-inline;
+    inset: auto;
+    margin: 6px 0;
+    justify-self: start;
+    max-height: min(70dvh, 100%);
+  }
+}
+.composeActions button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+}
+.composeActions label {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: #595d70;
+}
+.composeActions .permissionPicker {
+  max-width: 100%;
+  width: 100%;
+}
+.approvalChoice,
+.scopeNote {
+  flex: none;
+  color: #595d70;
+  font-weight: 500;
+}
+.approvalChoice {
+  position: relative;
+  border-radius: 8px;
+  padding: 4px;
+}
+.approvalChoice select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  font: inherit;
+}
+.approvalChoice:focus-within {
+  outline: 2px solid #978fe0;
+}
+.scopeNote {
+  font-size: 12px;
+}
+.fullAccessNotice {
+  display: block;
+  color: #a13b1c;
+  font-size: 12px;
+  padding: 2px 6px 8px;
+}
+.picker {
+  margin-left: auto;
+  min-width: 0;
+  gap: 5px;
+  padding: 4px 6px;
+  font-weight: 500;
 }
 .picker svg {
   width: 14px;
+  color: var(--muted);
 }
 .send {
-  border-radius: 50%;
-  color: #fff;
-  background: #292937;
-  width: 36px;
-  height: 36px;
-}
-.send:hover {
+  color: white;
   background: var(--accent);
+}
+.send:hover:where(:not(:disabled)) {
+  background: #5246ac;
 }
 .send:disabled {
   opacity: 1;
-  color: #fff;
-  background: #cccdd6;
-}
-.ideas {
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 24px;
-}
-.ideas button {
-  border: 1px solid var(--line);
-  font-size: 13px;
-  color: #555864;
-  border-radius: 30px;
-  padding: 8px 15px;
-}
-.ideas svg {
-  color: #8176cb;
-  width: 16px;
-}
-.ideas :where(button:nth-child(2)) svg {
-  color: #bd863b;
-}
-.ideas :where(button:last-child) svg {
-  color: #4d958f;
+  color: var(--accent);
+  background: var(--pale);
 }
 .timeline {
   overflow: auto;
@@ -702,25 +795,8 @@ small,
     width: 50px;
     height: 50px;
   }
-  .ideas {
-    gap: 6px;
-    margin-top: 18px;
-  }
-  .ideas button {
-    font-size: 12px;
-    gap: 5px;
-    padding: 7px 10px;
-  }
-  .ideas svg {
-    width: 14px;
-  }
-  .composer {
-    border-radius: 17px;
-    padding: 12px;
-  }
   .composer textarea {
     font-size: 16px;
-    min-height: 60px;
   }
   .assistant {
     gap: 7px;

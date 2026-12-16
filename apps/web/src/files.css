@@ -210,27 +210,8 @@
   color: var(--accent);
   background: var(--pale);
 }
-.composer > .row {
-  justify-content: flex-start;
-}
-.composer .shellPicker {
-  min-width: 0;
-  max-width: 32%;
-  border: 0;
-  background: transparent;
-  color: #535664;
-  font: inherit;
-  font-size: 13px;
-}
 .commandScope span {
   overflow-wrap: anywhere;
-}
-.composer .picker {
-  min-width: 0;
-}
-.composer .send {
-  flex: none;
-  margin-left: auto;
 }
 .fileTrace {
   margin-bottom: 10px;
@@ -470,23 +451,8 @@
   color: #505367;
   max-width: 100%;
 }
-.composer .permissionPicker {
-  flex: none;
-  max-width: 44%;
-  border-color: transparent;
-}
 .permissionPicker:hover {
   background: #f5f5fa;
-}
-@media (max-width: 760px) {
-  .composer .permissionPicker {
-    max-width: 48%;
-    font-size: 12px;
-    padding: 4px 0;
-  }
-  .composer > .row {
-    gap: 4px;
-  }
 }
 .user .recoveryLink {
   display: block;
@@ -519,26 +485,4 @@
 
 .recoveryDialog footer {
   flex-wrap: wrap;
-}
-
-.approvalModes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: center;
-  font-size: 13px;
-  color: #555967;
-  margin: 0 4px 6px;
-}
-.approvalModes select {
-  font: inherit;
-  color: inherit;
-  border: 1px solid #dddde8;
-  background: transparent;
-  border-radius: 6px;
-  padding: 4px;
-}
-.approvalModes strong {
-  color: #a13b1c;
-  font-size: 12px;
 }

@@ -10,15 +10,19 @@ import {
   ArrowUp,
   ChevronDown,
   CodeXml,
+  Ellipsis,
   FileText,
+  Folder,
   FolderOpen,
   FolderPlus,
   FolderTree,
+  Laptop,
   Lightbulb,
   PanelLeft,
   PanelRight,
   Plus,
   Search,
+  Settings,
   Settings2,
   Square,
   Workflow,
@@ -106,7 +110,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [fileView, viewFiles] = useState<{ project: Project; path?: string }>();
   const { project } = c;
   const discussion = c.chat?.workflow;
-  const [models, setModels] = useState<'pick' | 'api'>();
+  const [settings, setSettings] = useState<'pick' | 'api'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState<boolean | SelectedChange | GitView>(false);
@@ -128,6 +132,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   );
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const actions = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     follow.current = true;
@@ -178,7 +183,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const submit = () => {
     if (!inputReady) return;
     if (!c.connected) {
-      setModels(c.index.models.length && !c.id ? 'pick' : 'api');
+      setSettings(c.index.models.length && !c.id ? 'pick' : 'api');
       return;
     }
     follow.current = true;
@@ -261,14 +266,22 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <Activity />
               调试
             </button>
-            <button type="button" className="settings" onClick={() => setModels('api')}>
-              <Settings2 />
-              模型服务<span>{c.index.models.length}</span>
+            <button
+              type="button"
+              className="settings settingsEntry"
+              aria-label="设置"
+              onClick={() => {
+                setSettings('api');
+                if (innerWidth <= 760) setNav(false);
+              }}
+            >
+              <Settings />
+              设置
+              <span title={c.online ? '本地服务已连接' : '正在连接本地服务…'}>
+                <i className={c.online ? '' : 'offline'} />
+                {c.online ? '已连接' : '连接中…'}
+              </span>
             </button>
-            <div className="service">
-              <i className={c.online ? '' : 'offline'} />
-              {c.online ? '本地服务已连接' : '正在连接本地服务…'}
-            </div>
           </aside>
         </>
       )}
@@ -442,44 +455,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
-          {project && c.permission && c.permission !== 'none' && (
-            <div className="approvalModes">
-              <label>
-                命令审批{' '}
-                <select
-                  value={c.approvalOverride ?? 'inherit'}
-                  disabled={!inputReady || !!c.running}
-                  onChange={(e) => void c.setPolicy('chat', e.target.value)}
-                >
-                  <option value="inherit">
-                    跟随项目 · {approvalNames[project.defaultApproval ?? 'ask']}
-                  </option>
-                  <option value="ask">询问我</option>
-                  <option value="review">帮我批准</option>
-                  <option
-                    value="full"
-                    disabled={project.sandboxRequired || c.permission !== 'workspace-write'}
-                  >
-                    完全访问
-                  </option>
-                </select>
-              </label>
-              {c.approval === 'full' ? (
-                <strong role="alert">{fullWarning}</strong>
-              ) : (
-                <small>
-                  {c.permission === 'workspace-write'
-                    ? '沙箱内直接运行，脚本可修改或删除项目文件。'
-                    : '只读沙箱内直接运行。'}
-                  {project.sandboxRequired
-                    ? '禁止提权。'
-                    : c.approval === 'review' && c.permission === 'workspace-write'
-                      ? '提权时独立审查，高风险询问我。'
-                      : '提权时询问我。'}
-                </small>
-              )}
-            </div>
-          )}
           {c.running && (pendingCommand || c.running.fileApproval) ? (
             <ApprovalCard
               key={c.running.fileApproval?.id ?? pendingCommand?.id}
@@ -490,128 +465,193 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               stop={c.cancel}
             />
           ) : (
-            <div className="composer">
-              <textarea
-                aria-label="输入消息"
-                rows={3}
-                maxLength={8000}
-                ref={editor}
-                readOnly={c.sending || c.loading}
-                aria-busy={c.loading}
-                placeholder={
-                  c.loading
-                    ? '正在读取对话…'
-                    : discussion
-                      ? '与主 Agent 讨论需求…'
-                      : project
-                        ? '开始项目对话…'
-                        : '向 Chordwork 提问…'
-                }
-                value={c.draft}
-                onChange={(e) => c.setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    !c.running
-                  ) {
-                    e.preventDefault();
-                    if (c.draft.trim()) submit();
-                  }
-                }}
-              />
-              <div className="row">
-                <button
-                  type="button"
-                  className="picker"
-                  onClick={() => setModels(c.index.models.length ? 'pick' : 'api')}
-                  title={c.model?.endpoint}
-                >
-                  <span className="pi">π</span>
+            <div className="composeStack">
+              {project && (
+                <div className="composeContext">
                   <span>
-                    {c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}
-                    {c.model?.label &&
-                    c.index.models.filter((m) => m.name === c.model?.name).length > 1
-                      ? ` · ${c.model.label}`
-                      : ''}
+                    <Laptop />
+                    此计算机
                   </span>
-                  <ChevronDown />
-                </button>
-                {project && c.permission && c.permission !== 'none' && (
-                  <select
-                    className="shellPicker"
-                    aria-label="前台命令解释器"
-                    title="前台命令解释器"
-                    value={c.shell}
-                    disabled={!inputReady || !!c.running}
-                    onChange={(e) => void c.changeShell(e.target.value as typeof c.shell)}
-                  >
-                    <option value="auto">Git Bash 优先</option>
-                    <option value="bash">Git Bash</option>
-                    <option value="powershell">Windows PowerShell</option>
-                  </select>
-                )}
-                {project && c.permission && (
-                  <PermissionSelect
-                    value={c.override ?? 'inherit'}
-                    projectDefault={project.defaultPermission}
-                    disabled={!inputReady || !!c.running}
-                    change={(value) => void c.changePermission('chat', value)}
-                  />
-                )}
-                {c.running ? (
                   <button
-                    className="send"
                     type="button"
-                    title="停止生成"
-                    aria-label="停止生成"
-                    onClick={() => {
-                      if (c.running) void c.cancel(c.running);
-                    }}
+                    title={project.root}
+                    disabled={project.status !== 'ready' || !inputReady}
+                    onClick={() => viewFiles({ project })}
                   >
-                    <Square size={14} fill="currentColor" />
+                    <Folder />
+                    <span>{project.name}</span>
                   </button>
-                ) : (
                   <button
-                    className="send"
                     type="button"
-                    title="发送消息"
-                    aria-label="发送消息"
-                    disabled={!c.draft.trim() || !inputReady}
-                    onClick={submit}
+                    aria-label="更多项目设置"
+                    title="项目设置"
+                    onClick={() => setProjectSettings(true)}
                   >
-                    <ArrowUp size={20} />
+                    <Ellipsis />
                   </button>
+                </div>
+              )}
+              <div className="composer">
+                {c.approval === 'full' && c.permission === 'workspace-write' && (
+                  <strong className="fullAccessNotice" role="alert">
+                    {fullWarning}
+                  </strong>
                 )}
+                <textarea
+                  aria-label="输入消息"
+                  rows={1}
+                  maxLength={8000}
+                  ref={editor}
+                  readOnly={c.sending || c.loading}
+                  aria-busy={c.loading}
+                  placeholder={
+                    c.loading ? '正在读取对话…' : discussion ? '与主 Agent 讨论需求…' : '随心输入'
+                  }
+                  value={c.draft}
+                  onChange={(e) => c.setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      !c.running
+                    ) {
+                      e.preventDefault();
+                      if (c.draft.trim()) submit();
+                    }
+                  }}
+                />
+                <div className="composeTools">
+                  <button
+                    type="button"
+                    className="moreTools"
+                    aria-label="更多操作"
+                    title="更多操作"
+                    popoverTarget="composeActions"
+                  >
+                    <Plus />
+                  </button>
+                  <div id="composeActions" className="composeActions" ref={actions} popover="auto">
+                    {project && c.permission && (
+                      <label htmlFor="sessionPermission">
+                        会话权限
+                        <PermissionSelect
+                          id="sessionPermission"
+                          value={c.override ?? 'inherit'}
+                          projectDefault={project.defaultPermission}
+                          disabled={!inputReady || !!c.running}
+                          change={(value) => void c.changePermission('chat', value)}
+                        />
+                      </label>
+                    )}
+                    {project && !c.id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          actions.current?.hidePopover();
+                          setAction({ kind: 'discuss', project });
+                        }}
+                      >
+                        <Workflow />
+                        新建工作流
+                      </button>
+                    )}
+                    {ideas.map(({ icon: Icon, title, text }) => (
+                      <button
+                        type="button"
+                        key={title}
+                        onClick={() => {
+                          actions.current?.hidePopover();
+                          c.setDraft(c.draft + text);
+                          editor.current?.focus();
+                        }}
+                      >
+                        <Icon />
+                        {title}
+                      </button>
+                    ))}
+                  </div>
+                  {project && c.permission && c.permission !== 'none' && (
+                    <label
+                      className="approvalChoice"
+                      title={
+                        project.sandboxRequired
+                          ? '强制离线沙箱，禁止提权'
+                          : c.permission === 'workspace-write'
+                            ? '沙箱内直接运行，脚本可以修改或删除项目文件。'
+                            : '只读沙箱内直接运行，提权时询问我。'
+                      }
+                    >
+                      {approvalNames[c.approval]}
+                      <select
+                        aria-label="命令审批"
+                        value={c.approvalOverride ?? 'inherit'}
+                        disabled={!inputReady || !!c.running}
+                        onChange={(e) => void c.setPolicy('chat', e.target.value)}
+                      >
+                        <option value="inherit">
+                          跟随项目 · {approvalNames[project.defaultApproval ?? 'ask']}
+                        </option>
+                        <option value="ask">询问我</option>
+                        <option value="review">帮我批准</option>
+                        <option
+                          value="full"
+                          disabled={project.sandboxRequired || c.permission !== 'workspace-write'}
+                        >
+                          完全访问
+                        </option>
+                      </select>
+                    </label>
+                  )}
+                  {project && c.permission && c.permission !== 'workspace-write' && (
+                    <span className="scopeNote">
+                      {c.permission === 'none' ? '无文件访问' : '只读'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="picker"
+                    onClick={() => setSettings(c.index.models.length ? 'pick' : 'api')}
+                    title={c.model?.endpoint}
+                  >
+                    <span>
+                      {c.model?.name ?? (c.index.models.length ? '选择模型' : '添加模型')}
+                      {c.model?.label &&
+                      c.index.models.filter((m) => m.name === c.model?.name).length > 1
+                        ? ` · ${c.model.label}`
+                        : ''}
+                    </span>
+                    <ChevronDown />
+                  </button>
+                  {c.running ? (
+                    <button
+                      className="send"
+                      type="button"
+                      title="停止生成"
+                      aria-label="停止生成"
+                      onClick={() => {
+                        if (c.running) void c.cancel(c.running);
+                      }}
+                    >
+                      <Square size={14} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button
+                      className="send"
+                      type="button"
+                      title="发送消息"
+                      aria-label="发送消息"
+                      disabled={!c.draft.trim() || !inputReady}
+                      onClick={submit}
+                    >
+                      <ArrowUp size={20} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
-          {!c.id ? (
-            <div className="ideas">
-              {project && (
-                <button type="button" onClick={() => setAction({ kind: 'discuss', project })}>
-                  <Workflow />
-                  新建工作流
-                </button>
-              )}
-              {ideas.map(({ icon: Icon, title, text }) => (
-                <button
-                  type="button"
-                  key={title}
-                  onClick={() => {
-                    c.setDraft(text);
-                    editor.current?.focus();
-                  }}
-                >
-                  <Icon />
-                  {title}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <UsageStrip turns={c.turns} context={contextUsage} />
-          )}
+          {c.id && <UsageStrip turns={c.turns} context={contextUsage} />}
         </div>
       </main>
       {project && details && (
@@ -731,19 +771,58 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           />
         </Suspense>
       )}
-      {models && (
-        <Suspense fallback={<span role="status">正在加载模型服务…</span>}>
+      {settings && (
+        <Suspense fallback={<span role="status">正在加载设置…</span>}>
           <Services
-            initial={models}
+            initial={settings}
+            terminal={
+              <section className="terminalSettings">
+                <h3>会话终端</h3>
+                {project && c.permission && c.permission !== 'none' ? (
+                  <>
+                    <p>
+                      仅用于{c.id ? '当前' : '即将创建的'}项目对话 · {project.name}
+                    </p>
+                    <label>
+                      前台命令解释器{' '}
+                      <select
+                        className="shellPicker"
+                        aria-label="前台命令解释器"
+                        title="前台命令解释器"
+                        value={c.shell}
+                        disabled={!inputReady || !!c.running}
+                        onChange={(e) => void c.changeShell(e.target.value as typeof c.shell)}
+                      >
+                        <option value="auto">Git Bash 优先</option>
+                        <option value="bash">Git Bash</option>
+                        <option value="powershell">Windows PowerShell</option>
+                      </select>
+                    </label>
+                    <p>
+                      选择「Git Bash 优先」时，如果 Git Bash 不可用，将说明原因并尝试已通过检查的
+                      Windows PowerShell。
+                    </p>
+                    {c.running && <p>回合结束后可切换解释器。</p>}
+                    {c.notice && (
+                      <p role="alert" className="error">
+                        {c.notice}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p>请打开普通项目对话并开启文件访问，再选择 Git Bash 或 Windows PowerShell。</p>
+                )}
+              </section>
+            }
             client={client}
             models={c.index.models}
             selected={c.model}
             locked={!!c.id}
-            close={() => setModels(undefined)}
+            close={() => setSettings(undefined)}
             accept={(key) => {
               c.setModel(key);
               if (c.id && key !== c.model?.key) choose('', c.projectId);
-              setModels(undefined);
+              setSettings(undefined);
             }}
           />
         </Suspense>

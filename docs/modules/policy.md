@@ -105,7 +105,7 @@ Web 输入框附近与 TUI 使用同一组选项，显示当前模式及是否�
 
 Windows 普通项目对话默认优先使用 Git Bash。每轮在生成模型请求前检查解释器及工具身份。使用临时工程在 MXC 中验证中文、管道、临时文件和退出状态，按程序、运行库和临时目录等信息复用通过的结果。Git Bash 缺失或不兼容时，先告知原因再使用独立验证通过的 Windows PowerShell。显式选择不可用时停用命令。执行失败不切换、不重放。专用 Git 查询与修改独立运行。
 
-Web 输入框旁可在空闲时切换解释器。CLI 使用 `shell 对话ID auto|bash|powershell`。新旧会话没有设置时均按 auto 处理。新命令保存 `shell.kind` 和 `shell.path`，旧记录标记为 PowerShell（历史记录）。设置变更不影响历史。
+Web 在左下角「设置 → 终端」中切换当前项目对话的解释器，运行中不可修改。输入框左侧显示当前审批模式，「＋」菜单提供会话文件权限。CLI 使用 `shell 对话ID auto|bash|powershell`。新旧会话没有设置时均按 auto 处理。新命令保存 `shell.kind` 和 `shell.path`，旧记录标记为 PowerShell（历史记录）。设置变更不影响历史。
 
 Pi 1.10.0 的自定义 Operations 接管进程后不再运行 SDK 的默认启动器。服务只将已验证的 Git for Windows 启动器传给 `getShellConfig`。容器内使用固定 Node 启动代码准备私有临时目录，按 Pi 返回的参数和命令环境变量启动 Bash，禁用登录配置。命令不拼入启动代码。详见[重构指南](../20-Git-Bash优先重构指南.md)。
 

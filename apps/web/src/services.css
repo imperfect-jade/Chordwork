@@ -423,3 +423,49 @@
     flex: 1;
   }
 }
+
+.terminalSettings {
+  padding: 24px;
+  overflow: auto;
+}
+.terminalSettings h3 {
+  margin: 0;
+  font-size: 16px;
+  color: inherit;
+  padding: 0;
+}
+.terminalSettings p {
+  color: var(--muted);
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.manager .terminalSettings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 24px 0 10px;
+  padding: 15px 0;
+  border-block: 1px solid var(--line);
+}
+.shellPicker {
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 12px;
+  color: inherit;
+  background: white;
+}
+@media (max-width: 720px) {
+  .serviceNav nav {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .serviceNav nav svg {
+    display: none;
+  }
+  .terminalSettings {
+    padding: 16px;
+  }
+}
