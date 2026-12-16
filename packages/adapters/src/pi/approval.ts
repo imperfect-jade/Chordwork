@@ -1,4 +1,5 @@
 import { RequestBudget, type RuntimeEvent } from '@chordwork/core';
+import { identityFilter } from '../identity.js';
 import { containsSecret } from '../sensitive.js';
 import { createPiRuntime, type PiConnection } from './runtime.js';
 
@@ -34,7 +35,15 @@ export async function reviewCommand(
 ) {
   const ask = (reason: string) => ({ decision: 'ask' as const, reason });
   if (!budget.remaining) return ask('审查请求额度不足');
-  const input = JSON.stringify(action);
+  const mask = identityFilter(action.cwd);
+  // Never let a reviewer authorize a command after any part of it was hidden.
+  if (mask(action.command) !== action.command) return ask('命令含本机身份信息，请本人确认');
+  const input = JSON.stringify({
+    ...action,
+    goal: mask(action.goal),
+    justification: mask(action.justification),
+    denied: action.denied?.map(mask),
+  });
   if (await containsSecret(input)) return ask('审查材料可能含有敏感信息');
   signal.throwIfAborted();
   const session = await createPiRuntime(connection).open({
@@ -72,10 +81,10 @@ export async function reviewCommand(
       (await containsSecret(answer.reason))
     )
       return ask('审查结果无法安全采用');
-    if (answer.risk !== 'low' && answer.decision === 'allow') return ask(answer.reason);
+    if (answer.risk !== 'low' && answer.decision === 'allow') return ask(mask(answer.reason));
     return {
       decision: answer.decision as 'allow' | 'deny' | 'ask',
-      reason: answer.reason,
+      reason: mask(answer.reason),
     };
   } finally {
     signal.removeEventListener('abort', stop);

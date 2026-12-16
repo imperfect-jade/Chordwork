@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
 import test from 'node:test';
 import { ChatStore, reviewCommand } from '@chordwork/adapters';
 import { Conversations, RequestBudget } from '@chordwork/core';
@@ -31,6 +32,19 @@ test('T120 independent review sends no tools, runs once and charges the shared r
   assert.equal(budget.remaining, 0);
   assert.equal((await review()).decision, 'ask');
   assert.equal(mock.requests.length, 1);
+});
+test('T283 a command containing private home paths never reaches the independent reviewer', async (t) => {
+  const mock = await modelServer(() => ({ parts: ['unexpected'] }));
+  t.after(() => mock.close());
+  const result = await reviewCommand(
+    mock.config,
+    { ...action, command: `echo ${homedir()}/private` },
+    new RequestBudget(1),
+    AbortSignal.timeout(5000),
+    () => {},
+  );
+  assert.equal(result.decision, 'ask');
+  assert.equal(mock.requests.length, 0);
 });
 test('T118 malformed reviews and credential-bearing materials never grant permission', async (t) => {
   const mock = await modelServer(() => ({ parts: ['allow'] }));

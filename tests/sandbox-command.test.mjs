@@ -617,6 +617,7 @@ for (const kind of ['powershell', 'bash'])
       kind === 'bash'
         ? `echo "开始 $(cat source.txt)"
 node -p "process.cwd()"
+node -p "process.env.TEMP"
 node --version
 sleep 1
 echo produced > build/result.txt
@@ -637,6 +638,7 @@ exit 7`
         : [
             "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
             'Write-Output (Get-Location).Path',
+            'Write-Output $env:TEMP',
             'node --version',
             'Start-Sleep -Milliseconds 1000',
             'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
@@ -726,7 +728,7 @@ exit 7`
           assert.equal(entry.cwd, bound.root);
           assert.doesNotMatch(
             JSON.stringify(await web.history(chatId)),
-            /fixture-stdout-local|fixture-stderr-local/,
+            /fixture-stdout-local|fixture-stderr-local|chordwork-command-/,
           );
           return { entry, streamed, turn: event.turn };
         }
@@ -744,6 +746,9 @@ exit 7`
     for (const tool of approved.entry.toolchain) assert.ok(!spec.description.includes(tool.path));
     assert.ok(approved.streamed);
     assert.ok(approved.entry.output.includes(bound.root));
+    assert.match(approved.entry.output, /<TEMP>/);
+    assert.match(mock.requests.at(-1).body.messages.at(-1).content, /<TEMP>/);
+    assert.doesNotMatch(JSON.stringify(mock.requests), /chordwork-command-/);
     assert.ok(approved.entry.output.includes(process.version));
     assert.ok(
       mock.requests[0].body.messages[0].content.includes(

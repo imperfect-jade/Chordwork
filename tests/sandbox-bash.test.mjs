@@ -54,6 +54,26 @@ import {
 } from '@chordwork/adapters';
 import { checkShell } from '../packages/adapters/dist/sandbox/foreground.js';
 
+test('T282 masks known Windows, Git Bash and JSON paths and owner fields without rewriting project text', async () => {
+  const { identityFilter } = await import('../packages/adapters/dist/identity.js');
+  const home = 'C:\\Users\\测试 Person';
+  const temp = `${home}\\AppData\\Local\\Temp`;
+  const project = `${home}\\repo`;
+  const mask = identityFilter(project, undefined, {
+    homes: [home],
+    temps: [temp, 'C:\\Users\\TEST~1\\Temp'],
+    username: '测试 Person',
+  });
+  assert.equal(mask('HOME=/c/Users/测试 Person/AppData/Local/Temp/random'), 'HOME=<TEMP>/random');
+  assert.equal(mask('C:\\Users\\TEST~1\\Temp\\test'), '<TEMP>\\test');
+  assert.equal(mask(JSON.stringify(`${home}\\other`)), JSON.stringify('<HOME>\\other'));
+  assert.equal(mask(`${project}\\src`), `${project}\\src`);
+  assert.equal(mask(`${home}2\\a`), `${home}2\\a`);
+  assert.equal(mask('测试 Person.txt'), '测试 Person.txt');
+  assert.equal(mask('-rw-r--r-- 1 测试 Person None 123 file'), '-rw-r--r-- 1 <USER> None 123 file');
+  assert.equal(mask('USERNAME=测试 Person\n'), 'USERNAME=<USER>\n');
+});
+
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
 test('T250–252 MXC Git Bash preserves command transport, isolated temp and exit status', {
   skip: !live,
@@ -75,6 +95,9 @@ test('T250–252 MXC Git Bash preserves command transport, isolated temp and exi
     });
     return { output, result };
   }
+  const identity = await run('printf "HOME=%s\\n" "$HOME"; printf "%s" "$HOME" >&2');
+  assert.match(identity.output, /HOME=<TEMP>/);
+  assert.doesNotMatch(identity.output, /chordwork-command-/);
   await Promise.all(
     ['甲', '乙'].map(async (marker) => {
       const command = `printf '%s' '${marker}' >/tmp/same && bash -c 'cat /tmp/same' | cat

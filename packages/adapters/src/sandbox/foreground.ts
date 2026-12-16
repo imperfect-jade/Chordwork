@@ -16,6 +16,7 @@ import {
   getShellConfig,
   SHELL_COMMAND_ENV_VAR,
 } from '@earendil-works/pi-coding-agent';
+import { identityFilter } from '../identity.js';
 import { containsSecret } from '../sensitive.js';
 import { trackOutput } from '../storage/command-changes.js';
 import { ProjectFiles } from '../storage/files.js';
@@ -175,6 +176,8 @@ export function prepareWindowsCommand(
           throw new ChatError(403, '系统临时目录位于项目内，无法为命令创建独立临时空间');
         const scratch = await mkdtemp(join(base, 'chordwork-command-'));
         try {
+          const mask = identityFilter(scope.cwd, scratch);
+          const emit = (text: string) => onData(mask(text));
           let tracker: ReturnType<typeof trackOutput> | undefined;
           try {
             function verify() {
@@ -192,7 +195,7 @@ export function prepareWindowsCommand(
                 scope.cwd,
                 timeout,
                 signal,
-                onData,
+                emit,
               );
             } else {
               const launch = toolchain.launcher
@@ -224,12 +227,15 @@ export function prepareWindowsCommand(
               );
               configureContainerUi(request, toolchain.enumeratePaths);
               request.timeoutMs = timeout * 1000;
-              const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
+              const publish = (stream: AsyncIterable<string>) => publishOutput(stream, emit);
               result = await runMxc({ request, signal, verify, stdout: publish, stderr: publish });
             }
             const changes = await tracker?.finish();
             if (changes) onChanges?.(changes);
             return result;
+          } catch (error) {
+            if (error instanceof ChatError) throw new ChatError(error.status, mask(error.message));
+            throw error;
           } finally {
             tracker?.close();
           }
