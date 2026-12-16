@@ -2,7 +2,7 @@
 
 单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。Windows 前台 PowerShell 已接入 Pi 与 MXC。后台任务、Linux Bash、进程输入和跨端提问仍在规划中。
 
-2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。Git for Windows 2.49.0 的 Bash 无法启动。2.98.0-rc2 便携版及安装版在调整工具路径与临时目录后均可执行前台任务。后续优先接入 Git Bash，当前产品仍使用 PowerShell。
+2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。Git for Windows 2.49.0 的 Bash 无法启动。2.98.0-rc2 便携版及安装版在调整工具路径与临时目录后均可执行前台任务。当前产品仍使用 PowerShell，后续按[Git Bash 优先重构指南](20-Git-Bash优先重构指南.md)实施。
 
 [运行时](modules/runtime.md) · [权限与审批](modules/policy.md) · [沙箱选型](06-沙箱实现调研.md) · [文件恢复现状](modules/files.md#按轮恢复与历史检查点)
 
@@ -34,7 +34,7 @@
 | 项目 | Pi 1.10.0 行为 | 接入决定或待验证点 |
 | --- | --- | --- |
 | 工具注册 | 公开提供 [Bash](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/bash.ts) 和 [PowerShell](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/powershell.ts) 的工具定义、调用和本地执行实现。默认编程工具包含 Bash，PowerShell 也可单独注册 | 沿用原生工具定义、参数、超时、取消与输出处理。生产路径验证通过后只注册当前授权允许的工具 |
-| Shell 选择 | [解析逻辑](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/utils/shell.ts)在 Windows 优先查找 Git Bash，再查 PATH 中的 Bash。PowerShell 优先找 pwsh，支持 Windows PowerShell。Unix 优先 Bash，找不到时可能返回 sh | 建议 Windows 默认 PowerShell，Linux 默认 Bash。显示实际解释器。命令按选定解释器生成和审批，不把失败命令换语法环境重跑 |
+| Shell 选择 | [解析逻辑](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/utils/shell.ts)在 Windows 优先查找 Git Bash，再查 PATH 中的 Bash。PowerShell 优先找 pwsh，支持 Windows PowerShell。Unix 优先 Bash，找不到时可能返回 sh | Windows 优先 Git Bash，保留 PowerShell 选项。Linux 计划使用原生 Bash。显示实际解释器。命令按选定解释器生成和审批，不把失败命令换语法环境重跑 |
 | 执行入口 | `spawnHook` 可调整命令、目录和环境。`operations.exec` 接收命令、工作目录、输出回调、取消信号、秒级超时和环境，完成时返回退出码。PowerShell 的 UTF-8 设置与 5.1 退出码修正位于本地执行实现中 | 只有替换执行入口才能接入 MXC。不能假设换掉本地实现后仍会做这些处理。核对中文、引号、管道、非零退出及秒到毫秒转换 |
 | 输出 | [输出累积器](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/output-accumulator.ts)合并两路输出，文本展示保留尾部，最多 2,000 行或 50 KiB。超限时尝试写临时日志。结构化输出另有 1 MiB 上限 | 同一工具的更新覆盖原显示。面向模型使用有界文本，避免把结构化全文重复注入。临时日志按当前会话权限读取，不为读取日志授予整个系统临时目录权限 |
 | 进程生命周期 | 原生工具每次启动独立进程，等待结束。超时可选，默认没有超时。没有向模型返回可继续操作的运行中句柄，工具参数不含后续输入、调尺寸或转后台 | 不能把「已启动」伪装成退出码 0。先验证能否用 Pi 扩展提供后台启动、查看和停止，底层仍复用同一条 MXC 执行路径 |
