@@ -64,6 +64,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
+  if (options.workspace?.frameReport) {
+    const { frameReportTool } = await import('./frame-report.js');
+    const tool = frameReportTool(options.workspace.frameReport, active);
+    if (customTools.some((other) => other.name === tool.name))
+      throw new Error('Duplicate frame report tool');
+    customTools.push(tool);
+  }
   if (options.workspace?.command && options.workspace.shell)
     customTools.push(
       foregroundTool(

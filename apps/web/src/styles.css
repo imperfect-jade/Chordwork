@@ -811,3 +811,22 @@ small,
     max-width: 94%;
   }
 }
+
+.reportPath {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+}
+.reportChip {
+  max-width: 100%;
+  color: var(--accent);
+  background: var(--pale);
+  font-size: 12px;
+}
+.reportChip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

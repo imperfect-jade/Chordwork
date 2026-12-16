@@ -491,6 +491,18 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     {fullWarning}
                   </strong>
                 )}
+                {c.frameReport && (
+                  <button
+                    type="button"
+                    className="reportChip"
+                    disabled={c.sending}
+                    onClick={() => c.setFrameReport('')}
+                    title="移除本轮报告"
+                  >
+                    <span>帧时间分析 · {c.frameReport}</span>
+                    <X />
+                  </button>
+                )}
                 <textarea
                   aria-label="输入消息"
                   rows={1}
@@ -549,6 +561,19 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         <Workflow />
                         新建工作流
                       </button>
+                    )}
+                    {c.permission && c.permission !== 'none' && (
+                      <label>
+                        本轮帧时间分析
+                        <input
+                          className="reportPath"
+                          placeholder="项目内路径，如 frames.json"
+                          value={c.frameReport}
+                          disabled={!inputReady || !!c.running}
+                          onChange={(e) => c.setFrameReport(e.target.value)}
+                        />
+                        <small>JSON 毫秒数组，如 [12, 20, 15]。按 60 FPS 统计慢帧。</small>
+                      </label>
                     )}
                     {ideas.map(({ icon: Icon, title, text }) => (
                       <button

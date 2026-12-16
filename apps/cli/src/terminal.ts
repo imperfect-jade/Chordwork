@@ -36,6 +36,7 @@ export function clean(text: string) {
 
 function contextStatus(turn: Turn) {
   const lines: string[] = [];
+  if (turn.frameReport) lines.push(clean(`本轮启用帧时间分析 · ${turn.frameReport.path}`));
   if (turn.requests !== undefined)
     lines.push(`本轮请求 ${turn.requests} / ${turn.maxRequests ?? '不限'}`);
   if (turn.omitted) lines.push(`本轮有 ${turn.omitted} 轮历史未纳入模型上下文`);
@@ -130,6 +131,7 @@ export async function exchange(
     projectId?: string | null | undefined;
     preset?: string | undefined;
     requests?: string | undefined;
+    frameReport?: string | undefined;
     shownMode?: string | undefined;
     shownBinding?: number | undefined;
     initialShell?: string | undefined;
@@ -216,6 +218,7 @@ export async function exchange(
     bindingVersion: project?.bindingVersion,
     permission,
     initialPermission,
+    frameReport: options.frameReport,
     maxRequests: requests ? Number(requests) : undefined,
     version: chat?.version ?? 0,
   };

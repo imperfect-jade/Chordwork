@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fileChangeSchema, fileRecoverySchema, toolRecordSchema } from './files.js';
+import { fileChangeSchema, fileRecoverySchema, fileVersion, toolRecordSchema } from './files.js';
 import { gitPlanSchema } from './git.js';
 
 import { approvalModeSchema, bindingVersionSchema, permissionSchema } from './projects.js';
@@ -29,6 +29,7 @@ export const reviewerSchema = z.strictObject({ key: key.nullable() });
 const preference = z.enum(['auto', 'bash', 'powershell']);
 export const shellChangeSchema = z.strictObject({ chatId: id, mode: preference });
 export type ShellChange = z.infer<typeof shellChangeSchema>;
+const reportPath = z.string().min(1).max(4096);
 export const sendSchema = z.strictObject({
   id,
   chatId: id,
@@ -42,6 +43,7 @@ export const sendSchema = z.strictObject({
   approvalMode: approvalModeSchema.optional(),
   initialApproval: approvalModeSchema.optional(),
   confirmFull: z.literal(true).optional(),
+  frameReport: reportPath.optional(),
   maxRequests: maxRequests.optional(),
   input: z.string().trim().min(1).max(8000),
 });
@@ -121,6 +123,9 @@ export const turnSchema = z.object({
   answer: z.string(),
   thinking: z.string().optional(),
   requests: count.optional(),
+  frameReport: z
+    .object({ path: reportPath, version: fileVersion, pluginVersion: z.string() })
+    .optional(),
   created: count,
   bindingVersion: bindingVersionSchema.optional(),
   omitted: count,

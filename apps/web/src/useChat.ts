@@ -75,6 +75,10 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     project?.status === 'ready' && !chat?.workflow
       ? (override ?? project.defaultPermission)
       : undefined;
+  const scope = JSON.stringify([draftKey, projectId, project?.bindingVersion, permission]);
+  const [report, setReport] = useState<{ scope: string; path: string }>();
+  const frameReport = report?.scope === scope ? report.path : '';
+  const setFrameReport = (path: string) => setReport({ scope, path });
   const approvalOverride = id
     ? chat?.approval
     : initialApproval?.version === project?.bindingVersion
@@ -291,6 +295,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         projectId,
         bindingVersion: project?.bindingVersion,
         input: draft,
+        frameReport: frameReport.trim() || undefined,
         permission,
         approvalMode: permission && permission !== 'none' ? approval : undefined,
         initialApproval:
@@ -305,6 +310,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         version: chat?.version ?? 0,
       });
       setDraft('');
+      setReport(undefined);
       setInitialPermission(undefined);
       setInitialShell('auto');
       setInitialApproval(undefined);
@@ -363,6 +369,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     turns: data?.turns ?? [],
     draft,
     setDraft,
+    frameReport,
+    setFrameReport,
     notice,
     online,
     running,

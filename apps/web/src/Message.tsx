@@ -80,6 +80,11 @@ const Message = memo(function Message({
   return (
     <article id={`turn-${turn.id}`}>
       <div className="user">
+        {turn.frameReport && (
+          <div>
+            <small>已启用帧时间分析 · {turn.frameReport.path}</small>
+          </div>
+        )}
         {turn.input}
         {openRecovery && canCheckpoint && (
           <button

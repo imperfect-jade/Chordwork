@@ -27,7 +27,7 @@ const usage = `Chordwork
   history <对话 ID> | cancel <对话 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--approval ask|review|full] [--confirm-full] [--requests 上限]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--approval ask|review|full] [--confirm-full] [--requests 上限] [--frame-report 项目内JSON路径]
 ${fileUsage}
 ${gitUsage}
   chat [对话 ID]   交互对话
@@ -170,6 +170,7 @@ async function main() {
       '--project',
       '--permission',
       '--requests',
+      '--frame-report',
       '--shell',
       '--approval',
       '--confirm-full',
@@ -178,6 +179,7 @@ async function main() {
       projectId: options.get('--project'),
       preset: options.get('--permission'),
       requests: options.get('--requests'),
+      frameReport: options.get('--frame-report'),
       initialShell: options.get('--shell'),
       initialApproval: options.get('--approval'),
       confirmFull: options.has('--confirm-full'),

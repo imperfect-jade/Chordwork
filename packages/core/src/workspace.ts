@@ -170,7 +170,12 @@ export interface FileReview {
   entries(turn?: number, path?: string): Iterable<ReviewEntry>;
 }
 
+export interface FrameReportGrant {
+  readonly ref: string;
+  read(ref: string, signal: AbortSignal): readonly number[];
+}
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  frameReport?: FrameReportGrant;
   shell?: 'bash' | 'powershell';
   sandboxRequired?: boolean;
   approvalMode?: 'ask' | 'review' | 'full';

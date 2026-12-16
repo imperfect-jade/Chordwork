@@ -122,6 +122,27 @@ const reasons = {
   compaction: '上下文压缩未完成',
 };
 
+function parseFrameReport(text: string): readonly number[] {
+  const invalid = new ChatError(
+    400,
+    '帧时间报告须为包含 1 至 100000 个有限正数的 JSON 数组，单位毫秒',
+  );
+  let values: unknown;
+  try {
+    values = JSON.parse(text);
+  } catch {
+    throw invalid;
+  }
+  if (
+    !Array.isArray(values) ||
+    !values.length ||
+    values.length > 100000 ||
+    !values.every((v) => Number.isFinite(v) && v > 0)
+  )
+    throw invalid;
+  return values;
+}
+
 export class Conversations {
   private jobs = new Map<string, Job>();
   private closing = false;
@@ -149,6 +170,7 @@ export class Conversations {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
+        previous.frameReport?.path !== input.frameReport ||
         previous.maxRequests !== input.maxRequests ||
         previous.permission !== input.permission ||
         previous.initialApproval !== input.initialApproval ||
@@ -202,6 +224,7 @@ export class Conversations {
         throw new ChatError(409, '权限已变化，请刷新并核对后发送');
     }
     const { read: useFiles, write: editable } = workspacePermissions(input.permission);
+    if (input.frameReport && !useFiles) throw new ChatError(403, '帧时间报告需要项目文件读取权限');
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
     const contextStart = saved?.chat.contextStart ?? 0;
@@ -278,6 +301,36 @@ export class Conversations {
         confirm,
         (version, bytes) => this.store.capture(chatId, version, bytes),
       );
+      if (input.frameReport) {
+        const path = input.frameReport;
+        const { text, version } = files.read(path);
+        parseFrameReport(text);
+        turn.frameReport = { path, version, pluginVersion: '1.0.0' };
+        const ref = crypto.randomUUID();
+        workspace.frameReport = {
+          ref,
+          read: (requested, signal) => {
+            signal.throwIfAborted();
+            if (
+              requested !== ref ||
+              job.stopped ||
+              this.jobs.get(chatId) !== job ||
+              job.chat.projectId !== project.id
+            )
+              throw new ChatError(403, '报告授权已失效');
+            const current = this.store.findProject(project.id);
+            if (
+              !current ||
+              current.bindingVersion !== project.bindingVersion ||
+              !workspacePermissions(job.chat.permission ?? current.defaultPermission).read
+            )
+              throw new ChatError(403, '报告授权已失效');
+            const report = files.read(path);
+            if (report.version !== version) throw new ChatError(409, '报告版本已变化');
+            return parseFrameReport(report.text);
+          },
+        };
+      }
       const review = prepareReview(
         files,
         saved?.turns ?? [],
