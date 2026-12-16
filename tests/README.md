@@ -4,6 +4,10 @@
 
 [验收用例](../docs/modules/acceptance.md)是设计清单。提交时说明实际运行的检查，不将模拟结果当作真实厂商接入成功。真实服务测试应显式启用并使用获准的凭据。
 
+## 调试图表
+
+常规测试包含 `debug-chart.test.mjs` 的数值和字段边界。可选浏览器测试使用生产构建、临时项目与回环模拟服务。在已有 Playwright 和 Chromium 的环境中执行 `npm run build` 后运行 `node --test tests/debug-chart.browser.mjs`。外部 Playwright 可通过 `NODE_PATH` 指向其所在的 node_modules，使用已安装的 Edge 时设置 `CHORDWORK_BROWSER_CHANNEL=msedge`。测试显式模拟脚本下载失败和组件异常。
+
 ## 单 Agent 项目文件
 
 `chat-api.test.mjs` 的项目文件压缩用例、`files.test.mjs` 和 `workspace-review.test.mjs` 默认使用真实项目文件服务和 Pi，对前台 Shell 单独模拟。文件测试验证未提供 Shell 时的工具范围，取消审批测试提供一条可计数的命令，确保取消后执行次数为零。Windows 上设置 `CHORDWORK_TEST_MXC=1` 后这些用例改用实际的探测与执行器，要求 PowerShell 通过独立检查。Node 版本满足要求不能保证执行主机支持 MXC。

@@ -754,7 +754,11 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               choose(chat.id, chat.projectId);
             }}
             waiting={!!pendingCommand || !!c.running?.fileApproval}
-            close={() => setDebug(false)}
+            close={() => {
+              setDebug(false);
+              // The viewport can shrink while the modal is open.
+              if (innerWidth <= 760) setNav(false);
+            }}
           />
         </Suspense>
       )}
