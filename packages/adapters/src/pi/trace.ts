@@ -35,6 +35,13 @@ export class PiTrace {
       user: 0,
       assistant: 0,
       definitions: tools ? JSON.stringify(tools).length : 0,
+      // Read the final provider payload, keeping only names registered by the host.
+      toolNames: Array.isArray(tools)
+        ? tools.map((tool) => {
+            const name = tool?.function?.name;
+            return typeof name === 'string' && this.names.has(name) ? name : 'unknown';
+          })
+        : [],
       tools: [] as RequestTrace['tools'],
     };
     for (const m of messages) {
@@ -73,6 +80,7 @@ export class PiTrace {
     if (!allowed) {
       row.end = start;
       row.tools = [];
+      row.toolNames = [];
       row.system = row.user = row.assistant = row.definitions = 0;
     } else for (const { call } of row.tools) if (call !== null) this.sent.add(call);
     this.write(row);

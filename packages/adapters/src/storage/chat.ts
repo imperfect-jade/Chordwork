@@ -28,6 +28,10 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS web_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS web_grants(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL,binding INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS revoke_web AFTER UPDATE OF enabled ON web_settings WHEN NEW.enabled=0 BEGIN DELETE FROM web_grants; END;
+        INSERT OR IGNORE INTO web_settings VALUES(1,0);
         CREATE TABLE IF NOT EXISTS reviewer(id INTEGER PRIMARY KEY CHECK(id=1),key TEXT);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
@@ -37,7 +41,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TEMP TABLE file_captures(chat TEXT,version TEXT,content BLOB NOT NULL,PRIMARY KEY(chat,version)) WITHOUT ROWID;
         UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.compaction.state','failed') WHERE json_extract(data,'$.compaction.state')='started';
-        UPDATE turns SET data=json_remove(json_set(data,'$.status','interrupted'),'$.fileApproval') WHERE json_extract(data,'$.status')='running';
+        UPDATE turns SET data=json_remove(json_set(data,'$.status','interrupted'),'$.fileApproval','$.webApproval') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_set(data,'$.running',json('false')) WHERE json_extract(data,'$.running')=1;`);
       const interrupted = this.db
         .prepare(
@@ -327,6 +331,31 @@ export class ChatStore implements ConversationStore, ProjectStore {
       .map((r) => JSON.parse(String(r.data)));
   }
 
+  webEnabled() {
+    return !!this.db.prepare('SELECT enabled FROM web_settings WHERE id=1').get()?.enabled;
+  }
+  setWebEnabled(enabled: boolean) {
+    this.db.prepare('UPDATE web_settings SET enabled=? WHERE id=1').run(Number(enabled));
+  }
+  webSessions() {
+    return this.db
+      .prepare(
+        `SELECT g.chat FROM web_grants g JOIN chats c ON c.id=g.chat JOIN projects p ON p.id=g.project WHERE json_extract(c.data,'$.projectId')=p.id AND coalesce(json_extract(p.data,'$.bindingVersion'),0)=g.binding`,
+      )
+      .all()
+      .map((r) => String(r.chat));
+  }
+  hasWebGrant(chat: string, project: string, binding: number) {
+    return !!this.db
+      .prepare('SELECT 1 FROM web_grants WHERE chat=? AND project=? AND binding=?')
+      .get(chat, project, binding);
+  }
+  grantWeb(chat: string, project: string, binding: number) {
+    this.db.prepare('INSERT OR REPLACE INTO web_grants VALUES(?,?,?)').run(chat, project, binding);
+  }
+  revokeWeb(chat: string) {
+    this.db.prepare('DELETE FROM web_grants WHERE chat=?').run(chat);
+  }
   reviewer() {
     return this.db.prepare('SELECT key FROM reviewer WHERE id=1').get()?.key as string | undefined;
   }

@@ -11,7 +11,8 @@ type Props = {
   readable: boolean;
   ready: boolean;
   webAccess: boolean;
-  setWebAccess: (enabled: boolean) => void;
+  initialMcp: boolean;
+  grantedChat: string | undefined;
   selected: string | undefined;
   select: (entry: ResourceEntry | undefined) => void;
 };
@@ -283,7 +284,19 @@ function Catalog({
   );
 }
 
-function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
+function WebAccess({ client, project, webAccess, grantedChat }: Props) {
+  async function save(action: { enabled: boolean } | { revoke: string }) {
+    checking(true);
+    fail('');
+    setInfo('');
+    try {
+      await client.setWebAccess(action);
+    } catch (e) {
+      fail(explain(e));
+    } finally {
+      checking(false);
+    }
+  }
   const [info, setInfo] = useState('');
   const [error, fail] = useState('');
   const [busy, checking] = useState(false);
@@ -308,9 +321,9 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
         <strong>pi-web-access</strong>
         <small>第三方 · nicobailon · 0.48.0 · Node.js / stdio</small>
         <p>
-          搜索、网页读取、结果续读和来源核查。本轮可多次联网。搜索服务取决于本机配置，查询和网址可能发送给第三方。请勿提供敏感信息。
+          搜索、网页读取、结果续读和来源核查。全局启用后，新回合会向模型提供工具。联网按会话审批模式执行。搜索服务取决于本机配置，查询和网址可能发送给第三方。请勿提供敏感信息。
         </p>
-        {project?.sandboxRequired && <p>当前项目强制离线，无法启用。</p>}
+        {project?.sandboxRequired && <p>当前项目强制离线，不会注册网页工具。</p>}
         <div className="pluginFilters">
           <button type="button" className="outline" disabled={busy} onClick={() => void test()}>
             {busy ? '测试中…' : '测试连接'}
@@ -318,11 +331,21 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
           <button
             type="button"
             className="solid"
-            disabled={!ready || !!project?.sandboxRequired}
-            onClick={() => setWebAccess(!webAccess)}
+            disabled={busy}
+            onClick={() => void save({ enabled: !webAccess })}
           >
-            {webAccess ? '取消本轮联网' : '本轮允许联网'}
+            {webAccess ? '全局停用' : '全局启用'}
           </button>
+          {grantedChat && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() => void save({ revoke: grantedChat })}
+            >
+              撤销本会话联网授权
+            </button>
+          )}
         </div>
         {info && <small role="status">{info}</small>}
         {error && <small role="alert">{error}</small>}
@@ -334,7 +357,7 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
   );
 }
 export default function Plugins(props: Props) {
-  const [page, set] = useState<Page>('Chordwork 官方');
+  const [page, set] = useState<Page>(props.initialMcp ? 'MCP' : 'Chordwork 官方');
   return (
     <section className="pluginCenter" aria-label="插件管理">
       <div className="pluginHeader">

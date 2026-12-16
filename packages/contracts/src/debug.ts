@@ -26,6 +26,7 @@ const request = z.object({
   user: count,
   assistant: count,
   definitions: count,
+  toolNames: z.array(z.string().max(128)).optional(),
   tools: z.array(z.object({ call: id.nullable(), length: count, repeat: z.boolean().nullable() })),
 });
 const tool = z.object({

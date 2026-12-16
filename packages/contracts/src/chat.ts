@@ -38,6 +38,10 @@ const skillRef = z.object({
   name: z.string(),
   scope: z.enum(['user', 'project']),
 });
+export const webSettingSchema = z.union([
+  z.strictObject({ enabled: z.boolean() }),
+  z.strictObject({ revoke: id }),
+]);
 export const webCheckSchema = z.object({ version: z.string(), tools: z.array(z.string()) });
 export const mcpPreviewSchema = z.array(
   z.strictObject({
@@ -73,7 +77,6 @@ export const sendSchema = z.strictObject({
   approvalMode: approvalModeSchema.optional(),
   initialApproval: approvalModeSchema.optional(),
   confirmFull: z.literal(true).optional(),
-  webAccess: z.literal(true).optional(),
   skillId: fileVersion.optional(),
   frameReport: reportPath.optional(),
   maxRequests: maxRequests.optional(),
@@ -155,6 +158,9 @@ export const turnSchema = z.object({
   answer: z.string(),
   thinking: z.string().optional(),
   webAccess: z.literal(true).optional(),
+  webApproval: z
+    .object({ id, tool: z.string(), args: z.string(), session: z.boolean() })
+    .optional(),
   skill: skillRef.optional(),
   requests: count.optional(),
   frameReport: z
@@ -217,6 +223,8 @@ export const turnSchema = z.object({
 });
 export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
 export const indexSchema = z.object({
+  webEnabled: z.boolean().optional(),
+  webSessions: z.array(id).optional(),
   reviewer: key.optional(),
   chats: z.array(chatSchema),
   models: z.array(modelSchema),
@@ -224,6 +232,7 @@ export const indexSchema = z.object({
 export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('models') }),
+  z.object({ type: z.literal('mcp') }),
   z.object({ type: z.literal('projects') }),
   z.object({ type: z.literal('edit-undone'), chatId: id, turnId: id, path: z.string() }),
   z.object({ type: z.literal('files-recovered'), chatId: id }),

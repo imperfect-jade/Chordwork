@@ -95,9 +95,10 @@ export function ApprovalCard({
 }) {
   const [busy, setBusy] = useState(false);
   const preview = useRef<HTMLDialogElement>(null);
+  const web = turn.webApproval;
   const file = turn.fileApproval;
   const detail = file && fileApprovalDetail(file);
-  const id = file?.id ?? command?.id;
+  const id = web?.id ?? file?.id ?? command?.id;
   async function submit(allow: boolean) {
     if (busy || !online || !id) return;
     setBusy(true);
@@ -108,8 +109,26 @@ export function ApprovalCard({
     }
   }
   return (
-    <section className="commandApproval" aria-label={file ? '文件审批' : '命令审批'}>
-      {file && detail ? (
+    <section
+      className="commandApproval"
+      aria-label={web ? '联网审批' : file ? '文件审批' : '命令审批'}
+    >
+      {web ? (
+        <>
+          <strong role="status">允许 pi-web-access 联网吗？</strong>
+          <div className="approvalBody">
+            <p>{web.tool} · 查询和网址可能发送给第三方</p>
+            <pre className="commandSource" dir="ltr">
+              {web.args}
+            </pre>
+            <p className="commandWarning">
+              {web.session
+                ? '批准后，本会话后续网页搜索、读取和来源核查无需再次确认。可在 MCP 设置中撤销。'
+                : '本次批准仅用于以上操作。'}
+            </p>
+          </div>
+        </>
+      ) : file && detail ? (
         <>
           <strong role="status">{detail.title}</strong>
           <div className="approvalBody">
@@ -183,13 +202,15 @@ export function ApprovalCard({
           disabled={busy || !online}
           onClick={() => void submit(true)}
         >
-          {file?.git
-            ? gitLabel(file.git.edit.action)
-            : file
-              ? file.action === 'delete'
-                ? '确认删除'
-                : '确认替换'
-              : '批准一次'}
+          {web?.session
+            ? '允许本会话联网'
+            : file?.git
+              ? gitLabel(file.git.edit.action)
+              : file
+                ? file.action === 'delete'
+                  ? '确认删除'
+                  : '确认替换'
+                : '批准一次'}
         </button>
       </div>
     </section>

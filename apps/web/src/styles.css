@@ -344,6 +344,13 @@ h1 {
 ::placeholder {
   color: #93959f;
 }
+.mcpShortcut {
+  font-size: 12px;
+  white-space: nowrap;
+  flex: none;
+  padding: 5px 6px;
+  color: var(--muted);
+}
 .composeTools {
   gap: 4px;
   min-height: 32px;

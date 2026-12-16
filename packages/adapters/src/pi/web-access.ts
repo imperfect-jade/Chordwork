@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { ChatError } from '@chordwork/core';
+import { ChatError, type SessionOptions } from '@chordwork/core';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import {
   createMcpToolName,
@@ -60,16 +60,20 @@ export function webTools(
   client: Pick<McpClient, 'callTool'>,
   tools: Tool[],
   active: () => boolean,
+  grant: NonNullable<SessionOptions['webAccess']>,
 ): ToolDefinition[] {
   return tools.map((tool) => ({
     name: createMcpToolName('pi-web-access', tool.name),
+    executionMode: 'sequential',
     label: `pi-web-access / ${tool.name}`,
     description: tool.description || tool.name,
     parameters: normalizeMcpInputSchema(tool.inputSchema) as ToolDefinition['parameters'],
     async execute(_id, args, signal) {
       if (!signal || signal.aborted || !active()) throw new Error('网页授权已结束');
       const params = args as Record<string, unknown>;
-      await safeText(JSON.stringify(params));
+      signal = AbortSignal.any([signal, grant.signal]);
+      const argsText = await safeText(JSON.stringify(params));
+      await grant.authorize(tool.name, argsText, signal);
       signal.throwIfAborted();
       if (!active()) throw new Error('网页授权已结束');
       const result = await client.callTool(tool.name, params, { signal }).catch(() => {
@@ -87,12 +91,24 @@ export function webTools(
   }));
 }
 
-export async function openWebAccess(active: () => boolean) {
-  const web = await connect();
+export async function openWebAccess(
+  active: () => boolean,
+  grant: NonNullable<SessionOptions['webAccess']>,
+) {
+  const web = await connect(grant.signal);
+  const stop = () => void web.close().catch(() => {});
+  grant.signal.addEventListener('abort', stop, { once: true });
   try {
     if (!web.tools.length)
       throw new ChatError(409, 'pi-web-access 未启用任何工具，请检查 web-search.json');
-    return { tools: webTools(web.client, web.tools, active), close: web.close };
+    grant.signal.throwIfAborted();
+    return {
+      tools: webTools(web.client, web.tools, active, grant),
+      close: async () => {
+        grant.signal.removeEventListener('abort', stop);
+        await web.close();
+      },
+    };
   } catch (e) {
     await web.close();
     throw e;

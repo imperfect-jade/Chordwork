@@ -77,9 +77,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       ? (override ?? project.defaultPermission)
       : undefined;
   const scope = JSON.stringify([draftKey, projectId, project?.bindingVersion, permission]);
-  const [webScope, grantWeb] = useState<string>();
-  const webAccess = webScope === scope && !project?.sandboxRequired;
-  const setWebAccess = (enabled: boolean) => grantWeb(enabled ? scope : undefined);
   const [choice, chooseSkill] = useState<{ scope: string; entry: ResourceEntry }>();
   const skill = choice?.scope === scope ? choice.entry : undefined;
   const setSkill = (entry?: ResourceEntry) => chooseSkill(entry ? { scope, entry } : undefined);
@@ -302,7 +299,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         projectId,
         bindingVersion: project?.bindingVersion,
         input: draft,
-        webAccess: webAccess ? true : undefined,
         skillId: skill?.id,
         frameReport: frameReport.trim() || undefined,
         permission,
@@ -321,7 +317,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setDraft('');
       setReport(undefined);
       setSkill();
-      setWebAccess(false);
       setInitialPermission(undefined);
       setInitialShell('auto');
       setInitialApproval(undefined);
@@ -345,14 +340,15 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const decide = useCallback(
     async (chatId: string, turnId: string, id: string, allow: boolean) => {
       try {
-        if (running?.fileApproval?.id === id)
+        if (running?.webApproval?.id === id) await client.decideWeb({ chatId, turnId, id, allow });
+        else if (running?.fileApproval?.id === id)
           await client.decideFile({ chatId, turnId, id, allow });
         else await client.decideCommand({ chatId, turnId, id, allow });
       } catch (error) {
         setNotice(explain(error));
       }
     },
-    [client, running?.fileApproval?.id],
+    [client, running?.fileApproval?.id, running?.webApproval?.id],
   );
   return {
     id,
@@ -383,8 +379,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     frameReport,
     skill,
     setSkill,
-    webAccess,
-    setWebAccess,
     scope,
     setFrameReport,
     notice,

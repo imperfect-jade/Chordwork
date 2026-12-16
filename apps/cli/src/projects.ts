@@ -48,10 +48,7 @@ export function flags(args: string[], names: string[]) {
     const flag = args[i];
     if (!flag || !names.includes(flag) || options.has(flag)) throw new Error('参数无效或重复');
     const value =
-      flag === '--web-access' ||
-      flag === '--create' ||
-      flag === '--sandbox-required' ||
-      flag === '--confirm-full'
+      flag === '--create' || flag === '--sandbox-required' || flag === '--confirm-full'
         ? 'yes'
         : args[++i];
     if (!value || value.startsWith('--')) throw new Error(`请提供 ${flag} 的值`);

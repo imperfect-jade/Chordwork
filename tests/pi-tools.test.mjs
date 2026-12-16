@@ -519,6 +519,10 @@ test('T215 T216 T219 measure actual Pi requests without changing the exchange', 
     for (const [i, r] of requests.entries()) {
       const body = sample.requests[i].body;
       assert.equal(r.definitions, JSON.stringify(body.tools).length);
+      assert.deepEqual(
+        r.toolNames,
+        body.tools.map((t) => t.function.name),
+      );
       assert.equal(r.user, input.length);
       assert.deepEqual(
         r.tools.map((x) => x.length),

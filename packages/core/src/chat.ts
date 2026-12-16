@@ -16,6 +16,7 @@ import type {
   AgentSession,
   ContextCheckpoint,
   ContextTurn,
+  SessionOptions,
   ToolTrace,
   TraceSink,
 } from './runtime.js';
@@ -37,6 +38,11 @@ export interface SavedContext extends ContextCheckpoint {
 }
 
 export interface ConversationStore {
+  webEnabled(): boolean;
+  hasWebGrant(chat: string, project: string, binding: number): boolean;
+  grantWeb(chat: string, project: string, binding: number): void;
+  revokeWeb(chat: string): void;
+  setWebEnabled(enabled: boolean): void;
   traces?: { begin(turn: string): { write: TraceSink; finish(ended: number): void } | undefined };
   capture(chatId: string, version: string, bytes: Uint8Array): void;
   findProject(id: string): ProjectRecord | undefined;
@@ -57,7 +63,7 @@ type Open = (
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
     skillBody?: string | undefined;
-    webAccess?: true | undefined;
+    webAccess?: SessionOptions['webAccess'];
   },
 ) => Promise<AgentSession>;
 interface Reviewer {
@@ -92,6 +98,8 @@ interface Job {
   stopped?: 'cancelled' | 'timeout';
   done?: Promise<void>;
   commandActive?: boolean;
+  web?: AbortController;
+  webMode?: Turn['approvalMode'];
   trace?: TraceSink;
   activeTools?: Map<number, ToolTrace>;
   approval?: { id: string; resolve: (allow: boolean) => void };
@@ -163,7 +171,10 @@ export class Conversations {
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
   assigned(chatId: string, projectId: string) {
     const job = this.jobs.get(chatId);
-    if (job) job.chat.projectId = projectId;
+    if (job) {
+      job.web?.abort();
+      job.chat.projectId = projectId;
+    }
   }
 
   send(
@@ -179,7 +190,6 @@ export class Conversations {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
-        previous.webAccess !== input.webAccess ||
         previous.skill?.id !== input.skillId ||
         previous.frameReport?.path !== input.frameReport ||
         previous.maxRequests !== input.maxRequests ||
@@ -199,8 +209,7 @@ export class Conversations {
     const project = input.projectId ? this.store.findProject(input.projectId) : undefined;
     if (input.projectId && !project) throw new ChatError(404, '找不到项目');
     if (project) requireProjectBinding(project, input.bindingVersion);
-    if (input.webAccess && project?.sandboxRequired)
-      throw new ChatError(403, '此项目强制使用离线沙箱，不能启用网页访问');
+    const webAccess = this.store.webEnabled() && !project?.sandboxRequired;
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
@@ -277,7 +286,7 @@ export class Conversations {
       bindingVersion: project?.bindingVersion,
       omitted,
       input: input.input,
-      webAccess: input.webAccess,
+      webAccess: webAccess ? true : undefined,
       skill: skill ? { id: skill.id, name: skill.name, scope: skill.scope } : undefined,
       permission: input.permission,
       initialPermission: input.initialPermission,
@@ -291,6 +300,11 @@ export class Conversations {
       usage: null,
     };
     const job: Job = { chat, turn, budget: new RequestBudget(input.maxRequests ?? null) };
+    if (webAccess) {
+      job.web = new AbortController();
+      job.webMode = project && !chat.workflow ? effective : 'ask';
+      turn.requests = 0;
+    }
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
@@ -465,14 +479,65 @@ export class Conversations {
   }
 
   decideCommand(decision: CommandDecision) {
-    this.decide(decision, false);
+    this.decide(decision, 'command');
   }
 
   decideFile(decision: CommandDecision) {
-    this.decide(decision, true);
+    this.decide(decision, 'file');
   }
 
-  private decide({ chatId, turnId, id, allow }: CommandDecision, file: boolean) {
+  decideWeb(decision: CommandDecision) {
+    this.decide(decision, 'web');
+  }
+
+  changeWeb(action: { enabled: boolean } | { revoke: string }) {
+    if ('enabled' in action) this.store.setWebEnabled(action.enabled);
+    else this.store.revokeWeb(action.revoke);
+    for (const job of this.jobs.values()) {
+      if ('enabled' in action ? !action.enabled : action.revoke === job.chat.id) job.web?.abort();
+    }
+    this.emit({ type: 'mcp' });
+  }
+
+  private async authorizeWeb(job: Job, tool: string, args: string, signal: AbortSignal) {
+    const { chat, turn } = job;
+    const verify = () => {
+      signal.throwIfAborted();
+      const project = chat.projectId ? this.store.findProject(chat.projectId) : undefined;
+      if (
+        job.stopped ||
+        !this.store.webEnabled() ||
+        this.jobs.get(chat.id) !== job ||
+        job.web?.signal.aborted ||
+        (chat.projectId &&
+          (!project ||
+            project.sandboxRequired ||
+            (project.bindingVersion ?? 0) !== (turn.bindingVersion ?? 0)))
+      )
+        throw new ChatError(403, '网页访问授权已失效');
+    };
+    verify();
+    if (tool === 'get_search_content' || job.webMode === 'full') return;
+    const session = job.webMode === 'review' && !!chat.projectId;
+    const binding = turn.bindingVersion ?? 0;
+    if (session && chat.projectId && this.store.hasWebGrant(chat.id, chat.projectId, binding))
+      return;
+    if (job.approval || job.commandActive) throw new ChatError(409, '另一个操作正在审批');
+    const id = crypto.randomUUID();
+    turn.webApproval = { id, tool, args, session };
+    try {
+      if (!(await this.ask(job, id, signal))) throw new ChatError(403, '用户拒绝了网页联网');
+      verify();
+      if (session && chat.projectId) {
+        this.store.grantWeb(chat.id, chat.projectId, binding);
+        this.emit({ type: 'mcp' });
+      }
+    } finally {
+      delete turn.webApproval;
+      this.queuePublish(job);
+    }
+  }
+  private decide({ chatId, turnId, id, allow }: CommandDecision, kind: 'file' | 'command' | 'web') {
     const job = this.jobs.get(chatId);
     const pending = job?.approval;
     if (
@@ -480,7 +545,7 @@ export class Conversations {
       job.turn.id !== turnId ||
       pending?.id !== id ||
       job.stopped ||
-      !!job.turn.fileApproval !== file
+      (job.turn.webApproval ? 'web' : job.turn.fileApproval ? 'file' : 'command') !== kind
     )
       throw new ChatError(409, '审批已结束或失效');
     delete job.approval;
@@ -735,7 +800,12 @@ export class Conversations {
         sequence,
         checkpoint,
         skillBody,
-        webAccess: turn.webAccess,
+        webAccess: job.web
+          ? {
+              signal: job.web.signal,
+              authorize: (tool, args, signal) => this.authorizeWeb(job, tool, args, signal),
+            }
+          : undefined,
       });
       if (job.stopped) return;
       this.watch(job);
@@ -818,6 +888,7 @@ export class Conversations {
     job.stopped = reason;
     job.probe?.abort();
     job.reviewStop?.abort();
+    job.web?.abort();
     job.approval?.resolve(false);
     void job.session?.cancel();
   }

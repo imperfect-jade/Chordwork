@@ -141,6 +141,12 @@ export class ChatClient {
     return response;
   }
 
+  async setWebAccess(action: { enabled: boolean } | { revoke: string }) {
+    await this.request('resources/mcp/web-access/settings', action);
+  }
+  async decideWeb(decision: CommandDecision) {
+    await this.request('resources/mcp/web-access/decision', decision);
+  }
   async checkWebAccess(signal?: AbortSignal) {
     return webCheckSchema.parse(
       await (await this.request('resources/mcp/web-access/check', {}, signal)).json(),

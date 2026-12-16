@@ -46,11 +46,22 @@ async function setup(t, respond, sandboxRequired = false) {
     version: 0,
     maxRequests: 3,
     input: 'summarize',
-    webAccess: true,
   });
-  async function run(input) {
+  async function run(input, decide) {
+    const seen = new Set();
     for await (const event of cli.events(AbortSignal.timeout(90000))) {
       if (event.type === 'ready') await cli.send(input);
+      if (
+        event.type === 'turn' &&
+        event.turn.id === input.id &&
+        event.turn.webApproval &&
+        !seen.has(event.turn.webApproval.id)
+      ) {
+        const approval = event.turn.webApproval;
+        seen.add(approval.id);
+        if (!decide) assert.fail('unexpected web approval');
+        await decide({ chatId: input.chatId, turnId: input.id, id: approval.id }, approval);
+      }
       if (event.type === 'turn' && event.turn.id === input.id && event.turn.status !== 'running')
         return event.turn;
     }
@@ -61,12 +72,96 @@ async function setup(t, respond, sandboxRequired = false) {
 test('T288 web access is explicit, rejects offline projects and cannot be configured by message payload', async (t) => {
   const { cli, run, message, requests } = await setup(t, () => ({ parts: ['done'] }), true);
   const input = message();
-  await assert.rejects(cli.send(input), { status: 403 });
+  await cli.setWebAccess({ enabled: true });
   await assert.rejects(cli.send({ ...input, webAccess: { command: 'bad' } }), { status: 400 });
   const turn = await run({ ...input, webAccess: undefined });
   assert.equal(turn.status, 'completed');
   assert.doesNotMatch(JSON.stringify(requests[0].body), /pi_web_access/);
-  await assert.rejects(cli.send(input), { status: 409 });
+  assert.equal(turn.webAccess, undefined);
+});
+test('T288 global registration and per-call confirmation for standalone conversations', async (t) => {
+  useTestConfig(t);
+  const { cli, run, message, requests } = await setup(t, (_, i) =>
+    i <= 2 ? { tool: `${prefix}web_search`, args: { query: 'public' } } : { parts: ['done'] },
+  );
+  const { id, chatId, modelKey, input, version } = message();
+  assert.ok(!(await cli.index()).webEnabled);
+  await cli.setWebAccess({ enabled: true });
+  let count = 0;
+  const turn = await run({ id, chatId, modelKey, input, version }, async (d, a) => {
+    assert.equal(a.session, false);
+    assert.equal(a.tool, 'web_search');
+    assert.match(a.args, /public/);
+    await assert.rejects(cli.decideCommand({ ...d, allow: true }), { status: 409 });
+    await cli.decideWeb({ ...d, allow: false });
+    await assert.rejects(cli.decideWeb({ ...d, allow: true }), { status: 409 });
+    count++;
+  });
+  assert.equal(count, 2);
+  assert.equal(turn.status, 'completed', turn.error);
+  assert.equal(turn.webApproval, undefined);
+  assert.equal(turn.requests, 3);
+  assert.equal(requests[0].body.tools.filter((t) => t.function.name.startsWith(prefix)).length, 4);
+  assert.match(requests[1].body.messages.at(-1).content, /拒绝/);
+});
+test('T288 review delegates web escalation to user, scoped to one chat and revocable', async (t) => {
+  useTestConfig(t);
+  const { cli, run, message } = await setup(t, (_, i) =>
+    i % 2 ? { tool: `${prefix}fetch_content`, args: {} } : { parts: ['done'] },
+  );
+  await cli.setWebAccess({ enabled: true });
+  const first = { ...message(), approvalMode: 'review', initialApproval: 'review' };
+  const next = (version) => ({
+    ...message(),
+    chatId: first.chatId,
+    approvalMode: 'review',
+    version,
+  });
+  const approve = async (d, a) => {
+    assert.equal(a.session, true);
+    await cli.decideWeb({ ...d, allow: true });
+  };
+  assert.equal((await run(first, approve)).status, 'completed');
+  assert.deepEqual((await cli.index()).webSessions, [first.chatId]);
+  assert.equal((await run(next(1))).status, 'completed');
+  let asked = false;
+  await run({ ...first, id: crypto.randomUUID(), chatId: crypto.randomUUID() }, async (d) => {
+    asked = true;
+    await cli.decideWeb({ ...d, allow: false });
+  });
+  assert.ok(asked);
+  await cli.setWebAccess({ revoke: first.chatId });
+  assert.deepEqual((await cli.index()).webSessions, []);
+  await run(next(2), approve);
+  assert.deepEqual((await cli.index()).webSessions, [first.chatId]);
+  await cli.setWebAccess({ enabled: false });
+  assert.deepEqual((await cli.index()).webSessions, []);
+});
+test('T288 full access permits web tools, disabling rejects pending web approvals', async (t) => {
+  useTestConfig(t);
+  const { cli, run, message, requests } = await setup(t, (_, i) =>
+    i % 2 ? { tool: `${prefix}fetch_content`, args: {} } : { parts: ['done'] },
+  );
+  await cli.setWebAccess({ enabled: true });
+  const first = {
+    ...message(),
+    permission: 'workspace-write',
+    initialPermission: 'workspace-write',
+    initialApproval: 'full',
+    confirmFull: true,
+    approvalMode: 'full',
+  };
+  const full = await run(first);
+  assert.equal(full.status, 'completed', full.error);
+  assert.equal(requests.length, 2);
+  let pending;
+  await run(message(), async (d) => {
+    pending = d;
+    await cli.setWebAccess({ enabled: false });
+  });
+  assert.ok(pending);
+  await assert.rejects(cli.decideWeb({ ...pending, allow: true }), { status: 409 });
+  assert.equal((await cli.index()).webEnabled, false);
 });
 test('T288 Pi MCP tools preserve schemas, truncation, cancellation and sensitive data checks', async () => {
   const { webTools } = await import('../packages/adapters/dist/pi/web-access.js');
@@ -87,6 +182,7 @@ test('T288 Pi MCP tools preserve schemas, truncation, cancellation and sensitive
       },
     ],
     () => true,
+    { signal: new AbortController().signal, authorize: async () => {} },
   );
   const [search] = tools;
   assert.equal(search.name, `${prefix}web_search`);
@@ -100,13 +196,14 @@ test('T288 Pi MCP tools preserve schemas, truncation, cancellation and sensitive
   const [pending] = webTools(
     {
       callTool: async (_name, _args, { signal }) => {
-        assert.equal(signal, abort.signal);
+        assert.equal(signal.aborted, false);
         abort.abort();
         return { content: [{ type: 'text', text: 'late' }] };
       },
     },
     [{ name: 'fetch_content', inputSchema: { type: 'object' } }],
     () => true,
+    { signal: new AbortController().signal, authorize: async () => {} },
   );
   await assert.rejects(pending.execute('id', {}, abort.signal), { name: 'AbortError' });
   assert.equal(calls, 1);
@@ -167,7 +264,13 @@ test('T288 real Node.js MCP handshake, fetch and pagination with a mock model', 
     'web_search',
   ]);
   const input = message();
-  const turn = await run(input);
+  await cli.setWebAccess({ enabled: true });
+  let approvals = 0;
+  const turn = await run(input, async (decision) => {
+    approvals++;
+    await cli.decideWeb({ ...decision, allow: true });
+  });
+  assert.equal(approvals, 1);
   assert.equal(turn.status, 'completed', turn.error);
   assert.equal(turn.webAccess, true);
   assert.deepEqual(
@@ -181,7 +284,14 @@ test('T288 real Node.js MCP handshake, fetch and pagination with a mock model', 
   assert.match(requests[2].body.messages.at(-1).content, /example\.com/i);
   const { rows } = await cli.debugPage({ chatId: input.chatId, turnId: input.id });
   assert.equal(rows.filter((r) => r.kind === 'tool' && r.name.startsWith(prefix)).length, 2);
+  for (const row of rows.filter((r) => r.kind === 'request')) {
+    assert.deepEqual(
+      row.toolNames,
+      requests[row.id - 1].body.tools.map((t) => t.function.name),
+    );
+  }
   assert.doesNotMatch(JSON.stringify(rows), /iana\.org/);
-  await run({ ...message(), chatId: input.chatId, version: 1, webAccess: undefined });
+  await cli.setWebAccess({ enabled: false });
+  await run({ ...message(), chatId: input.chatId, version: 1 });
   assert.doesNotMatch(JSON.stringify(requests[3].body), /pi_web_access/);
 });

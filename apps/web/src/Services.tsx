@@ -31,7 +31,7 @@ type Props = {
   models: ModelInfo[];
   selected: ModelInfo | undefined;
   locked: boolean;
-  initial: 'pick' | 'api';
+  initial: 'pick' | 'api' | 'plugins';
   terminal: React.ReactNode;
   plugins: React.ReactNode;
   close: () => void;

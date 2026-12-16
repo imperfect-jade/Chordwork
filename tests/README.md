@@ -10,7 +10,7 @@
 
 ## 网页 MCP
 
-`web-access.test.mjs` 默认离线验证显式授权、强制离线、取消和 Pi 截断。默认还会用临时 Pi 配置启动本机 Node.js MCP，验证握手和工具选择。构建应用后，单独设置 `CHORDWORK_TEST_WEB_MCP=1` 运行 `node --test tests/web-access.test.mjs`，用本机 MCP 和真实 IANA 网页验证握手、连续两次工具调用、调试明细与下一轮停用。模型由回环服务模拟，外部网页变更会影响断言。
+`web-access.test.mjs` 默认离线验证全局开关、三种审批模式、会话授权与撤销、强制离线、取消和 Pi 截断。默认还会用临时 Pi 配置启动本机 Node.js MCP，验证握手和工具选择。构建应用后，单独设置 `CHORDWORK_TEST_WEB_MCP=1` 运行 `node --test tests/web-access.test.mjs`，用本机 MCP 和真实 IANA 网页验证握手、连续两次工具调用、调试工具表和全局停用。模型由回环服务模拟，外部网页变更会影响断言。
 
 ## 调试图表
 

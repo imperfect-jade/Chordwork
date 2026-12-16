@@ -105,7 +105,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [action, setAction] = useState<ProjectAction>();
   const { project } = c;
   const discussion = c.chat?.workflow;
-  const [settings, setSettings] = useState<'pick' | 'api'>();
+  const [settings, setSettings] = useState<'pick' | 'api' | 'plugins'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
   const [details, setDetails] = useState<boolean | SelectedChange | GitView>(false);
@@ -432,6 +432,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
         <div className="column controls">
           {!pendingCommand &&
             !c.running?.fileApproval &&
+            !c.running?.webApproval &&
             latestTurn &&
             !!latestTurn.changes?.length &&
             project &&
@@ -453,9 +454,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
-          {c.running && (pendingCommand || c.running.fileApproval) ? (
+          {c.running && (pendingCommand || c.running.fileApproval || c.running.webApproval) ? (
             <ApprovalCard
-              key={c.running.fileApproval?.id ?? pendingCommand?.id}
+              key={c.running.webApproval?.id ?? c.running.fileApproval?.id ?? pendingCommand?.id}
               command={pendingCommand}
               turn={c.running}
               online={c.online}
@@ -495,18 +496,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   <strong className="fullAccessNotice" role="alert">
                     {fullWarning}
                   </strong>
-                )}
-                {c.webAccess && (
-                  <button
-                    type="button"
-                    className="reportChip"
-                    disabled={c.sending}
-                    onClick={() => c.setWebAccess(false)}
-                    title="移除本轮网页访问"
-                  >
-                    <span>网页访问 · MCP</span>
-                    <X />
-                  </button>
                 )}
                 {c.skill && (
                   <button
@@ -590,6 +579,15 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   >
                     <Plus />
                   </button>
+                  <button
+                    type="button"
+                    className="mcpShortcut"
+                    title="管理 MCP 和测试连接"
+                    aria-label="管理 MCP"
+                    onClick={() => setSettings('plugins')}
+                  >
+                    MCP · {project?.sandboxRequired ? '离线' : c.index.webEnabled ? '开' : '关'}
+                  </button>
                   <div
                     id="composeActions"
                     className="composeActions"
@@ -606,22 +604,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       onClick={() => setPicker(pickSkill ? undefined : 'menu')}
                     >
                       选择 Skill
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={c.webAccess}
-                      disabled={!inputReady || !!c.running || project?.sandboxRequired}
-                      onClick={() => {
-                        c.setWebAccess(!c.webAccess);
-                        actions.current?.hidePopover();
-                        editor.current?.focus();
-                      }}
-                    >
-                      {project?.sandboxRequired
-                        ? '离线项目 · 网页访问不可用'
-                        : c.webAccess
-                          ? '移除网页访问'
-                          : '本轮允许联网 · pi-web-access'}
                     </button>
                     {pickSkill && inputReady && !c.running && (
                       <SkillPicker
@@ -878,7 +860,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               setDebug(false);
               choose(chat.id, chat.projectId);
             }}
-            waiting={!!pendingCommand || !!c.running?.fileApproval}
+            waiting={!!pendingCommand || !!c.running?.fileApproval || !!c.running?.webApproval}
             close={() => {
               setDebug(false);
               // The viewport can shrink while the modal is open.
@@ -899,13 +881,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   project={project}
                   readable={!!c.permission && c.permission !== 'none'}
                   ready={inputReady && !c.running}
-                  webAccess={c.webAccess}
-                  setWebAccess={(enabled) => {
-                    c.setWebAccess(enabled);
-                    setSettings(undefined);
-                    if (innerWidth <= 760) setNav(false);
-                    requestAnimationFrame(() => editor.current?.focus());
-                  }}
+                  initialMcp={settings === 'plugins'}
+                  webAccess={!!c.index.webEnabled}
+                  grantedChat={c.index.webSessions?.includes(c.id) ? c.id : undefined}
                   selected={c.skill?.id}
                   select={(entry) => {
                     c.setSkill(entry);

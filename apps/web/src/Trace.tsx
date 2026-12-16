@@ -217,6 +217,14 @@ function RequestDetail({
       <p>
         工具结果 {numberText(carried(r))} · 工具定义 JSON {numberText(r.definitions)}
       </p>
+      <h4>本次请求的工具表</h4>
+      <p style={{ overflowWrap: 'anywhere' }}>
+        {r.toolNames === undefined
+          ? '旧记录未保存工具名'
+          : r.toolNames.length
+            ? r.toolNames.join(' · ')
+            : '未发送工具定义'}
+      </p>
       {!!r.tools.length && (
         <>
           <h4>

@@ -9,7 +9,7 @@ import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
-  status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access]
+  status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
   projects permission <项目 ID> none|read-only|workspace-write
@@ -26,8 +26,9 @@ const usage = `Chordwork
   services test <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
+  web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--approval ask|review|full] [--confirm-full] [--requests 上限] [--frame-report 项目内JSON路径] [--skill 资源ID] [--web-access]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--approval ask|review|full] [--confirm-full] [--requests 上限] [--frame-report 项目内JSON路径] [--skill 资源ID]
 ${fileUsage}
 ${gitUsage}
   chat [对话 ID]   交互对话
@@ -61,12 +62,14 @@ async function main() {
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
     (command === 'reviewer' && args.length === 2) ||
     (['shell', 'permission'].includes(command) && args.length === 3) ||
-    (['command', 'file-decision'].includes(command) &&
+    (['command', 'file-decision', 'web-decision'].includes(command) &&
       args.length === 5 &&
       ['allow', 'deny'].includes(rest[1] ?? '')) ||
     command === 'files' ||
     command === 'git' ||
-    (['resources', 'mcp'].includes(command) && args.length <= 2) ||
+    (command === 'mcp' && id === 'revoke'
+      ? args.length === 3
+      : ['resources', 'mcp'].includes(command) && args.length <= 2) ||
     command === 'services' ||
     command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
@@ -95,6 +98,17 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'mcp' && id && ['status', 'on', 'off', 'revoke'].includes(id)) {
+    if (id === 'revoke' && input) await client.setWebAccess({ revoke: input });
+    else if (id === 'on' || id === 'off') await client.setWebAccess({ enabled: id === 'on' });
+    const { webEnabled, webSessions } = await client.index();
+    console.log(
+      json
+        ? JSON.stringify({ webEnabled, webSessions })
+        : `网页 MCP · ${webEnabled ? '全局启用' : '已关闭'} · 已授权会话 ${webSessions?.length ?? 0}`,
+    );
+    return;
+  }
   if (command === 'mcp' && id === '--check-web-access') {
     const info = await client.checkWebAccess();
     console.log(
@@ -133,10 +147,11 @@ async function main() {
     );
     return;
   }
-  if (['command', 'file-decision'].includes(command) && id && input && rest[0]) {
+  if (['command', 'file-decision', 'web-decision'].includes(command) && id && input && rest[0]) {
     const allow = rest[1] === 'allow';
     const decision = { chatId: id, turnId: input, id: rest[0], allow };
-    if (command === 'file-decision') await client.decideFile(decision);
+    if (command === 'web-decision') await client.decideWeb(decision);
+    else if (command === 'file-decision') await client.decideFile(decision);
     else await client.decideCommand(decision);
     console.log(json ? JSON.stringify({ ok: true }) : allow ? '已批准本次执行' : '已拒绝本次执行');
     return;
@@ -211,7 +226,6 @@ async function main() {
       '--requests',
       '--frame-report',
       '--skill',
-      '--web-access',
       '--shell',
       '--approval',
       '--confirm-full',
@@ -222,7 +236,6 @@ async function main() {
       requests: options.get('--requests'),
       frameReport: options.get('--frame-report'),
       skillId: options.get('--skill'),
-      webAccess: options.has('--web-access') ? true : undefined,
       initialShell: options.get('--shell'),
       initialApproval: options.get('--approval'),
       confirmFull: options.has('--confirm-full'),

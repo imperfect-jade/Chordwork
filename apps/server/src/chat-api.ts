@@ -54,6 +54,7 @@ import {
   serviceActionSchema,
   shellChangeSchema,
   transferSchema,
+  webSettingSchema,
 } from '@chordwork/contracts';
 import { ChatError, Conversations, Projects, requireProjectBinding } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
@@ -142,7 +143,7 @@ export class ChatApi {
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: task ? task.budget : 1,
+          maxRequests: task ? task.budget : continuity.webAccess ? null : 1,
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
@@ -236,6 +237,14 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/resources/mcp/web-access/settings') {
+        this.engine.changeWeb(parse(webSettingSchema, await body(req)));
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/resources/mcp/web-access/decision') {
+        this.engine.decideWeb(parse(commandDecisionSchema, await body(req)));
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/resources/mcp/web-access/check') {
         parse(resourceQuerySchema, await body(req));
         const controller = new AbortController();
@@ -521,6 +530,8 @@ export class ChatApi {
       if (path === '/v1/conversations')
         return reply(res, {
           chats: this.store.list(),
+          webEnabled: this.store.webEnabled(),
+          webSessions: this.store.webSessions(),
           reviewer: this.store.reviewer(),
           models: this.services.available(),
         });

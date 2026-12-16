@@ -21,7 +21,12 @@ export interface ContextTurn {
 export interface SessionOptions {
   instructions: string;
   skillBody?: string | undefined;
-  webAccess?: true | undefined;
+  webAccess?:
+    | {
+        signal: AbortSignal;
+        authorize: (tool: string, args: string, signal: AbortSignal) => Promise<void>;
+      }
+    | undefined;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
   history?: readonly ContextTurn[];

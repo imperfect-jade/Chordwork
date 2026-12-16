@@ -76,7 +76,7 @@ Windows 前台命令可在 MXC 中使用服务端的 Node.js、配套 npm 和 Gi
 
 ## 网页访问（可选）
 
-`pi-web-access` 随工程依赖安装。测试连接和启用时由 Node.js 直接启动，继承本地服务的系统权限和环境变量。启动本地服务后在「设置 → 插件 → MCP」测试连接并选择「本轮允许联网」。也可运行 `npm run cli -- mcp --check-web-access`，给 `send` 附加 `--web-access`。搜索和网址会发往外部服务。详见[网页访问 MCP](docs/modules/plugin-center.md#网页访问-mcp)。
+`pi-web-access` 随工程依赖安装。测试连接和启用时由 Node.js 直接启动，继承本地服务的系统权限和环境变量。在输入框旁点「MCP」或打开「设置 → 插件 → MCP」，测试连接并选择「全局启用」。CLI 使用 `npm run cli -- mcp --check-web-access` 测试，`npm run cli -- mcp on` 启用。新回合自动注册，实际联网按会话审批。搜索和网址会发往外部服务。详见[网页访问 MCP](docs/modules/plugin-center.md#网页访问-mcp)。
 
 ## 试运行 Pi
 

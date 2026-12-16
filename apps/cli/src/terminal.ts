@@ -49,6 +49,14 @@ function contextStatus(turn: Turn) {
   return lines;
 }
 
+function webApprovalSummary(turn: Turn) {
+  const web = turn.webApproval;
+  return web
+    ? clean(
+        `网页联网审批 · ${web.tool} · ${web.session ? '允许后本会话可联网' : '仅限本次'}\n${web.args}\n在另一个终端运行 npm run cli -- web-decision ${turn.chatId} ${turn.id} ${web.id} allow 或 deny`,
+      )
+    : '';
+}
 function fileApprovalSummary(turn: Turn) {
   const file = turn.fileApproval;
   if (!file) return '';
@@ -95,6 +103,7 @@ export function printHistory(data: History) {
     console.log(clean(`Pi  ${turn.answer}`));
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
+    if (turn.webApproval) console.log(webApprovalSummary(turn));
     if (turn.fileApproval) console.log(fileApprovalSummary(turn));
     for (const command of turn.commands ?? []) {
       console.log(clean(commandSummary(command, data.chat.id, turn.id)));
@@ -135,7 +144,6 @@ export async function exchange(
     requests?: string | undefined;
     frameReport?: string | undefined;
     skillId?: string | undefined;
-    webAccess?: true | undefined;
     shownMode?: string | undefined;
     shownBinding?: number | undefined;
     initialShell?: string | undefined;
@@ -224,7 +232,6 @@ export async function exchange(
     initialPermission,
     frameReport: options.frameReport,
     skillId: options.skillId,
-    webAccess: options.webAccess,
     maxRequests: requests ? Number(requests) : undefined,
     version: chat?.version ?? 0,
   };
@@ -260,6 +267,7 @@ export async function exchange(
         thinking &&
         (turn.answer !== printed ||
           turn.status !== 'running' ||
+          turn.webApproval ||
           turn.fileApproval ||
           turn.commands?.at(-1)?.state === 'waiting')
       ) {
@@ -269,6 +277,10 @@ export async function exchange(
       if (turn.shellNotice && !notified) {
         console.error(clean(turn.shellNotice));
         notified = true;
+      }
+      if (turn.webApproval && turn.webApproval.id !== lastApproval) {
+        console.error(webApprovalSummary(turn));
+        lastApproval = turn.webApproval.id;
       }
       if (turn.fileApproval && turn.fileApproval.id !== lastApproval) {
         console.error(fileApprovalSummary(turn));

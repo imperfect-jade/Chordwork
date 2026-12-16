@@ -25,7 +25,11 @@ test('Plugin settings, MCP preview and single-turn Skill selection', async (t) =
     join(dir, 'SKILL.md'),
     '---\nname: sample\ndescription: Example\n---\npicker-marker',
   );
-  const mock = await modelServer(() => ({ parts: ['done'] }));
+  const mock = await modelServer((_, i) =>
+    i === 3
+      ? { tool: 'mcp__pi_web_access__web_search', args: { query: 'public-docs' } }
+      : { parts: ['done'] },
+  );
   const api = projectApi(':memory:');
   const server = createLocalServer(api);
   t.after(async () => {
@@ -96,10 +100,18 @@ test('Plugin settings, MCP preview and single-turn Skill selection', async (t) =
   assert.equal((await cli.debugSettings()).enabled, !enabled);
   await trace.setChecked(enabled);
   await button('MCP').click();
-  await button('本轮允许联网').click();
-  await page.getByTitle('移除本轮网页访问').click();
-  await settings();
-  await button('MCP').click();
+  await button('全局启用').click();
+  await button('全局停用').waitFor();
+  assert.equal((await cli.index()).webEnabled, true);
+  await page
+    .getByRole('dialog', { name: '设置' })
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await button('管理 MCP').click();
+  await button('测试连接').click();
+  await center.getByText(/握手成功.*fetch_content/).waitFor();
+  await button('全局停用').click();
+  await button('全局启用').waitFor();
   await center.getByText('未发现 MCP 服务声明').waitFor();
   writeFileSync(
     join(root, '.pi', 'mcp.json'),
@@ -148,4 +160,20 @@ test('Plugin settings, MCP preview and single-turn Skill selection', async (t) =
   await chip.waitFor({ state: 'detached' });
   await done();
   assert.match(JSON.stringify(mock.requests[1].body), /picker-marker/);
+  await button('管理 MCP').click();
+  await button('全局启用').click();
+  await button('全局停用').waitFor();
+  await page
+    .getByRole('dialog', { name: '设置' })
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await input.fill('lookup');
+  await input.press('Enter');
+  await page
+    .getByText(/public-docs/)
+    .first()
+    .waitFor();
+  await button('拒绝').click();
+  await done();
+  assert.match(mock.requests[3].body.messages.at(-1).content, /拒绝/);
 });

@@ -9,7 +9,7 @@ interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'wo
     sequence: number;
     checkpoint: SessionOptions['checkpoint'];
     skillBody?: string | undefined;
-    webAccess?: true | undefined;
+    webAccess?: SessionOptions['webAccess'];
   };
 }
 
