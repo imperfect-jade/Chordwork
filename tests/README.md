@@ -8,6 +8,10 @@
 
 `pi-discovery.test.mjs` 使用临时个人目录、两个项目和模拟模型，覆盖 T286、T287 的目录发现、项目隔离和单轮 Skill 选择部分。构建后可按下节的浏览器环境运行 `node --test tests/pi-resources.browser.mjs`，验证设置中的插件开关、MCP 配置刷新、第三方筛选、窄屏选用、输入框菜单、移除、`$` 筛选、键盘选择与发送。
 
+## 网页 MCP
+
+`web-access.test.mjs` 默认离线验证显式授权、强制离线、取消和 Pi 截断。构建应用和 `npm run mcp:build` 后，单独设置 `CHORDWORK_TEST_WEB_MCP=1` 运行 `node --test tests/web-access.test.mjs`，用真实 Docker、MCP 和 IANA 网页验证握手、连续两次工具调用、调试明细与下一轮停用。模型由回环服务模拟，外部网页变更会影响断言。
+
 ## 调试图表
 
 常规测试包含 `debug-chart.test.mjs` 的数值和字段边界。可选浏览器测试使用生产构建、临时项目与回环模拟服务。在已有 Playwright 和 Chromium 的环境中执行 `npm run build` 后运行 `node --test tests/debug-chart.browser.mjs`。外部 Playwright 可通过 `NODE_PATH` 指向其所在的 node_modules，使用已安装的 Edge 时设置 `CHORDWORK_BROWSER_CHANNEL=msedge`。测试显式模拟脚本下载失败和组件异常。

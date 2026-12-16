@@ -10,6 +10,8 @@ type Props = {
   project: Project | undefined;
   readable: boolean;
   ready: boolean;
+  webAccess: boolean;
+  setWebAccess: (enabled: boolean) => void;
   selected: string | undefined;
   select: (entry: ResourceEntry | undefined) => void;
 };
@@ -216,7 +218,7 @@ function Catalog({
       </div>
       <p>
         {mcp
-          ? '仅预览 mcp.json 声明。连接管理尚未开放，不会启动进程或连接远程服务。'
+          ? '以下为外部 mcp.json 的只读预览，浏览时不会连接。'
           : '本地 Pi 资源，发布者未验证。仅选中的 Skill 正文会发送给模型，限当前一轮。'}
       </p>
       {busy && <p role="status">正在读取…</p>}
@@ -281,6 +283,58 @@ function Catalog({
   );
 }
 
+function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
+  const [info, setInfo] = useState('');
+  const [error, fail] = useState('');
+  const [busy, checking] = useState(false);
+  const [lifetime] = useState(() => new AbortController());
+  useEffect(() => () => lifetime.abort(), [lifetime]);
+  async function test() {
+    checking(true);
+    fail('');
+    setInfo('');
+    try {
+      const data = await client.checkWebAccess(lifetime.signal);
+      setInfo(`握手成功 · ${data.version} · 已断开 · ${data.tools.join('、')}`);
+    } catch (e) {
+      if (!lifetime.signal.aborted) fail(explain(e));
+    } finally {
+      checking(false);
+    }
+  }
+  return (
+    <div className="pluginRow webAccess">
+      <div>
+        <strong>pi-web-access</strong>
+        <small>第三方 · nicobailon · 0.48.0 · Docker / stdio</small>
+        <p>
+          搜索、网页读取、结果续读和来源核查。本轮可多次联网。搜索默认使用
+          Exa，查询和网址可能发送给第三方。请勿提供敏感信息。
+        </p>
+        {project?.sandboxRequired && <p>当前项目强制离线，无法启用。</p>}
+        <div className="pluginFilters">
+          <button type="button" className="outline" disabled={busy} onClick={() => void test()}>
+            {busy ? '测试中…' : '测试连接'}
+          </button>
+          <button
+            type="button"
+            className="solid"
+            disabled={!ready || !!project?.sandboxRequired}
+            onClick={() => setWebAccess(!webAccess)}
+          >
+            {webAccess ? '取消本轮联网' : '本轮允许联网'}
+          </button>
+        </div>
+        {info && <small role="status">{info}</small>}
+        {error && <small role="alert">{error}</small>}
+        <small>
+          需本机 Docker Linux 引擎。首次使用在仓库根目录运行 <code>npm run mcp:build</code>
+          。测试只在断网容器中检查工具。
+        </small>
+      </div>
+    </div>
+  );
+}
 export default function Plugins(props: Props) {
   const [page, set] = useState<Page>('Chordwork 官方');
   return (
@@ -303,6 +357,7 @@ export default function Plugins(props: Props) {
           </button>
         ))}
       </div>
+      {page === 'MCP' && <WebAccess {...props} />}
       {page === 'Chordwork 官方' ? (
         <Official {...props} />
       ) : (

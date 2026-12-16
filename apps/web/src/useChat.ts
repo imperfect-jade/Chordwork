@@ -77,6 +77,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       ? (override ?? project.defaultPermission)
       : undefined;
   const scope = JSON.stringify([draftKey, projectId, project?.bindingVersion, permission]);
+  const [webScope, grantWeb] = useState<string>();
+  const webAccess = webScope === scope && !project?.sandboxRequired;
+  const setWebAccess = (enabled: boolean) => grantWeb(enabled ? scope : undefined);
   const [choice, chooseSkill] = useState<{ scope: string; entry: ResourceEntry }>();
   const skill = choice?.scope === scope ? choice.entry : undefined;
   const setSkill = (entry?: ResourceEntry) => chooseSkill(entry ? { scope, entry } : undefined);
@@ -299,6 +302,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         projectId,
         bindingVersion: project?.bindingVersion,
         input: draft,
+        webAccess: webAccess ? true : undefined,
         skillId: skill?.id,
         frameReport: frameReport.trim() || undefined,
         permission,
@@ -317,6 +321,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setDraft('');
       setReport(undefined);
       setSkill();
+      setWebAccess(false);
       setInitialPermission(undefined);
       setInitialShell('auto');
       setInitialApproval(undefined);
@@ -378,6 +383,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     frameReport,
     skill,
     setSkill,
+    webAccess,
+    setWebAccess,
     scope,
     setFrameReport,
     notice,

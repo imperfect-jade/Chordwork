@@ -80,6 +80,11 @@ const Message = memo(function Message({
   return (
     <article id={`turn-${turn.id}`}>
       <div className="user">
+        {turn.webAccess && (
+          <div>
+            <small>MCP · pi-web-access</small>
+          </div>
+        )}
         {turn.skill && (
           <div>
             <small>Skill · {turn.skill.name}</small>

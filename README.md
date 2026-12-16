@@ -74,6 +74,10 @@ Windows 前台命令可在 MXC 中使用服务端的 Node.js、配套 npm 和 Gi
 | `npm test` | 构建并在临时回环端口运行集成测试 |
 | `npm run check` | 执行 lint、构建和自动化测试，与 CI 保持一致 |
 
+## 网页访问（可选）
+
+需要 Docker Linux 引擎。首次在仓库根目录运行 `npm run mcp:build`，启动本地服务后在「设置 → 插件 → MCP」测试连接并选择「本轮允许联网」。也可运行 `npm run cli -- mcp --check-web-access`，给 `send` 附加 `--web-access`。搜索和网址会发往外部服务。详见[网页访问 MCP](docs/modules/plugin-center.md#网页访问-mcp)。
+
 ## 试运行 Pi
 
 在根目录执行 `npm run pi:demo`。无需启动服务器或配置密钥。演示使用真实 Pi 会话、脚本化的本机模型响应和内存文件副本。可以看到文件清单、读取、修改和验证四步。演示会核对返回给模型的证据，确认新存档默认音量为 60%，旧存档仍为 35%。这次演示验证工具调用链，模型自主决策能力需要单独实测。

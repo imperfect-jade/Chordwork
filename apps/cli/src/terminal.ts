@@ -36,6 +36,7 @@ export function clean(text: string) {
 
 function contextStatus(turn: Turn) {
   const lines: string[] = [];
+  if (turn.webAccess) lines.push('MCP · pi-web-access');
   if (turn.skill) lines.push(clean(`Skill · ${turn.skill.name}`));
   if (turn.frameReport) lines.push(clean(`本轮启用帧时间分析 · ${turn.frameReport.path}`));
   if (turn.requests !== undefined)
@@ -134,6 +135,7 @@ export async function exchange(
     requests?: string | undefined;
     frameReport?: string | undefined;
     skillId?: string | undefined;
+    webAccess?: true | undefined;
     shownMode?: string | undefined;
     shownBinding?: number | undefined;
     initialShell?: string | undefined;
@@ -222,6 +224,7 @@ export async function exchange(
     initialPermission,
     frameReport: options.frameReport,
     skillId: options.skillId,
+    webAccess: options.webAccess,
     maxRequests: requests ? Number(requests) : undefined,
     version: chat?.version ?? 0,
   };

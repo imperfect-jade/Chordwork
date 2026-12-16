@@ -57,6 +57,7 @@ type Open = (
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
     skillBody?: string | undefined;
+    webAccess?: true | undefined;
   },
 ) => Promise<AgentSession>;
 interface Reviewer {
@@ -178,6 +179,7 @@ export class Conversations {
       if (
         previous.chatId !== chatId ||
         previous.input !== input.input ||
+        previous.webAccess !== input.webAccess ||
         previous.skill?.id !== input.skillId ||
         previous.frameReport?.path !== input.frameReport ||
         previous.maxRequests !== input.maxRequests ||
@@ -197,6 +199,8 @@ export class Conversations {
     const project = input.projectId ? this.store.findProject(input.projectId) : undefined;
     if (input.projectId && !project) throw new ChatError(404, '找不到项目');
     if (project) requireProjectBinding(project, input.bindingVersion);
+    if (input.webAccess && project?.sandboxRequired)
+      throw new ChatError(403, '此项目强制使用离线沙箱，不能启用网页访问');
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
@@ -273,6 +277,7 @@ export class Conversations {
       bindingVersion: project?.bindingVersion,
       omitted,
       input: input.input,
+      webAccess: input.webAccess,
       skill: skill ? { id: skill.id, name: skill.name, scope: skill.scope } : undefined,
       permission: input.permission,
       initialPermission: input.initialPermission,
@@ -730,6 +735,7 @@ export class Conversations {
         sequence,
         checkpoint,
         skillBody,
+        webAccess: turn.webAccess,
       });
       if (job.stopped) return;
       this.watch(job);
@@ -780,9 +786,9 @@ export class Conversations {
       if (result.status === 'completed') turn.answer = result.text;
 
       if (result.status === 'failed') turn.error = reasons[result.reason];
-    } catch {
+    } catch (error) {
       turn.status = 'failed';
-      turn.error = reasons.provider;
+      turn.error = turn.webAccess && error instanceof ChatError ? error.message : reasons.provider;
     } finally {
       clearTimeout(job.idle);
       clearTimeout(job.flush);

@@ -96,6 +96,10 @@ test('Plugin settings, MCP preview and single-turn Skill selection', async (t) =
   assert.equal((await cli.debugSettings()).enabled, !enabled);
   await trace.setChecked(enabled);
   await button('MCP').click();
+  await button('本轮允许联网').click();
+  await page.getByTitle('移除本轮网页访问').click();
+  await settings();
+  await button('MCP').click();
   await center.getByText('未发现 MCP 服务声明').waitFor();
   writeFileSync(
     join(root, '.pi', 'mcp.json'),

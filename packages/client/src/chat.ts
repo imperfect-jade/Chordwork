@@ -51,6 +51,7 @@ import {
   textFileSchema,
   tokenSchema,
   turnSchema,
+  webCheckSchema,
 } from '@chordwork/contracts';
 
 export type {
@@ -140,6 +141,11 @@ export class ChatClient {
     return response;
   }
 
+  async checkWebAccess(signal?: AbortSignal) {
+    return webCheckSchema.parse(
+      await (await this.request('resources/mcp/web-access/check', {}, signal)).json(),
+    );
+  }
   async mcpPreview(project?: { id: string; bindingVersion: number }, signal?: AbortSignal) {
     return mcpPreviewSchema.parse(
       await (

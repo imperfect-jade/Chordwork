@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
+  checkWebAccess,
   discoverPiResources,
   editGitIndex,
   inspectHost,
@@ -235,6 +236,12 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/resources/mcp/web-access/check') {
+        parse(resourceQuerySchema, await body(req));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        return reply(res, await checkWebAccess(controller.signal));
+      }
       if (path === '/v1/resources' || path === '/v1/resources/mcp') {
         const input = parse(resourceQuerySchema, await body(req));
         if (path === '/v1/resources/mcp')

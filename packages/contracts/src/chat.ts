@@ -38,6 +38,7 @@ const skillRef = z.object({
   name: z.string(),
   scope: z.enum(['user', 'project']),
 });
+export const webCheckSchema = z.object({ version: z.string(), tools: z.array(z.string()) });
 export const mcpPreviewSchema = z.array(
   z.strictObject({
     scope: z.enum(['user', 'project']),
@@ -72,6 +73,7 @@ export const sendSchema = z.strictObject({
   approvalMode: approvalModeSchema.optional(),
   initialApproval: approvalModeSchema.optional(),
   confirmFull: z.literal(true).optional(),
+  webAccess: z.literal(true).optional(),
   skillId: fileVersion.optional(),
   frameReport: reportPath.optional(),
   maxRequests: maxRequests.optional(),
@@ -152,6 +154,7 @@ export const turnSchema = z.object({
   input: z.string(),
   answer: z.string(),
   thinking: z.string().optional(),
+  webAccess: z.literal(true).optional(),
   skill: skillRef.optional(),
   requests: count.optional(),
   frameReport: z

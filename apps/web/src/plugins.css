@@ -101,6 +101,9 @@
 .pluginCenter [role="alert"] {
   color: #b04845;
 }
+.pluginCenter .webAccess .pluginFilters {
+  margin: 12px 0;
+}
 @media (max-width: 720px) {
   .pluginCenter {
     padding: 16px;

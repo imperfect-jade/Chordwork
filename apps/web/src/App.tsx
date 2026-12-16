@@ -496,6 +496,18 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     {fullWarning}
                   </strong>
                 )}
+                {c.webAccess && (
+                  <button
+                    type="button"
+                    className="reportChip"
+                    disabled={c.sending}
+                    onClick={() => c.setWebAccess(false)}
+                    title="移除本轮网页访问"
+                  >
+                    <span>网页访问 · MCP</span>
+                    <X />
+                  </button>
+                )}
                 {c.skill && (
                   <button
                     type="button"
@@ -594,6 +606,22 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       onClick={() => setPicker(pickSkill ? undefined : 'menu')}
                     >
                       选择 Skill
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={c.webAccess}
+                      disabled={!inputReady || !!c.running || project?.sandboxRequired}
+                      onClick={() => {
+                        c.setWebAccess(!c.webAccess);
+                        actions.current?.hidePopover();
+                        editor.current?.focus();
+                      }}
+                    >
+                      {project?.sandboxRequired
+                        ? '离线项目 · 网页访问不可用'
+                        : c.webAccess
+                          ? '移除网页访问'
+                          : '本轮允许联网 · pi-web-access'}
                     </button>
                     {pickSkill && inputReady && !c.running && (
                       <SkillPicker
@@ -871,6 +899,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   project={project}
                   readable={!!c.permission && c.permission !== 'none'}
                   ready={inputReady && !c.running}
+                  webAccess={c.webAccess}
+                  setWebAccess={(enabled) => {
+                    c.setWebAccess(enabled);
+                    setSettings(undefined);
+                    if (innerWidth <= 760) setNav(false);
+                    requestAnimationFrame(() => editor.current?.focus());
+                  }}
                   selected={c.skill?.id}
                   select={(entry) => {
                     c.setSkill(entry);

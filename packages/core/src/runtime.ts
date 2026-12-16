@@ -21,6 +21,7 @@ export interface ContextTurn {
 export interface SessionOptions {
   instructions: string;
   skillBody?: string | undefined;
+  webAccess?: true | undefined;
   /** Rebuild from host-filtered context after a restart or change of permissions. */
   context?: string;
   history?: readonly ContextTurn[];
