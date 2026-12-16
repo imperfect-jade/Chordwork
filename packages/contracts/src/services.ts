@@ -12,7 +12,9 @@ const models = z
   .min(1)
   .max(100)
   .refine((items) => new Set(items).size === items.length);
+const protocol = z.enum(['chat-completions', 'responses', 'anthropic', 'gemini']).optional();
 const fields = {
+  protocol,
   label: name,
   baseUrl: address,
   models,
@@ -38,6 +40,7 @@ export const serviceActionSchema = profileRef.extend({
   action: z.enum(['enable', 'disable', 'remove']),
 });
 export const catalogSchema = z.strictObject({
+  protocol,
   baseUrl: address,
   apiKey: saveServiceSchema.shape.apiKey.unwrap(),
 });

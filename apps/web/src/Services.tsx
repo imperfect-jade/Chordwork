@@ -19,6 +19,7 @@ import {
   billing,
   type Preset,
   ProviderPicker,
+  protocols,
   refOf,
   ServiceForm,
   sources,
@@ -181,7 +182,8 @@ function Details({
           {sources[s.source]}
         </span>
         <span>
-          <small>接口协议</small>Chat Completions
+          <small>接口协议</small>
+          {protocols[s.protocol ?? 'chat-completions']}
         </span>
       </div>
       {editable && (
@@ -591,7 +593,7 @@ export default function Services({
                 <div className="emptyServices">
                   <Cloud />
                   <h2>{busy ? '正在读取…' : '添加第一个 API 服务'}</h2>
-                  <p>使用同一份密钥管理多个模型，支持 Chat Completions 接口。</p>
+                  <p>使用同一份密钥管理多个模型，可选择原生协议或兼容接口。</p>
                   <button type="button" className="solid" onClick={() => form()}>
                     添加服务
                   </button>

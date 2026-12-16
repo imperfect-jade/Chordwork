@@ -19,7 +19,9 @@ import { ChatError } from '@chordwork/core';
 import { listRemoteModels, testConnection } from './test-connection.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 32);
-const reference = (s: ServiceRecord) => hash(JSON.stringify([s.id, s.baseUrl]));
+const protocolKey = (s: Pick<ServiceRecord, 'protocol'>) =>
+  s.protocol && s.protocol !== 'chat-completions' ? [s.protocol] : [];
+const reference = (s: ServiceRecord) => hash(JSON.stringify([s.id, ...protocolKey(s), s.baseUrl]));
 const editable = (s: ServiceRecord) => s.source === 'session' || s.source === 'keyring';
 
 function normalize(value: string) {
@@ -53,7 +55,7 @@ function modelInfo(s: ServiceRecord, name: string): ModelInfo {
     s.source === 'demo'
       ? 'chordwork:local-demo'
       : editable(s)
-        ? JSON.stringify([s.id, s.baseUrl, name])
+        ? JSON.stringify([s.id, ...protocolKey(s), s.baseUrl, name])
         : JSON.stringify([s.baseUrl, name]);
   return {
     key: hash(identity),
@@ -67,6 +69,7 @@ function modelInfo(s: ServiceRecord, name: string): ModelInfo {
 function connection(s: ServiceRecord, model: string, key: string): PiConnection {
   return {
     baseUrl: s.baseUrl,
+    protocol: s.protocol,
     apiKey: key,
     model,
     contextWindow: s.contextWindow,
@@ -189,15 +192,26 @@ export class Services {
     const { label, billing, models, maxTokens, contextWindow, tokenField, remember } = input;
     const baseUrl = normalize(input.baseUrl);
     if (maxTokens >= contextWindow) throw new ChatError(400, '输出上限必须小于上下文窗口');
+    if (
+      input.protocol === 'gemini' &&
+      models.some((id) => !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(id))
+    )
+      throw new ChatError(400, '请填写不带 models/ 前缀的 Gemini 模型 ID');
     const secret =
-      input.apiKey ?? (old && old.baseUrl === baseUrl ? this.keys.get(old.id) : undefined);
-    if (!secret) throw new ChatError(400, '需要输入 API 密钥。变更接口地址时不能沿用原密钥');
+      input.apiKey ??
+      (old &&
+      old.baseUrl === baseUrl &&
+      (old.protocol ?? 'chat-completions') === (input.protocol ?? 'chat-completions')
+        ? this.keys.get(old.id)
+        : undefined);
+    if (!secret) throw new ChatError(400, '需要输入 API 密钥。变更协议或接口地址时不能沿用原密钥');
     if (secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))
       throw new ChatError(400, '请勿在服务名称、接口地址或模型 ID 中填写密钥');
     const next: ServiceRecord = {
       id: old?.id ?? randomUUID(),
       revision: (old?.revision ?? 0) + 1,
       label,
+      protocol: input.protocol,
       baseUrl,
       billing,
       models,
@@ -222,14 +236,14 @@ export class Services {
     );
   }
 
-  async catalog(input: { baseUrl: string; apiKey: string }) {
-    return listRemoteModels(normalize(input.baseUrl), input.apiKey);
+  async catalog(input: { protocol?: ServiceRecord['protocol']; baseUrl: string; apiKey: string }) {
+    return listRemoteModels(normalize(input.baseUrl), input.apiKey, input.protocol);
   }
   async discover(input: Pick<ServiceRecord, 'id' | 'revision'>) {
     const s = this.current(input);
     const secret = this.keys.get(s.id);
     if (!s.enabled || !secret || !editable(s)) throw new ChatError(409, '服务未启用或凭据不可用');
-    const ids = await listRemoteModels(s.baseUrl, secret);
+    const ids = await listRemoteModels(s.baseUrl, secret, s.protocol);
     this.current(input);
     return ids;
   }

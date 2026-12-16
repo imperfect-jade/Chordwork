@@ -250,3 +250,111 @@ test('T91 only explicit inspection runs fixed commands and reports no private lo
   assert.equal(calls.length, 5);
   assert.doesNotMatch(JSON.stringify(result), /private-account/);
 });
+
+for (const protocol of ['responses', 'anthropic', 'gemini']) {
+  test('Pi native streaming and catalog ' + protocol, async (t) => {
+    const seen = [];
+    const output = {
+      type: 'message',
+      id: 'msg_1',
+      role: 'assistant',
+      status: 'completed',
+      content: [],
+    };
+    const delta = 'CHORDWORK_OK';
+    const usage = { input_tokens: 3, output_tokens: 1, total_tokens: 4 };
+    const events = {
+      responses: [
+        { type: 'response.created', response: { id: 'resp_1' } },
+        { type: 'response.output_item.added', item: output },
+        { type: 'response.content_part.added', part: { type: 'output_text', text: '' } },
+        { type: 'response.output_text.delta', delta },
+        {
+          type: 'response.output_item.done',
+          item: { ...output, content: [{ type: 'output_text', text: delta }] },
+        },
+        { type: 'response.completed', response: { id: 'resp_1', status: 'completed', usage } },
+      ],
+      anthropic: [
+        {
+          type: 'message_start',
+          message: { id: 'msg_1', role: 'assistant', type: 'message', usage, content: [] },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: delta } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage },
+        { type: 'message_stop' },
+      ],
+      gemini: [
+        {
+          candidates: [
+            { content: { role: 'model', parts: [{ text: delta }] }, finishReason: 'STOP' },
+          ],
+          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, totalTokenCount: 4 },
+        },
+      ],
+    };
+    const server = createServer((req, res) => {
+      seen.push([
+        req.url,
+        req.headers.authorization,
+        req.headers['x-api-key'],
+        req.headers['x-goog-api-key'],
+      ]);
+      if (req.method === 'GET')
+        return res.end(
+          JSON.stringify({ models: [{ name: 'models/alpha' }], data: [{ id: 'alpha' }] }),
+        );
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (const event of events[protocol])
+        res.write(
+          (event.type ? 'event: ' + event.type + '\n' : '') +
+            'data: ' +
+            JSON.stringify(event) +
+            '\n\n',
+        );
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const app = await serve();
+    t.after(async () => {
+      server.close();
+      server.closeAllConnections();
+      await app.close();
+    });
+    const { client } = app;
+    const data = { ...profile('http://127.0.0.1:' + server.address().port), protocol };
+    const [s] = await client.saveService(data);
+    assert.equal(s.protocol, protocol);
+    await assert.rejects(
+      client.saveService({
+        ...data,
+        previous: ref(s),
+        protocol: 'chat-completions',
+        apiKey: undefined,
+      }),
+      { status: 400 },
+    );
+    assert.deepEqual(await client.discover(ref(s)), ['alpha']);
+    const report = await client.testService({ ...ref(s), model: 'alpha', confirm: true });
+    const auth = [
+      protocol === 'responses' ? 'Bearer ' + data.apiKey : undefined,
+      protocol === 'anthropic' ? data.apiKey : undefined,
+      protocol === 'gemini' ? data.apiKey : undefined,
+    ];
+    assert.deepEqual(seen, [
+      [protocol === 'anthropic' ? '/v1/models' : '/models', ...auth],
+      [
+        {
+          responses: '/responses',
+          anthropic: '/v1/messages?beta=true',
+          gemini: '/models/alpha:streamGenerateContent?alt=sse',
+        }[protocol],
+        ...auth,
+      ],
+    ]);
+    assert.equal(report.ok, true, report.detail);
+  });
+}

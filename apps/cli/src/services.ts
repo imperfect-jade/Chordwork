@@ -16,7 +16,9 @@ function showServices(list: ServiceView[]) {
   for (const s of list) {
     const state = !s.enabled ? '已停用' : s.hasKey ? '已配置' : '缺少密钥';
     console.log(
-      clean(`  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.billing} · ${s.baseUrl}`),
+      clean(
+        `  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.billing} · ${s.protocol ?? 'chat-completions'} · ${s.baseUrl}`,
+      ),
     );
     for (const model of s.models) {
       const report = s.checks.find((c) => c.model === model);

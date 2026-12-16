@@ -11,8 +11,8 @@ const presets = [
   ['智谱', 'https://open.bigmodel.cn/api/paas/v4', '国内服务'],
   ['月之暗面', 'https://api.moonshot.cn/v1', '国内服务'],
   ['OpenAI', 'https://api.openai.com/v1', '国际服务'],
-  ['Claude', 'https://api.anthropic.com/v1', '国际服务'],
-  ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', '国际服务'],
+  ['Claude', 'https://api.anthropic.com', '国际服务'],
+  ['Gemini', 'https://generativelanguage.googleapis.com/v1beta', '国际服务'],
   ['OpenRouter', 'https://openrouter.ai/api/v1', '国际服务'],
   ['自定义中转', '', '自定义与本地'],
   ['Ollama', 'http://127.0.0.1:11434/v1', '自定义与本地'],
@@ -24,7 +24,7 @@ export type Preset = (typeof presets)[number];
 export function ProviderPicker({ choose }: { choose: (preset: Preset) => void }) {
   return (
     <section className="providerPicker">
-      <p>选择 Chat Completions 兼容服务。同一服务商可添加多个账户。</p>
+      <p>选择服务商后可调整接口协议。同一服务商可添加多个账户。</p>
       {Array.from(new Set(presets.map((p) => p[2]))).map((group) => (
         <div key={group}>
           <h3>{group}</h3>
@@ -49,6 +49,12 @@ export function ProviderPicker({ choose }: { choose: (preset: Preset) => void })
   );
 }
 
+export const protocols = {
+  'chat-completions': 'Chat Completions',
+  responses: 'OpenAI Responses',
+  anthropic: 'Anthropic Messages',
+  gemini: 'Gemini GenerateContent',
+};
 export const billing = { metered: '按量 API', plan: '专用套餐 Key', local: '本地服务' };
 export const sources = {
   session: '仅本次启动',
@@ -80,6 +86,16 @@ export function ServiceForm({
   useEffect(() => {
     if (focusModels) modelField.current?.focus();
   }, [focusModels]);
+  const [protocol, setProtocol] = useState<keyof typeof protocols>(
+    original?.protocol ??
+      (preset?.[0] === 'OpenAI'
+        ? 'responses'
+        : preset?.[0] === 'Claude'
+          ? 'anthropic'
+          : preset?.[0] === 'Gemini'
+            ? 'gemini'
+            : 'chat-completions'),
+  );
   const [base, setBase] = useState(original?.baseUrl ?? preset?.[1] ?? '');
   const [label, setLabel] = useState(original?.label ?? (preset?.[1] ? preset[0] : ''));
   const [secret, setSecret] = useState('');
@@ -96,7 +112,10 @@ export function ServiceForm({
     original?.billing ?? (local ? 'local' : 'metered'),
   );
   const [visible, setVisible] = useState(false);
-  const keep = original?.hasKey && base.trim() === original.baseUrl;
+  const keep =
+    original?.hasKey &&
+    (original.protocol ?? 'chat-completions') === protocol &&
+    base.trim() === original.baseUrl;
   const models = Array.from(
     new Set(
       names
@@ -124,7 +143,7 @@ export function ServiceForm({
       const result =
         keep && !secret && original
           ? await client.discover(refOf(original))
-          : await client.catalog({ baseUrl: base, apiKey: secret });
+          : await client.catalog({ protocol, baseUrl: base, apiKey: secret });
       setCatalog(result);
       if (!result.length) setError('没有读取到候选模型，请手动填写模型 ID');
     } catch (e) {
@@ -148,6 +167,7 @@ export function ServiceForm({
       const result = await client.saveService({
         ...(original ? { previous: refOf(original) } : {}),
         label,
+        protocol,
         baseUrl: base,
         models,
         ...(secret.trim() ? { apiKey: secret } : {}),
@@ -155,7 +175,7 @@ export function ServiceForm({
         billing: data.get('billing') as SaveService['billing'],
         contextWindow: Number(data.get('contextWindow')),
         maxTokens: Number(data.get('maxTokens')),
-        tokenField,
+        tokenField: protocol === 'chat-completions' ? tokenField : 'auto',
       });
       saved(result, original?.id ?? result.at(-1)?.id ?? '');
     } catch (e) {
@@ -174,6 +194,36 @@ export function ServiceForm({
     >
       <fieldset disabled={busy}>
         <h3>连接信息</h3>
+        <label>
+          接口协议
+          <select
+            value={protocol}
+            onChange={(e) => {
+              setProtocol(e.target.value as keyof typeof protocols);
+              setSecret('');
+              setVisible(false);
+              setCatalog([]);
+              setField('auto');
+              setError('');
+            }}
+          >
+            {Object.entries(protocols).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <small>
+            {
+              {
+                anthropic: '根地址不含 /v1，自动追加 /v1/messages。',
+                responses: '根地址通常包含 /v1，自动追加 /responses。',
+                gemini: '根地址通常包含 /v1beta，模型 ID 不含 models/。',
+                'chat-completions': '自动追加 /chat/completions。',
+              }[protocol]
+            }
+          </small>
+        </label>
         <div className="fieldGrid">
           <label>
             计费来源
@@ -319,7 +369,7 @@ export function ServiceForm({
         <small>
           {original && !original.enabled && !secret
             ? '启用服务后才能用已保存的密钥读取列表。'
-            : '读取列表会向上方地址发送带密钥的 GET /models 请求。保存不会调用模型。'}
+            : '读取列表会向上方地址发送带密钥的模型列表请求。保存不会调用模型。'}
         </small>
         <details>
           <summary>高级参数</summary>
@@ -327,6 +377,7 @@ export function ServiceForm({
             <label>
               输出参数
               <select
+                disabled={protocol !== 'chat-completions'}
                 name="tokenField"
                 value={tokenField}
                 onChange={(e) => setField(e.target.value as SaveService['tokenField'])}
@@ -362,7 +413,9 @@ export function ServiceForm({
         </details>
       </fieldset>
       {original && (
-        <p className="hint">更新将清除旧测试结果。更换地址或移除模型后，关联的旧对话仅可查看。</p>
+        <p className="hint">
+          更新将清除旧测试结果。更换协议、地址或移除模型后，关联的旧对话仅可查看。
+        </p>
       )}
       {error && (
         <p role="alert" className="error">

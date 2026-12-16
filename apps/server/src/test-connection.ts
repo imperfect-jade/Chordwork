@@ -3,10 +3,19 @@ import { type CheckReport, discoveredSchema } from '@chordwork/contracts';
 import { ChatError } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 
-export async function listRemoteModels(baseUrl: string, secret: string) {
+export async function listRemoteModels(
+  baseUrl: string,
+  secret: string,
+  protocol?: PiConnection['protocol'],
+) {
   try {
-    const response = await fetch(`${baseUrl}/models`, {
-      headers: { Authorization: `Bearer ${secret}` },
+    const response = await fetch(`${baseUrl}${protocol === 'anthropic' ? '/v1' : ''}/models`, {
+      headers:
+        protocol === 'anthropic'
+          ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' }
+          : protocol === 'gemini'
+            ? { 'x-goog-api-key': secret }
+            : { Authorization: `Bearer ${secret}` },
       signal: AbortSignal.timeout(9000),
       redirect: 'error',
     });
@@ -22,14 +31,14 @@ export async function listRemoteModels(baseUrl: string, secret: string) {
       buffers.push(chunk);
     }
     const payload: unknown = JSON.parse(Buffer.concat(buffers).toString());
-    if (
-      !payload ||
-      typeof payload !== 'object' ||
-      !('data' in payload) ||
-      !Array.isArray(payload.data)
-    )
-      throw new Error();
-    const ids = discoveredSchema.parse(payload.data.map((m) => m?.id));
+    const data =
+      protocol === 'gemini'
+        ? (payload as { models?: unknown }).models
+        : (payload as { data?: unknown }).data;
+    if (!Array.isArray(data)) throw new Error();
+    const ids = discoveredSchema.parse(
+      data.map((m) => (protocol === 'gemini' ? m?.name?.replace(/^models\//, '') : m?.id)),
+    );
     return [...new Set(ids.filter((id) => !id.includes(secret)))].sort();
   } catch (error) {
     if (error instanceof ChatError) throw error;

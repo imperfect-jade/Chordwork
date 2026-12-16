@@ -6,7 +6,7 @@
 
 ## 已实现的 API 服务管理
 
-每个服务可以填写多个模型 ID。服务、接口地址和模型 ID 共同决定对话绑定。同一个模型可以分别配置在个人与团队账户下。变更接口地址必须重新填写密钥。移除服务、模型或更换地址后，历史仍可阅读，不能自动转移给其他连接。停用只阻止后续请求，进行中的请求继续使用原配置。配置版本冲突返回 409。
+每个服务可以填写多个模型 ID。服务、协议、接口地址和模型 ID 共同决定对话绑定。同一个模型可以分别配置在个人与团队账户下。变更协议或接口地址必须重新填写密钥。移除服务、模型或更换地址后，历史仍可阅读，不能自动转移给其他连接。停用只阻止后续请求，进行中的请求继续使用原配置。配置版本冲突返回 409。
 
 配置和检查摘要保存在本机 SQLite。默认密钥只保留在服务内存，重启后编辑原配置补充密钥。勾选记住密钥后使用[系统凭据库](https://github.com/Brooooooklyn/keyring-node)，Linux 指定 Secret Service。凭据库不可用时不自动把密钥写入文件。启动环境、旧版临时接口和演示服务由各自来源管理。
 
@@ -22,14 +22,14 @@
 
 ### 浏览器接入与排查
 
-在「设置 → 模型服务 → 新增服务」从国内服务、国际服务、自定义与本地三组卡片中选择连接。列表按服务名、根地址和模型 ID 搜索。点击「管理模型」直接进入模型编辑区。模型清单可搜索、多选或添加全部匹配项，合并时去重，不覆盖手动填写的 ID，每个连接最多 100 个。切换地址会清空新输入的密钥与候选清单。不同账户建议分别命名。当前 Pi 使用 Bearer 认证和流式 Chat Completions。预设仅填入地址、名称与输出字段，真实账户的授权、模型 ID 和兼容性均需实测。
+在「设置 → 模型服务 → 新增服务」从国内服务、国际服务、自定义与本地三组卡片中选择连接。列表按服务名、根地址和模型 ID 搜索。点击「管理模型」直接进入模型编辑区。模型清单可搜索、多选或添加全部匹配项，合并时去重，不覆盖手动填写的 ID，每个连接最多 100 个。切换协议或地址会清空新输入的密钥与候选清单。不同账户建议分别命名。连接的 protocol 可选 chat-completions（旧配置默认）、responses、anthropic 和 gemini。Pi 原生流式请求分别使用 /chat/completions、/responses、/v1/messages 和 /models/{id}:streamGenerateContent。前两种使用 Bearer，后两种使用 x-api-key 和 x-goog-api-key。Anthropic 通过 /v1/models 读取列表，Gemini 自动移除 models/ 前缀。列表只展示首次响应，可手填其他模型。预设填入协议、地址、名称与输出字段，真实账户的授权、模型 ID 和兼容性均需实测。
 
 | 服务商文档 | 表单根地址 |
 | --- | --- |
 | [DeepSeek](https://api-docs.deepseek.com/) | `https://api.deepseek.com` |
-| [OpenAI](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` |
-| [Claude 兼容接口](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` |
-| [Gemini 兼容接口](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| [OpenAI](https://platform.openai.com/docs/api-reference/responses/create) | `https://api.openai.com/v1` |
+| [Claude Messages](https://platform.claude.com/docs/en/api/messages/create) | `https://api.anthropic.com` |
+| [Gemini](https://ai.google.dev/api/generate-content) | `https://generativelanguage.googleapis.com/v1beta` |
 | [百炼 · Qwen](https://help.aliyun.com/zh/model-studio/base-url) | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`，新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
 | [火山方舟 · Seed](https://docs.volcengine.com/docs/82379/1494384?lang=en) | 北京 `https://ark.cn-beijing.volces.com/api/v3` |
 | 智谱、月之暗面 | `https://open.bigmodel.cn/api/paas/v4`、`https://api.moonshot.cn/v1` |

@@ -1,9 +1,17 @@
 import type { RequestTrace } from '@chordwork/core';
-import { type FetchFunction, InMemoryCredentialStore } from '@earendil-works/pi-ai';
+import {
+  type FetchFunction,
+  InMemoryCredentialStore,
+  type SimpleStreamOptions,
+} from '@earendil-works/pi-ai';
+import { streamSimple as anthropic } from '@earendil-works/pi-ai/api/anthropic-messages';
+import { streamSimple as gemini } from '@earendil-works/pi-ai/api/google-generative-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { PiTrace } from './trace.js';
 export interface PiConnection {
+  protocol?: import('@chordwork/contracts').SaveService['protocol'];
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -28,6 +36,8 @@ export function validate(connection: PiConnection) {
     throw new Error('Expected an HTTPS or loopback API endpoint without credentials or query');
   }
   if (!apiKey.trim() || !model.trim()) throw new Error('Explicit model and API key required');
+  if (connection.protocol === 'gemini' && !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(model))
+    throw new Error('Invalid Gemini model ID');
   const limits = [contextWindow, maxTokens];
   if (compaction) limits.push(compaction.reserveTokens, compaction.keepRecentTokens);
   if (
@@ -43,9 +53,22 @@ export function validate(connection: PiConnection) {
 // Pi normalizes an omitted cache counter to zero. Keep track of whether it was actually reported.
 function reportsCache(data: unknown): boolean | undefined {
   if (!data || typeof data !== 'object') return;
-  const chunk = data as { usage?: unknown; choices?: { usage?: unknown }[] };
-  const usage = (chunk.usage ?? chunk.choices?.[0]?.usage) as
+  const chunk = data as {
+    response?: { usage?: unknown };
+    message?: { usage?: unknown };
+    usageMetadata?: unknown;
+    usage?: unknown;
+    choices?: { usage?: unknown }[];
+  };
+  const usage = (chunk.usage ??
+    chunk.response?.usage ??
+    chunk.message?.usage ??
+    chunk.usageMetadata ??
+    chunk.choices?.[0]?.usage) as
     | {
+        cache_read_input_tokens?: unknown;
+        cachedContentTokenCount?: unknown;
+        input_tokens_details?: { cached_tokens?: unknown };
         prompt_tokens_details?: { cached_tokens?: unknown } | null;
         prompt_cache_hit_tokens?: unknown;
         cached_tokens?: unknown;
@@ -53,6 +76,9 @@ function reportsCache(data: unknown): boolean | undefined {
     | undefined;
   if (!usage) return;
   const read =
+    usage.cache_read_input_tokens ??
+    usage.cachedContentTokenCount ??
+    usage.input_tokens_details?.cached_tokens ??
     usage.prompt_tokens_details?.cached_tokens ??
     usage.prompt_cache_hit_tokens ??
     usage.cached_tokens;
@@ -75,6 +101,15 @@ export async function connect(
   reportCache?: (usage: { input: number; read: number }) => void,
 ) {
   const { baseUrl, model: id, contextWindow, maxTokens, apiKey } = config;
+  const protocol = config.protocol ?? 'chat-completions';
+  const [api, path] = (
+    {
+      'chat-completions': ['openai-completions', '/chat/completions'],
+      responses: ['openai-responses', '/responses'],
+      anthropic: ['anthropic-messages', '/v1/messages?beta=true'],
+      gemini: ['google-generative-ai', `/models/${id}:streamGenerateContent?alt=sse`],
+    } as const
+  )[protocol];
   const provider = 'chordwork';
   const modelRuntime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
@@ -88,7 +123,7 @@ export async function connect(
     (grant: () => boolean): FetchFunction =>
     async (input, init) => {
       const request = new Request(input, init);
-      if (request.method !== 'POST' || request.url !== `${baseUrl}/chat/completions`) {
+      if (request.method !== 'POST' || request.url !== `${baseUrl}${path}`) {
         throw new Error('Unexpected model endpoint');
       }
       request.signal.throwIfAborted();
@@ -98,7 +133,17 @@ export async function connect(
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          Authorization: `Bearer ${apiKey}`,
+          ...(protocol === 'anthropic'
+            ? {
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01',
+                ...(request.headers.has('anthropic-beta')
+                  ? { 'anthropic-beta': request.headers.get('anthropic-beta') ?? '' }
+                  : {}),
+              }
+            : protocol === 'gemini'
+              ? { 'x-goog-api-key': apiKey }
+              : { Authorization: `Bearer ${apiKey}` }),
         },
       });
       config.onResponseStatus?.(response.status);
@@ -106,7 +151,7 @@ export async function connect(
     };
   modelRuntime.registerProvider(provider, {
     baseUrl,
-    api: 'openai-completions',
+    api,
     models: [
       {
         id,
@@ -125,48 +170,57 @@ export async function connect(
       let sizes: ReturnType<PiTrace['measure']> | undefined;
       let row: RequestTrace | undefined;
       let cacheReported: boolean | undefined;
-      const stream = streamSimple(
-        {
-          ...model,
-          api: 'openai-completions',
-          compat: {
-            supportsStore: false,
-            ...(config.tokenField && config.tokenField !== 'auto'
-              ? { maxTokensField: config.tokenField }
-              : {}),
-          },
-        },
-        context,
-        {
-          ...options,
-          apiKey,
-          fetch: send(() => {
-            const allowed = turn?.reserve() ?? false;
-            if (trace && sizes) row = trace.begin(sizes, purpose, allowed);
-            return allowed;
-          }),
-          ...(trace
-            ? {
-                onPayload: async (payload: unknown, m: typeof model) => {
-                  const replacement = await options?.onPayload?.(payload, m);
-                  sizes = trace.measure(replacement ?? payload);
-                  return replacement;
-                },
-              }
-            : {}),
-          maxRetries: 0,
-          cacheRetention: 'none',
-          maxTokens: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
-          ...(reportCache || trace
-            ? {
-                onProviderStreamEvent: (data, model) => {
-                  cacheReported = reportsCache(data) ?? cacheReported;
-                  return options?.onProviderStreamEvent?.(data, model);
-                },
-              }
-            : {}),
-        },
-      );
+      const opts: SimpleStreamOptions = {
+        ...options,
+        apiKey,
+        fetch: send(() => {
+          const allowed = turn?.reserve() ?? false;
+          if (trace && sizes) row = trace.begin(sizes, purpose, allowed);
+          return allowed;
+        }),
+        ...(trace
+          ? {
+              onPayload: async (payload: unknown, m: typeof model) => {
+                const replacement = await options?.onPayload?.(payload, m);
+                sizes = trace.measure(replacement ?? payload);
+                return replacement;
+              },
+            }
+          : {}),
+        maxRetries: 0,
+        cacheRetention: 'none',
+        maxTokens: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
+        ...(reportCache || trace
+          ? {
+              onProviderStreamEvent: (data, model) => {
+                cacheReported = reportsCache(data) ?? cacheReported;
+                return options?.onProviderStreamEvent?.(data, model);
+              },
+            }
+          : {}),
+      };
+      const { compat: _compat, ...base } = model;
+      const stream =
+        api === 'openai-responses'
+          ? responses({ ...base, api }, context, opts)
+          : api === 'anthropic-messages'
+            ? anthropic({ ...base, api }, context, opts)
+            : api === 'google-generative-ai'
+              ? gemini({ ...base, api }, context, opts)
+              : streamSimple(
+                  {
+                    ...model,
+                    api: 'openai-completions',
+                    compat: {
+                      supportsStore: false,
+                      ...(config.tokenField && config.tokenField !== 'auto'
+                        ? { maxTokensField: config.tokenField }
+                        : {}),
+                    },
+                  },
+                  context,
+                  opts,
+                );
       void stream.result().then((message) => {
         const { usage } = message;
         if (row) trace?.finish(row, message, cacheReported);
