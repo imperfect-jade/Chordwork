@@ -67,3 +67,36 @@ export const gitResultSchema = z.strictObject({
 export type GitQuery = z.infer<typeof gitQuerySchema>;
 export type GitResult = z.infer<typeof gitResultSchema>;
 export type GitEntry = z.infer<typeof entry>;
+export const gitEditSchema = z.union([
+  z.strictObject({ action: z.literal('init') }),
+  z.strictObject({
+    action: z.enum(['stage', 'unstage']),
+    path,
+    hunk: z.int().positive().optional(),
+    snapshot: version.optional(),
+    scope: z.enum(['staged', 'unstaged', 'untracked']).optional(),
+  }),
+]);
+export const gitPreviewRequest = z.strictObject({
+  projectId: z.uuid(),
+  bindingVersion: bindingVersionSchema,
+  edit: gitEditSchema,
+});
+export const gitApplyRequest = z.strictObject({
+  projectId: z.uuid(),
+  bindingVersion: bindingVersionSchema,
+  confirmation: z.uuid(),
+});
+export const gitPlanSchema = z.strictObject({
+  edit: gitEditSchema,
+  branch: z.string().nullable(),
+  head: z.string().nullable(),
+  from: path.optional(),
+  patch: z.string().optional(),
+  warning: z.string(),
+  hunks: z.int().nonnegative(),
+});
+export const gitPreviewSchema = gitPlanSchema.extend({ confirmation: z.uuid() });
+export type GitEdit = z.infer<typeof gitEditSchema>;
+export type GitPlan = z.infer<typeof gitPlanSchema>;
+export type GitPreview = z.infer<typeof gitPreviewSchema>;

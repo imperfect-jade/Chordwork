@@ -1,4 +1,10 @@
-import type { ChatClient, GitQuery, GitResult, Project } from '@chordwork/client';
+import {
+  type ChatClient,
+  type GitQuery,
+  type GitResult,
+  type Project,
+  ServiceError,
+} from '@chordwork/client';
 import {
   ArrowLeft,
   ChevronDown,
@@ -10,6 +16,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { entryLabel, FileCounts, LineCounts, PathLabel } from './Changes.js';
 import { PatchLines } from './FileReview.js';
+import { GitAction } from './GitAction.js';
 import { PathIcon, ReviewTree } from './ReviewTree.js';
 import { explain } from './useChat.js';
 import './git-review.css';
@@ -27,6 +34,7 @@ type Source = { client: ChatClient; project: Project };
 interface Props extends Source {
   view: GitView;
   revision: number;
+  reload: () => void;
   tree: boolean;
   narrow: boolean;
   hideTree: () => void;
@@ -56,6 +64,7 @@ function append(previous: GitResult | undefined, page: GitResult) {
 function usePage({ client, project }: Source, initial: GitQuery) {
   const [query, request] = useState(initial);
   const [data, setData] = useState<GitResult>();
+  const [missing, setMissing] = useState(false);
   const [error, fail] = useState('');
   const [busy, loading] = useState(true);
   useEffect(() => {
@@ -67,7 +76,10 @@ function usePage({ client, project }: Source, initial: GitQuery) {
         if (!signal.aborted) setData((old) => append(old, page));
       })
       .catch((e) => {
-        if (!signal.aborted) fail(explain(e));
+        if (!signal.aborted) {
+          fail(explain(e));
+          setMissing(e instanceof ServiceError && e.status === 404);
+        }
       })
       .finally(() => {
         if (!signal.aborted) loading(false);
@@ -106,17 +118,38 @@ function usePage({ client, project }: Source, initial: GitQuery) {
       ))}
     </>
   );
-  return { data, notice, more, error };
+  return { data, notice, more, error, missing };
 }
 
-function GitPatch({ query, ...source }: Source & { query: Detail }) {
-  const { data, notice, more } = usePage(source, query);
+function GitPatch({ query, done, ...source }: Source & { query: Detail; done: () => void }) {
+  const { data, notice, more, error } = usePage(source, query);
   const [full, setFull] = useState(false);
   const patch = data?.patch;
+  const entry = data?.entries[0];
+  const hunks =
+    entry?.status === 'M' && entry.modes?.[0] === entry.modes?.[1]
+      ? (patch?.match(/(?<=\n)@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/g) ?? [])
+      : [];
+  const scope = query.action === 'diff' ? query.scope : undefined;
   const hunk = patch?.indexOf('\n@@ ') ?? -1;
   return (
     <div className="recordedDiff">
       {notice}
+      {(data || error) &&
+        query.path &&
+        (scope === 'unstaged' || scope === 'staged' || scope === 'untracked') && (
+          <GitAction
+            {...source}
+            done={done}
+            hunks={hunks}
+            edit={{
+              action: scope === 'staged' ? 'unstage' : 'stage',
+              path: query.path,
+              scope,
+              snapshot: query.snapshot,
+            }}
+          />
+        )}
       {patch !== undefined && (
         <PatchLines visible={!full && hunk >= 0 ? patch.slice(hunk + 1) : patch} full={full} />
       )}
@@ -188,7 +221,7 @@ function description(data: GitResult, query: GitQuery) {
 
 function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => void }) {
   const { project, client, view, tree, narrow, expanded, setExpanded, query, select } = props;
-  const { data, notice, more, error } = usePage(props, query);
+  const { data, notice, more, error, missing } = usePage(props, query);
   const [filter, search] = useState('');
   const [active, focus] = useState<string>();
   const rows = useRef(new Map<string, HTMLButtonElement>());
@@ -278,6 +311,14 @@ function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => 
             </label>
           )}
           {notice}
+          {missing && !nested && (
+            <GitAction
+              client={client}
+              project={project}
+              edit={{ action: 'init' }}
+              done={props.reload}
+            />
+          )}
           {error && props.lastTurn && (
             <button type="button" className="linkButton gitMore" onClick={props.lastTurn}>
               查看对话文件历史
@@ -366,6 +407,7 @@ function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => 
                     <>
                       {e.from && <p className="gitOrigin">来自 {e.from}</p>}
                       <GitPatch
+                        done={props.reload}
                         client={client}
                         project={project}
                         query={{ ...detail, path, snapshot: data?.snapshot }}

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ChatStore, ProjectFiles } from '@chordwork/adapters';
+import { type ChatStore, type ProjectFiles, queryGit } from '@chordwork/adapters';
 import type {
   FileChange,
   FileRecovery,
@@ -39,6 +39,35 @@ export class FileRecoveryService {
 
   preview(target: RecoveryTarget): RecoveryPreview {
     return this.plan(target).preview;
+  }
+
+  async previewWithGit(target: RecoveryTarget, signal: AbortSignal) {
+    const { preview, files } = this.plan(target);
+    const notice = (text: string) => {
+      preview.warning = [preview.warning, text].filter(Boolean).join(' ');
+    };
+    try {
+      if (!files.gitPath('.git')) return preview;
+      const state = await queryGit(files, { action: 'status', limit: 500 }, signal);
+      const paths = new Set(preview.entries.map((e) => e.path));
+      const staged = state.entries.filter(
+        (e) =>
+          e.status !== '??' &&
+          e.status[0] !== '.' &&
+          (paths.has(e.path) || (e.from && paths.has(e.from))),
+      );
+      const list = staged
+        .slice(0, 5)
+        .map((e) => e.path)
+        .join('、');
+      notice(
+        `当前 HEAD ${state.head?.slice(0, 8) ?? '尚无提交'}。恢复只改磁盘，暂存区与已有提交保留。${list ? `请核对暂存区中的 ${list}${staged.length > 5 ? ' 等。' : '。'}` : ''}${state.nextOffset || state.warnings.length ? 'Git 检查范围不完整。' : ''}`,
+      );
+    } catch {
+      signal.throwIfAborted();
+      notice('未能核对 Git 状态。恢复只改磁盘，暂存区与已有提交保留。');
+    }
+    return preview;
   }
 
   undo(

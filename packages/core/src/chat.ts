@@ -198,8 +198,19 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand, commandTools, git } = this.access(project);
+      const { files, prepareCommand, commandTools, git, prepareGitEdit } = this.access(project);
       turn.changes = [];
+      const confirm: NonNullable<Parameters<typeof prepareFiles>[4]> = async (request, signal) => {
+        if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
+        const id = crypto.randomUUID();
+        turn.fileApproval = { ...request, id };
+        try {
+          if (!(await this.ask(job, id, signal))) throw new ChatError(403, '用户拒绝了文件操作');
+        } finally {
+          delete turn.fileApproval;
+          this.queuePublish(job);
+        }
+      };
       const { workspace, recordCommand } = prepareFiles(
         files,
         editable,
@@ -208,17 +219,7 @@ export class Conversations {
           turn.changes = changes;
           this.store.save(chat, turn, edits);
         },
-        async (request, signal) => {
-          if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
-          const id = crypto.randomUUID();
-          turn.fileApproval = { ...request, id };
-          try {
-            if (!(await this.ask(job, id, signal))) throw new ChatError(403, '用户拒绝了文件操作');
-          } finally {
-            delete turn.fileApproval;
-            this.queuePublish(job);
-          }
-        },
+        confirm,
         (version, bytes) => this.store.capture(chatId, version, bytes),
       );
       const review = prepareReview(
@@ -231,6 +232,22 @@ export class Conversations {
       );
       workspace.review = review;
       if (git) workspace.git = git;
+      if (editable && prepareGitEdit)
+        workspace.editGit = async (edit, signal) => {
+          const { plan, apply } = await prepareGitEdit(edit, signal);
+          await confirm(
+            {
+              action: 'git',
+              git: plan,
+              path: edit.action === 'init' ? files.checkAvailable() : edit.path,
+              source: plan.from,
+              bytes: 0,
+              backup: 'index',
+            },
+            signal,
+          );
+          await apply(signal);
+        };
       // Only reversals enter context automatically. Other records require a tool call.
       workspace.fileHistory = [];
       for (const { record } of review.entries()) {

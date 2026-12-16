@@ -2,7 +2,9 @@ export type {
   FileEntry,
   FileRecovery,
   FileRequest,
+  GitEdit,
   GitEntry,
+  GitPlan,
   GitQuery,
   GitResult,
   HostInfo,
@@ -10,7 +12,7 @@ export type {
   SearchResult,
   TextFile,
 } from '@chordwork/contracts';
-export { gitQuerySchema } from '@chordwork/contracts';
+export { gitEditSchema, gitQuerySchema } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './error.js';
 export * from './projects.js';

@@ -117,6 +117,7 @@ export async function inspectGit(
   run: RunGit,
   warnings: string[],
   signal: AbortSignal,
+  preview = false,
 ) {
   const scope = query.action === 'diff' ? query.scope : query.action;
   const path = 'path' in query ? query.path : undefined;
@@ -133,6 +134,22 @@ export async function inspectGit(
       '-z',
     ]),
   );
+  if (
+    preview &&
+    path &&
+    status.entries.some(
+      (e) => e.path === path && (e.status.includes('U') || ['AA', 'DD'].includes(e.status)),
+    )
+  )
+    throw new ChatError(409, '文件存在合并冲突，请先处理冲突');
+  async function showPatch(get: () => Promise<string>) {
+    try {
+      return await get();
+    } catch (e) {
+      if (preview && e instanceof ChatError && [413, 415].includes(e.status)) return undefined;
+      throw e;
+    }
+  }
   const { branch, head } = status;
   if (branch && (unsupported(branch) || (await containsSecret(branch))))
     throw new ChatError(403, '分支名称无法安全展示');
@@ -187,9 +204,11 @@ export async function inspectGit(
     checkSnapshot(entries);
     if (path) entries = entries.filter((e) => e.path === path);
     if (path && entries.length) {
-      const text = files.readForDiff(path);
-      if (text === null) throw changed();
-      body = recordedPatch(path, null, await safeText(text));
+      body = await showPatch(async () => {
+        const text = files.readForDiff(path);
+        if (text === null) throw changed();
+        return recordedPatch(path, null, await safeText(text));
+      });
     }
   } else if (scope !== 'status') {
     const args = [
@@ -215,7 +234,9 @@ export async function inspectGit(
       for (const name of [delta.entry.path, delta.entry.from]) {
         if (name && !(await visible(files, name))) throw new ChatError(403, '变更路径无法安全展示');
       }
-      body = await patch(files, run, delta, args, scope === 'staged' || !!extra.comparison);
+      body = await showPatch(() =>
+        patch(files, run, delta, args, scope === 'staged' || !!extra.comparison),
+      );
     }
   }
   const allowed: GitEntry[] = [];
@@ -225,20 +246,18 @@ export async function inspectGit(
       allowed.push(entry);
   }
   if (allowed.length !== entries.length) warnings.push('部分路径因权限、链接或敏感检查未列出');
-  return page(
-    files.checkAvailable(),
-    {
-      scope,
-      head,
-      branch,
-      ...extra,
-      ...(snapshot && { snapshot }),
-      entries: allowed,
-      warnings: notices(),
-      ...(body !== undefined && { patch: body }),
-    },
-    query,
-  );
+  const result = {
+    scope,
+    head,
+    branch,
+    ...extra,
+    ...(snapshot && { snapshot }),
+    entries: allowed,
+    warnings: notices(),
+    ...(body !== undefined && { patch: body }),
+  };
+  if (preview) return { ...result, version: fingerprint(result) };
+  return page(files.checkAvailable(), result, query);
 }
 
 export function queryGit(files: ProjectFiles, input: GitQuery, signal: AbortSignal) {

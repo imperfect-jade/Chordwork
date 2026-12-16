@@ -100,6 +100,42 @@
   gap: 4px;
   font-size: 13px;
 }
+.gitAction {
+  padding: 8px 12px;
+  font-size: 12px;
+  background: #f8f8fb;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.gitActionBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gitActionBar button,
+.gitActionBar select {
+  font-size: 12px;
+  padding: 5px 9px;
+  max-width: 100%;
+}
+.gitActionBar select {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 7px;
+}
+.gitAction section > p {
+  margin: 5px 0;
+  color: var(--muted);
+}
+.gitAction .filePatch {
+  max-height: 28dvh;
+  margin-block: 8px;
+}
+
 .gitChoice small {
   font-variant-numeric: tabular-nums;
   font-size: 11px;

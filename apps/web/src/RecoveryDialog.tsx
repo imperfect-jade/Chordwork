@@ -91,7 +91,7 @@ export default function RecoveryDialog({
       }}
     >
       <h2>{title}</h2>
-      <p>只恢复列表中的文件和目录。对话、历史差异和 Git 暂存状态会保留。</p>
+      <p>只恢复列表中的文件和目录。对话和历史差异会保留。</p>
       {preview?.warning && <p role="status">{preview.warning}</p>}
       {error && (
         <p role="alert" className="error">

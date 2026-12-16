@@ -16,8 +16,10 @@ import {
   fileEntrySchema,
   fileRecoverySchema,
   folderSelectionSchema,
+  type GitEdit,
   type GitQuery,
   type GitResult,
+  gitPreviewSchema,
   gitResultSchema,
   historySchema,
   hostSchema,
@@ -60,6 +62,9 @@ export type {
   FileChange,
   FileEntry,
   FileRecovery,
+  GitEdit,
+  GitPlan,
+  GitPreview,
   GitQuery,
   GitResult,
   History,
@@ -191,6 +196,24 @@ export class ChatClient {
         await this.request('projects/pick-folder', {}, signal ?? AbortSignal.timeout(310_000))
       ).json(),
     ).root;
+  }
+  async previewGit(projectId: string, bindingVersion: number, edit: GitEdit, signal?: AbortSignal) {
+    return gitPreviewSchema.parse(
+      await (
+        await this.request(
+          'git/preview',
+          { projectId, bindingVersion, edit },
+          signal ?? AbortSignal.timeout(35000),
+        )
+      ).json(),
+    );
+  }
+  async applyGit(projectId: string, bindingVersion: number, confirmation: string) {
+    await this.request(
+      'git/apply',
+      { projectId, bindingVersion, confirmation },
+      AbortSignal.timeout(35000),
+    );
   }
   private readonly gitRequests = new Map<string, Promise<GitResult>>();
   async git(projectId: string, bindingVersion: number, query: GitQuery, signal?: AbortSignal) {

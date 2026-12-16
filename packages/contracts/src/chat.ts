@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fileChangeSchema, fileRecoverySchema, toolRecordSchema } from './files.js';
+import { gitPlanSchema } from './git.js';
 
 import { bindingVersionSchema, permissionSchema } from './projects.js';
 
@@ -109,11 +110,12 @@ export const turnSchema = z.object({
     .object({
       id,
       path: z.string(),
-      action: z.enum(['replace', 'delete']),
+      action: z.enum(['replace', 'delete', 'git']),
+      git: gitPlanSchema.optional(),
       source: z.string().optional(),
       operation: z.enum(['move', 'copy']).optional(),
       bytes: count,
-      backup: z.enum(['text', 'temporary', 'oversized', 'sensitive', 'directory']),
+      backup: z.enum(['text', 'temporary', 'oversized', 'sensitive', 'directory', 'index']),
       tree: z
         .array(
           z.discriminatedUnion('directory', [

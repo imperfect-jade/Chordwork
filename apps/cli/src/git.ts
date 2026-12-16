@@ -1,4 +1,4 @@
-import type { ChatClient, GitQuery } from '@chordwork/client';
+import { type ChatClient, type GitQuery, gitLabel } from '@chordwork/client';
 import { getProject } from './projects.js';
 
 export const gitUsage = `  git status <项目ID>
@@ -7,6 +7,9 @@ export const gitUsage = `  git status <项目ID>
   git show <项目ID> <完整提交ID> [路径] [--parent 父提交序号]
   git branches <项目ID>
   git diff <项目ID> branch <本地基准分支> [路径]
+  git init <项目ID>
+  git stage|unstage <项目ID> <相对路径> [--hunk 差异块序号]
+  git apply <项目ID> <预览确认码>
   续页追加 --page <偏移> <结果版本>，可选 --json`;
 
 export async function gitCommand(client: ChatClient, args: string[], json: boolean) {
@@ -15,6 +18,41 @@ export async function gitCommand(client: ChatClient, args: string[], json: boole
   const values = paging ? args.slice(0, -3) : args;
   const [action, id, scope, path] = values;
   if (!id) throw new Error(gitUsage);
+  if (['init', 'stage', 'unstage', 'apply'].includes(action ?? '')) {
+    if (paging) throw new Error(gitUsage);
+    const { bindingVersion } = await getProject(client, id);
+    if (action === 'apply' && scope && values.length === 3) {
+      await client.applyGit(id, bindingVersion, scope);
+      return json ? JSON.stringify({ ok: true }) : 'Git 操作已完成';
+    }
+    const edit =
+      action === 'init' && values.length === 2
+        ? ({ action } as const)
+        : (action === 'stage' || action === 'unstage') &&
+            scope &&
+            (values.length === 3 || (values.length === 5 && path === '--hunk'))
+          ? ({
+              action,
+              path: scope,
+              hunk: values.length === 5 ? Number(values[4]) : undefined,
+            } as const)
+          : null;
+    if (!edit) throw new Error(gitUsage);
+    const plan = await client.previewGit(id, bindingVersion, edit);
+    if (json) return JSON.stringify(plan);
+    return [
+      gitLabel(edit.action),
+      plan.branch ?? '分离 HEAD',
+      plan.head,
+      plan.from,
+      edit.action === 'init' ? id : edit.path,
+      plan.warning,
+      plan.patch,
+      `确认请运行 npm run cli -- git apply ${id} ${plan.confirmation}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   let query: GitQuery;
   if ((action === 'status' || action === 'branches') && values.length === 2)
     query = { action, ...page };

@@ -55,6 +55,10 @@ export default function ChangePanel({
   const choice = choices.find((c) => c.turn.id === selected?.turnId) ?? choices[0];
   const turn = gitView ? undefined : choice?.turn;
   const [revision, refresh] = useState(0);
+  function reload() {
+    setExpanded(new Set());
+    refresh((n) => n + 1);
+  }
   const historical = !gitView && !!choice?.earlier;
   const stats = turn && summarizeChanges(turn);
   const changes = turn?.changes ?? [];
@@ -161,15 +165,7 @@ export default function ChangePanel({
         </div>
         <div className="reviewTools">
           {gitView && (
-            <button
-              type="button"
-              title="刷新 Git 变更"
-              aria-label="刷新 Git 变更"
-              onClick={() => {
-                setExpanded(new Set());
-                refresh((n) => n + 1);
-              }}
-            >
+            <button type="button" title="刷新 Git 变更" aria-label="刷新 Git 变更" onClick={reload}>
               <RefreshCw />
             </button>
           )}
@@ -204,6 +200,7 @@ export default function ChangePanel({
           project={project}
           view={gitView}
           revision={revision}
+          reload={reload}
           tree={visible}
           narrow={narrow}
           expanded={expanded}

@@ -165,7 +165,7 @@ export function Diff({
               ? '原件不可恢复'
               : historical
                 ? '此前的工作文件夹'
-                : '撤销前将核对磁盘版本'}
+                : '只恢复磁盘，Git 暂存和提交保留'}
         </span>
         {hunk >= 0 && (
           <button

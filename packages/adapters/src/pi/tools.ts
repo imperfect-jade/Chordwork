@@ -174,7 +174,7 @@ export function workspaceTools(
       ),
   });
   const tools: ToolDefinition[] = [...directoryTools(cwd, workspace, invoke), scopedRead];
-  if (workspace.git) tools.push(gitTool(workspace.git, invoke, filePath));
+  if (workspace.git) tools.push(gitTool(workspace.git, invoke, filePath, workspace.editGit));
   if (workspace.review) tools.push(...reviewTools(workspace.review, invoke, filePath));
   if (workspace.editable) {
     const edit = createEditToolDefinition(cwd);

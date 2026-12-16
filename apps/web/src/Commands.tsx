@@ -2,6 +2,7 @@ import {
   type CommandRecord,
   commandFileStatus,
   fileApprovalDetail,
+  gitLabel,
   type Turn,
 } from '@chordwork/client';
 import { Terminal } from 'lucide-react';
@@ -108,7 +109,7 @@ export function ApprovalCard({
             )}
             {detail.rows && (
               <details>
-                <summary>查看删除清单</summary>
+                <summary>{file.git ? '查看 Git 差异' : '查看删除清单'}</summary>
                 <pre className="commandSource" dir="ltr">
                   {detail.rows.join('\n')}
                 </pre>
@@ -163,7 +164,13 @@ export function ApprovalCard({
           disabled={busy || !online}
           onClick={() => void submit(true)}
         >
-          {file ? (file.action === 'delete' ? '确认删除' : '确认替换') : '批准一次'}
+          {file?.git
+            ? gitLabel(file.git.edit.action)
+            : file
+              ? file.action === 'delete'
+                ? '确认删除'
+                : '确认替换'
+              : '批准一次'}
         </button>
       </div>
     </section>

@@ -157,6 +157,61 @@ test('T162 file tools, search and commands share project boundaries and reserved
   );
 });
 
+test('T233 Git user preview, CLI confirmation and Pi approvals use the same guarded index', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const path = 'src/sample.txt';
+  const steps = [
+    { tool: 'write', args: { path, content: 'created\n' } },
+    { tool: 'git', args: { action: 'stage', path } },
+    { tool: 'git', args: { action: 'unstage', path } },
+    { parts: ['done'] },
+    { parts: ['readonly'] },
+  ];
+  const { web, cli, guest, input, requests, root, id, command } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    true,
+  );
+  await assert.rejects(guest.previewGit(id, 0, { action: 'init' }), { status: 401 });
+  const git = initGit(root);
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
+  writeFileSync(join(root, 'ready.txt'), 'manual\n');
+  const before = { action: 'stage', path: 'ready.txt' };
+  await assert.rejects(web.previewGit(id, 1, before), { status: 409 });
+  await assert.rejects(web.previewGit(id, 0, { ...before, patch: 'fake' }), { status: 400 });
+  const plan = await web.previewGit(id, 0, before);
+  assert.match(plan.patch, /\+manual/);
+  assert.deepEqual(await command(['git', 'apply', id, plan.confirmation]), { ok: true });
+  await assert.rejects(cli.applyGit(id, 0, plan.confirmation), { status: 409 });
+  const revert = await command(['git', 'unstage', id, 'ready.txt']);
+  await web.applyGit(id, 0, revert.confirmation);
+  assert.equal(git('diff', '--cached'), '');
+  const approvals = [];
+  const turn = await runTurn(web, input, (request) => {
+    approvals.push(request.git.edit.action);
+    assert.match(request.git.patch, /\+created/);
+    return approvals.length === 1;
+  });
+  assert.deepEqual(approvals, ['stage', 'unstage']);
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'completed', 'denied'],
+  );
+  assert.equal(git('show', ':src/sample.txt'), 'created\n');
+  const preview = await web.previewRecovery({
+    chatId: input.chatId,
+    turnId: input.id,
+    mode: 'turn',
+    bindingVersion: 0,
+  });
+  assert.match(preview.warning, /src\/sample\.txt/);
+  await web.setPermission({ chatId: input.chatId, mode: 'read-only' });
+  await runTurn(cli, { ...input, version: 1, id: crypto.randomUUID(), permission: 'read-only' });
+  const spec = requests.at(-1).body.tools.find((t) => t.function.name === 'git').function;
+  assert.ok(!spec.parameters.properties.action.enum.includes('stage'));
+});
+
 test('T163 rebinding invalidates file, search and command handles even if the old folder still exists', async (t) => {
   const { api, id, root, home, web, cli } = await setup(t);
   const old = api.files(id, { bindingVersion: 0 });

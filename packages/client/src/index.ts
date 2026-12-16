@@ -17,7 +17,20 @@ export {
   type ServiceHealth,
 } from '@chordwork/contracts';
 
+export function gitLabel(action: 'init' | 'stage' | 'unstage') {
+  return { init: '初始化仓库', stage: '暂存', unstage: '取消暂存' }[action];
+}
 export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
+  if (file.git) {
+    const { edit, head, branch, warning, patch } = file.git;
+    return {
+      title: `确认${gitLabel(edit.action)}？`,
+      summary: `${branch ?? '分离 HEAD'} · ${head?.slice(0, 8) ?? '尚无提交'}`,
+      warning,
+      rows: patch ? [patch] : undefined,
+      unavailable: [],
+    };
+  }
   if (file.tree) {
     const files = file.tree.filter((item) => !item.directory);
     const missing = files.filter((item) =>
@@ -50,6 +63,7 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
     };
   }
   const warning = {
+    index: '仅更新本地 Git。',
     directory: '将删除目录及全部内容。',
     text: '原文将保存在本机文件历史，可撤销。',
     temporary: '仅本次服务运行期间可恢复，重启后临时副本失效。',

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { ChatError, type FileReview, gitQuerySchema, type TaskWorkspace } from '@chordwork/core';
+import {
+  ChatError,
+  type FileReview,
+  gitEditSchema,
+  gitQuerySchema,
+  type TaskWorkspace,
+} from '@chordwork/core';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -24,19 +30,34 @@ export function gitTool(
   git: NonNullable<TaskWorkspace['git']>,
   invoke: Invoke,
   filePath: TString,
+  editGit?: TaskWorkspace['editGit'],
 ): ToolDefinition {
   return defineTool({
     name: 'git',
     label: '核对 Git 变更',
     description:
-      'Read-only local Git. status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored), branch (supply base from branches, compares merge base to HEAD, excludes working changes). log lists local HEAD history, optionally for a path. show requires full commit id from log; parent is 1-based for merges, default first. Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
+      (editGit
+        ? 'For explicit user requests only: init, stage or unstage one path (optional 1-based hunk when modifying text), each requires one user approval. Never retry denial. Read actions: '
+        : 'Read-only local Git. ') +
+      ' status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored), branch (supply base from branches, compares merge base to HEAD, excludes working changes). log lists local HEAD history, optionally for a path. show requires full commit id from log; parent is 1-based for merges, default first. Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
     parameters: Type.Object(
       {
-        action: Type.Enum(['status', 'diff', 'log', 'show', 'branches'], { type: 'string' }),
+        action: Type.Enum(
+          [
+            'status',
+            'diff',
+            'log',
+            'show',
+            'branches',
+            ...(editGit ? ['stage', 'unstage', 'init'] : []),
+          ],
+          { type: 'string' },
+        ),
         scope: Type.Optional(
           Type.Enum(['staged', 'unstaged', 'head', 'untracked', 'branch'], { type: 'string' }),
         ),
         path: Type.Optional(filePath),
+        ...(editGit ? { hunk: Type.Optional(Type.Integer({ minimum: 1 })) } : {}),
         commit: Type.Optional(Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' })),
         parent: Type.Optional(Type.Integer({ minimum: 1 })),
         base: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
@@ -49,6 +70,17 @@ export function gitTool(
     executionMode: 'sequential',
     execute: (id, args, signal) =>
       invoke(id, 'git', signal, async (signal) => {
+        if (editGit) {
+          const edit = gitEditSchema.safeParse(args);
+          if (edit.success) {
+            await editGit(edit.data, signal);
+            return result(
+              'Approved Git operation completed: ' +
+                edit.data.action +
+                '. Check git status. No commit created.',
+            );
+          }
+        }
         const parsed = gitQuerySchema.safeParse(args);
         if (!parsed.success)
           throw new ChatError(400, 'Git 参数无效，请检查操作、差异范围、分支或完整提交 ID');

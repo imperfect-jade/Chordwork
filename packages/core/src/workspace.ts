@@ -1,6 +1,8 @@
 import type {
   CommandRecord,
   FileChange,
+  GitEdit,
+  GitPlan,
   GitQuery,
   GitResult,
   Listing,
@@ -48,7 +50,7 @@ export interface SearchTarget {
 export interface FileBaseline {
   version: string;
   bytes: number;
-  backup: Exclude<NonNullable<Turn['fileApproval']>['backup'], 'directory'>;
+  backup: Exclude<NonNullable<Turn['fileApproval']>['backup'], 'directory' | 'index'>;
   original: string | null;
   copy?: Uint8Array;
   verify(): void;
@@ -87,6 +89,10 @@ export interface ProjectSource {
 /** Files and command preparation must refer to the same project binding. */
 export interface ProjectAccess {
   files: ProjectSource;
+  prepareGitEdit?(
+    edit: GitEdit,
+    signal: AbortSignal,
+  ): Promise<{ plan: GitPlan; apply(signal: AbortSignal): Promise<void> }>;
   git?(query: GitQuery, signal: AbortSignal): Promise<GitResult>;
   commandTools?: string[];
   prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
@@ -160,6 +166,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   fileHistory?: RevertedChange[];
   review?: FileReview;
   recordedChange?(path: string): FileChange | undefined;
+  editGit?(edit: GitEdit, signal: AbortSignal): Promise<void>;
   git?: ProjectAccess['git'];
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;

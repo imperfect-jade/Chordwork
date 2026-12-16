@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -168,8 +168,9 @@ async function comparisonConfig(run: RunGit, config: string | null, warnings: st
 export async function withGit<T>(
   files: ProjectFiles,
   signal: AbortSignal,
-  query: (run: RunGit, warnings: string[]) => Promise<T>,
+  query: (run: RunGit, warnings: string[], scratch: string, verify: () => void) => Promise<T>,
   branches = false,
+  mode: 'read' | 'index' | 'init' = 'read',
 ) {
   const scope = files.commandScope();
   const system = process.env.SYSTEMROOT;
@@ -185,14 +186,23 @@ export async function withGit<T>(
   const deadline = AbortSignal.timeout(30000);
   const stop = AbortSignal.any([signal, deadline]);
   try {
-    const meta = await metadata(files, scratch, branches, stop);
+    const writable = mode !== 'read';
+    const meta = mode === 'init' ? undefined : await metadata(files, scratch, branches, stop);
+    const index = join(scope.cwd, '.git', 'index');
+    const local = join(scratch, 'local');
+    if (writable) mkdirSync(local);
+    if (mode === 'index') {
+      mkdirSync(join(local, 'objects'));
+      if (files.gitPath('.git/index')) copyFileSync(index, join(local, 'index'));
+    }
     const deniedPaths = await scope.deniedPaths(stop);
     const warnings: string[] = [];
 
     function verify() {
       scope.verify();
       chain.verify();
-      meta.verify();
+      meta?.verify();
+      stop.throwIfAborted();
     }
     const run: RunGit = async (args, input) => {
       stop.throwIfAborted();
@@ -212,17 +222,26 @@ export async function withGit<T>(
         'processcontainer',
         argv.map((a) => `"${a}"`).join(' '),
         scope.cwd,
-        { readonlyPaths: [scope.cwd, scratch, ...chain.readonlyPaths], deniedPaths },
+        {
+          readonlyPaths: [scope.cwd, ...(!writable ? [scratch] : []), ...chain.readonlyPaths],
+          ...(writable && { readwritePaths: [scratch] }),
+          deniedPaths,
+        },
         {
           SYSTEMROOT: system,
           LOCALAPPDATA: scratch,
           TEMP: scratch,
           TMP: scratch,
           ...chain.environment(system, scratch),
-          GIT_DIR: scratch,
-          GIT_WORK_TREE: scope.cwd,
-          GIT_INDEX_FILE: join(scope.cwd, '.git', 'index'),
-          GIT_OBJECT_DIRECTORY: meta.objects,
+          GIT_DIR: mode === 'init' ? join(local, '.git') : scratch,
+          GIT_WORK_TREE: mode === 'init' ? local : scope.cwd,
+          ...(meta && {
+            GIT_INDEX_FILE: writable ? join(local, 'index') : index,
+            GIT_OBJECT_DIRECTORY: writable ? join(local, 'objects') : meta.objects,
+            ...(writable && {
+              GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(meta.objects.replaceAll('\\', '/')),
+            }),
+          }),
           GIT_ATTR_NOSYSTEM: '1',
           LC_ALL: 'C',
         },
@@ -253,6 +272,9 @@ export async function withGit<T>(
       verify();
       if (result.state !== 'exited') throw new ChatError(504, 'Git 查询超时');
       if (result.exitCode !== 0) {
+        if (args[0] === 'apply') throw new ChatError(409, '差异块与当前暂存区不匹配，请重新预览');
+        if (writable && args[0] === 'add')
+          throw new ChatError(409, 'Git 无法暂存该文件，请检查忽略规则、权限和文件状态');
         if (args[0] === 'merge-base' && result.exitCode === 1)
           throw new ChatError(409, '没有可用的共同祖先，请检查分支或浅克隆边界');
         if (
@@ -268,11 +290,10 @@ export async function withGit<T>(
       if (err) warnings.push('Git 报告警告，查询结果可能不完整');
       return out;
     };
-    const settings = await comparisonConfig(run, meta.config, warnings);
+    const settings = await comparisonConfig(run, meta?.config ?? null, warnings);
     writeFileSync(join(scratch, 'config'), settings.join(''));
-    const result = await query(run, warnings);
-    verify();
-    stop.throwIfAborted();
+    const result = await query(run, warnings, local, verify);
+    if (!writable) verify();
     return result;
   } catch (e) {
     signal.throwIfAborted();
@@ -280,6 +301,6 @@ export async function withGit<T>(
     if (e instanceof ChatError) throw e;
     throw new ChatError(503, '无法在隔离环境中完成 Git 查询');
   } finally {
-    await rm(scratch, { force: true, recursive: true });
+    await rm(scratch, { force: true, recursive: true, maxRetries: 3 });
   }
 }

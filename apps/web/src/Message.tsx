@@ -19,7 +19,7 @@ const actions = {
   copy: '复制文件',
   check: '检查',
   history: '查询文件历史',
-  git: '核对 Git 变更',
+  git: 'Git 操作',
   diff: '查看修改差异',
 };
 const results = {

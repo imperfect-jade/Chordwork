@@ -1,10 +1,11 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ChatStore,
   inspectHost,
   localFolders,
   ProjectFiles,
+  prepareGitEdit,
   projectAccess,
   queryGit,
   recordedPatch,
@@ -26,6 +27,8 @@ import {
   editRefSchema,
   fileRequestSchema,
   folderSelectionSchema,
+  gitApplyRequest,
+  gitPreviewRequest,
   gitRequestSchema,
   gitResultSchema,
   pairingSchema,
@@ -82,6 +85,15 @@ export class ChatApi {
   private host = inspectHost(false);
   private checking = false;
   readonly cliToken = randomBytes(32).toString('hex');
+  private gitPlans = new Map<
+    string,
+    {
+      projectId: string;
+      bindingVersion: number;
+      expires: number;
+      apply: (signal: AbortSignal) => Promise<void>;
+    }
+  >();
   private tokens = new Set<string>();
   private code = '';
   private expires = 0;
@@ -192,6 +204,42 @@ export class ChatApi {
       return reply(res, traces.settings());
     }
     if (post) {
+      if (path === '/v1/git/preview' || path === '/v1/git/apply') {
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const data = await body(req);
+        for (const [key, item] of this.gitPlans)
+          if (item.expires < Date.now()) this.gitPlans.delete(key);
+        if (path === '/v1/git/preview') {
+          const input = parse(gitPreviewRequest, data);
+          const { projectId, bindingVersion } = input;
+          const prepared = await prepareGitEdit(
+            this.files(projectId, input),
+            input.edit,
+            controller.signal,
+          );
+          const confirmation = randomUUID();
+          if (this.gitPlans.size >= 64) throw new ChatError(429, '待确认操作过多，请稍后重新预览');
+          this.gitPlans.set(confirmation, {
+            projectId,
+            bindingVersion,
+            expires: Date.now() + 300000,
+            apply: prepared.apply,
+          });
+          return reply(res, { ...prepared.plan, confirmation });
+        }
+        const input = parse(gitApplyRequest, data);
+        const item = this.gitPlans.get(input.confirmation);
+        if (
+          !item ||
+          item.projectId !== input.projectId ||
+          item.bindingVersion !== input.bindingVersion
+        )
+          throw new ChatError(409, 'Git 预览已失效或项目不匹配');
+        this.gitPlans.delete(input.confirmation);
+        await item.apply(controller.signal);
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/git') {
         const input = parse(gitRequestSchema, await body(req));
         const controller = new AbortController();
@@ -215,8 +263,17 @@ export class ChatApi {
         this.projects.setPermission(parse(permissionChangeSchema, data));
         return reply(res, { ok: true });
       }
-      if (path === '/v1/files/recovery/preview')
-        return reply(res, this.recovery.preview(parse(recoveryPreviewRequestSchema, data)));
+      if (path === '/v1/files/recovery/preview') {
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        return reply(
+          res,
+          await this.recovery.previewWithGit(
+            parse(recoveryPreviewRequestSchema, data),
+            controller.signal,
+          ),
+        );
+      }
       if (path === '/v1/files/recovery/apply') {
         const { confirmation, ...target } = parse(recoveryApplyRequestSchema, data);
         const result = this.recovery.apply(target, confirmation);
