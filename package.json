@@ -20,7 +20,6 @@
     "format": "biome check --write .",
     "test": "npm run build && node --test \"tests/*.test.mjs\"",
     "check": "npm run lint && npm test",
-    "mcp:build": "docker build -t chordwork/pi-web-access:0.48.0 - < scripts/web-access.Dockerfile",
     "pi:demo": "tsc -b apps/server && node scripts/pi-demo.mjs",
     "pi:probe": "tsc -b apps/server && node apps/server/dist/pi-probe.js",
     "sandbox:probe": "tsc -b apps/server && node apps/server/dist/sandbox-probe.js",

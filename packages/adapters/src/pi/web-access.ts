@@ -1,7 +1,4 @@
-import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { ChatError } from '@chordwork/core';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import {
@@ -16,41 +13,13 @@ import {
 import { safeText } from '../sensitive.js';
 
 const version = '0.48.0';
-const unavailable = '网页 MCP 不可用，请检查 Docker 和本地 chordwork/pi-web-access:0.48.0 镜像';
-const docker = process.platform === 'win32' ? 'docker.exe' : 'docker';
-const run = promisify(execFile);
+const unavailable = '网页 MCP 不可用，请检查本机 Node.js 和 pi-web-access 依赖';
 
-// Only the host constructs the process invocation. No workspace, Pi home, secrets or arbitrary mcp.json.
-async function connect(online: boolean, signal?: AbortSignal) {
+async function connect(signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const name = `cw-web-${randomUUID()}`;
   const transport = new StdioTransport({
-    command: docker,
-    cwd: homedir(),
-    args: [
-      'run',
-      '--rm',
-      '--pull=never',
-      '--name',
-      name,
-      '-i',
-      '--read-only',
-      '--cap-drop=ALL',
-      '--security-opt=no-new-privileges',
-      '--user=1000:1000',
-      '--memory=384m',
-      '--cpus=1',
-      '--pids-limit=48',
-      '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m',
-      '--env=HOME=/tmp',
-      ...['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'].flatMap((key) => [
-        `--env=${key}=`,
-        `--env=${key.toUpperCase()}=`,
-      ]),
-      '--network',
-      online ? 'bridge' : 'none',
-      `chordwork/pi-web-access:${version}`,
-    ],
+    command: process.execPath,
+    args: [fileURLToPath(import.meta.resolve('pi-web-access/dist/mcp-cli.js'))],
   });
   const client = new McpClient({
     name: 'chordwork',
@@ -58,15 +27,7 @@ async function connect(online: boolean, signal?: AbortSignal) {
     connectTimeoutMs: 15000,
     requestTimeoutMs: 110000,
   });
-  async function close() {
-    await client.close().catch(() => {});
-    // The Docker daemon can outlive the CLI on cancellation. Target only our unique container.
-    await run(docker, ['rm', '-f', name], {
-      cwd: homedir(),
-      windowsHide: true,
-      timeout: 5000,
-    }).catch(() => {});
-  }
+  const close = () => client.close();
   const stop = () => void client.close().catch(() => {});
   signal?.addEventListener('abort', stop, { once: true });
   try {
@@ -75,11 +36,7 @@ async function connect(online: boolean, signal?: AbortSignal) {
       throw new Error();
     const tools = await client.listTools(signal ? { signal } : {});
     const expected = ['web_search', 'fetch_content', 'get_search_content', 'source_check'];
-    if (
-      tools.length !== expected.length ||
-      !expected.every((name) => tools.some((t) => t.name === name))
-    )
-      throw new Error();
+    if (tools.some((tool) => !expected.includes(tool.name))) throw new Error();
     signal?.throwIfAborted();
     return { client, tools, close };
   } catch {
@@ -91,7 +48,7 @@ async function connect(online: boolean, signal?: AbortSignal) {
 }
 
 export async function checkWebAccess(signal: AbortSignal) {
-  const web = await connect(false, signal);
+  const web = await connect(signal);
   try {
     return { version, tools: web.tools.map((t) => t.name) };
   } finally {
@@ -131,8 +88,10 @@ export function webTools(
 }
 
 export async function openWebAccess(active: () => boolean) {
-  const web = await connect(true);
+  const web = await connect();
   try {
+    if (!web.tools.length)
+      throw new ChatError(409, 'pi-web-access 未启用任何工具，请检查 web-search.json');
     return { tools: webTools(web.client, web.tools, active), close: web.close };
   } catch (e) {
     await web.close();

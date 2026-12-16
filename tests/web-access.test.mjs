@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { rmSync } from 'node:fs';
-
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -113,9 +113,36 @@ test('T288 Pi MCP tools preserve schemas, truncation, cancellation and sensitive
   assert.equal(result.details.truncation.truncated, true);
   assert.ok(result.content[0].text.length < 25000);
 });
-test('T288 real Docker MCP handshake, fetch and pagination with a mock model', {
+function useTestConfig(t) {
+  const dir = projectTemp('cw-web-config-');
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+test('T288 native stdio uses the installed server and respects Pi tool preferences', async (t) => {
+  const dir = useTestConfig(t);
+  const { checkWebAccess } = await import('@chordwork/adapters');
+  const info = await checkWebAccess(AbortSignal.timeout(15000));
+  assert.equal(info.version, '0.48.0');
+  assert.deepEqual(info.tools.sort(), [
+    'fetch_content',
+    'get_search_content',
+    'source_check',
+    'web_search',
+  ]);
+  writeFileSync(join(dir, 'web-search.json'), JSON.stringify({ webSearch: { enabled: false } }));
+  const configured = await checkWebAccess(AbortSignal.timeout(15000));
+  assert.deepEqual(configured.tools.sort(), ['fetch_content', 'get_search_content']);
+});
+test('T288 real Node.js MCP handshake, fetch and pagination with a mock model', {
   skip: process.env.CHORDWORK_TEST_WEB_MCP !== '1',
 }, async (t) => {
+  useTestConfig(t);
   const { cli, run, message, requests } = await setup(t, (body, i) => {
     if (i === 1)
       return {

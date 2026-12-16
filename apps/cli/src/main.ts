@@ -98,7 +98,9 @@ async function main() {
   if (command === 'mcp' && id === '--check-web-access') {
     const info = await client.checkWebAccess();
     console.log(
-      json ? JSON.stringify(info) : `pi-web-access ${info.version} · ${info.tools.join('、')}`,
+      json
+        ? JSON.stringify(info)
+        : `pi-web-access ${info.version} · ${info.tools.join('、') || '未启用任何工具'}`,
     );
     return;
   }

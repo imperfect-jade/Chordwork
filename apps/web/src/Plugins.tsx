@@ -295,7 +295,7 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
     setInfo('');
     try {
       const data = await client.checkWebAccess(lifetime.signal);
-      setInfo(`握手成功 · ${data.version} · 已断开 · ${data.tools.join('、')}`);
+      setInfo(`握手成功 · ${data.version} · 已断开 · ${data.tools.join('、') || '未启用任何工具'}`);
     } catch (e) {
       if (!lifetime.signal.aborted) fail(explain(e));
     } finally {
@@ -306,10 +306,9 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
     <div className="pluginRow webAccess">
       <div>
         <strong>pi-web-access</strong>
-        <small>第三方 · nicobailon · 0.48.0 · Docker / stdio</small>
+        <small>第三方 · nicobailon · 0.48.0 · Node.js / stdio</small>
         <p>
-          搜索、网页读取、结果续读和来源核查。本轮可多次联网。搜索默认使用
-          Exa，查询和网址可能发送给第三方。请勿提供敏感信息。
+          搜索、网页读取、结果续读和来源核查。本轮可多次联网。搜索服务取决于本机配置，查询和网址可能发送给第三方。请勿提供敏感信息。
         </p>
         {project?.sandboxRequired && <p>当前项目强制离线，无法启用。</p>}
         <div className="pluginFilters">
@@ -328,8 +327,7 @@ function WebAccess({ client, project, ready, webAccess, setWebAccess }: Props) {
         {info && <small role="status">{info}</small>}
         {error && <small role="alert">{error}</small>}
         <small>
-          需本机 Docker Linux 引擎。首次使用在仓库根目录运行 <code>npm run mcp:build</code>
-          。测试只在断网容器中检查工具。
+          测试或启用时会以本地服务账户运行第三方程序，可访问该账户的文件、环境变量和网络。测试仅检查连接和工具清单。
         </small>
       </div>
     </div>

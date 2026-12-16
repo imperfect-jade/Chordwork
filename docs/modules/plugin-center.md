@@ -48,11 +48,11 @@ Web 在输入框的「更多操作 → 选择 Skill」中搜索，也可在行�
 
 ### 网页访问 MCP
 
-首个接入的第三方服务为 [pi-web-access 0.48.0](https://github.com/nicobailon/pi-web-access#use-from-other-agents-mcp)。使用上游独立 stdio 入口。Pi 扩展专属的登录态、视频功能及需要私有密钥的提供方未配置。不会把个人 Pi 配置、浏览器凭据或模型 API 密钥挂入容器。
+首个接入的第三方服务为 [pi-web-access 0.48.0](https://github.com/nicobailon/pi-web-access#use-from-other-agents-mcp)。使用上游独立 stdio 入口。Pi 扩展专属的登录态和视频功能不在 MCP 接口范围内。
 
-1. 本机 Docker Linux 引擎可用时，运行 `npm run mcp:build`。构建仅传入 [Dockerfile](../../scripts/web-access.Dockerfile)，固定 Node 基础镜像摘要和服务包版本，核对服务包完整性并关闭 npm 安装脚本。传递依赖仍由镜像构建时的 npm 解析。需信任本机 Docker 引擎和镜像标签。普通对话无需 Docker。
-2. 「设置 → 插件 → MCP → 测试连接」或 `mcp --check-web-access` 通过已配对的 `POST /v1/resources/mcp/web-access/check` 发起断网握手，检查版本和工具清单后关闭。单纯打开设置不启动服务。握手不证明外网连通。
-3. 在设置或输入框「更多操作」选择本轮允许联网，发送前可移除。CLI 为 `send` 加 `--web-access`。服务端只接受固定能力 `webAccess: true`，强制离线项目拒绝。授权轮次共享同一连接和结果缓存，可以多次调用全部四项工具。停用时无连接和工具定义，历史保留本轮选择。连接失败不会自动改用其他服务。
+1. 在仓库根目录运行 `npm ci`。服务包随适配器安装，版本由根锁文件固定。Pi 的 StdioTransport 直接使用当前 Node.js 运行包中的 `dist/mcp-cli.js`。启动时不下载或安装程序。
+2. 「设置 → 插件 → MCP → 测试连接」或 `mcp --check-web-access` 通过已配对的 `POST /v1/resources/mcp/web-access/check` 启动本地子进程，握手并检查版本和工具清单后关闭。单纯打开设置不启动服务。握手不证明外网连通。
+3. 在设置或输入框「更多操作」选择本轮允许联网，发送前可移除。CLI 为 `send` 加 `--web-access`。服务端只接受固定能力 `webAccess: true`，强制离线项目拒绝。授权轮次共享同一连接和结果缓存，可多次调用上游启用的工具。默认包含下列四项，修改本机 `web-search.json` 后新连接按实际清单加载。停用时无连接和工具定义，历史保留本轮选择。连接失败不会自动改用其他服务。
 
 | 工具 | 真实运行核对 |
 | --- | --- |
@@ -61,9 +61,9 @@ Web 在输入框的「更多操作 → 选择 Skill」中搜索，也可在行�
 | `get_search_content` | 用同轮返回的 responseId 续读搜索结果和页面，连接结束后上游内存缓存失效 |
 | `source_check` | 支持检索证据。实测默认查询可能没有证据，开启 fetchContent 后可返回原文片段，仍需人工判断 |
 
-[适配器](../../packages/adapters/src/pi/web-access.ts)直接复用 Pi 1.10.0 的 `@earendil-works/pi-mcp`。原生扩展会在会话启动时处理配置中的服务，当前需要精确控制单一容器的生命周期和显式工具列表，因此使用其底层 McpClient、StdioTransport、工具命名、参数规范化、结果转换及 20 KiB 中间截断。调试沿用现有 Pi 请求和工具统计。取消信号传入实际调用，会话关闭时断开并清理容器。
+[适配器](../../packages/adapters/src/pi/web-access.ts)直接复用 Pi 1.10.0 的 `@earendil-works/pi-mcp`。原生扩展会在会话启动时处理配置中的服务，当前需要精确控制单一子进程的生命周期和显式工具列表，因此使用其底层 McpClient、StdioTransport、工具命名、参数规范化、结果转换及 20 KiB 中间截断。调试沿用现有 Pi 请求和工具统计。取消信号传入实际调用，会话关闭时由 Pi 断开连接并结束子进程。
 
-容器非 root，根文件系统只读，无项目挂载，临时目录为内存盘。启用联网后使用 Docker bridge，未提供目标域名白名单。外部工具会收到模型生成的参数。宿主对参数和返回文本做凭据检查，不能保证识别所有私有信息。网页内容应视作不可信资料，不能代替授权。模型费用预算不代表上游服务额度。
+本地 MCP 采用普通子进程，不额外添加容器或沙箱。程序继承本地服务的系统权限、工作目录及环境变量，可读取账户可访问的文件和配置、使用网络和本机提供方凭据。仅启用可信程序。外部工具会收到模型生成的参数。宿主对参数和返回文本做凭据检查，不能保证识别所有私有信息。网页内容应视作不可信资料，不能代替授权。模型费用预算不代表上游服务额度。
 
 ### MCP 配置预览
 
