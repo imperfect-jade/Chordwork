@@ -118,6 +118,7 @@ export class ChatApi {
     demo = false,
     vault?: typeof systemCredentials,
     private readonly picker: FolderPicker = folderPicker,
+    access = projectAccess,
   ) {
     this.store = new ChatStore(path);
     this.recovery = new FileRecoveryService(this.store, (projectId) => this.files(projectId));
@@ -144,7 +145,7 @@ export class ChatApi {
         });
       },
       (e) => this.broadcast(e),
-      (project) => projectAccess(this.files(project.id, project)),
+      (project) => access(this.files(project.id, project)),
       (model) => {
         const key = this.store.reviewer() ?? model.key;
         const chosen = this.services.resolve(key);

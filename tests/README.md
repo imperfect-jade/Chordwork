@@ -6,6 +6,10 @@
 
 ## 单 Agent 项目文件
 
+`files.test.mjs` 和 `workspace-review.test.mjs` 默认使用真实项目文件服务和 Pi，对前台 Shell 单独模拟。文件测试验证未提供 Shell 时的工具范围，取消审批测试提供一条可计数的命令，确保取消后执行次数为零。Windows 上设置 `CHORDWORK_TEST_MXC=1` 后两者都改用实际的探测与执行器，要求 PowerShell 通过独立检查。Node 版本满足要求不能保证执行主机支持 MXC。
+
+需要核对磁盘实际路径的临时工程使用 `tests/support/project-temp.mjs`，避免 Windows 的 `TEMP` 短路径别名与项目绑定的完整路径不一致。
+
 Windows 实机 T143、T177 至 T180 的环境要求见[开发工具链验收](../docs/16-Windows沙箱开发工具链验收.md)。需要 Node.js 自带 npm、Git for Windows 和仓库已有的 TypeScript 依赖。
 
 命令变化与撤销见[专项验收](../docs/15-命令变更追踪与撤销验收.md)。`command-changes.test.mjs` 使用合成文件、真实本地历史和可控的写入时序。Windows 设置 `CHORDWORK_TEST_MXC=1` 后，`sandbox-command.test.mjs` 覆盖真实 PowerShell 退出、取消与超时。

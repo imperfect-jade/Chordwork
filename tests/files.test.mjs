@@ -24,6 +24,7 @@ import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
 import { initGit } from './support/git.mjs';
 import { modelServer } from './support/model.mjs';
+import { liveShell, projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
 // Live acceptance must fail if the requested backend is missing. Ordinary
@@ -42,7 +43,7 @@ const readOnlyTools = [
   ...(windowsForegroundAvailable() ? ['git'] : []),
   'grep',
   'ls',
-  ...(windowsForegroundAvailable() ? ['powershell'] : []),
+  ...(liveShell ? ['powershell'] : []),
   'read',
 ];
 
@@ -54,7 +55,7 @@ async function setup(t) {
   mkdirSync(dir);
   const data = join(root, 'private');
   mkdirSync(data);
-  const api = new ChatApi(join(data, 'chat.sqlite'));
+  const api = projectApi(join(data, 'chat.sqlite'));
   const server = createLocalServer(api);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -2713,6 +2714,7 @@ test('write respects the project boundary and file versions even for ignored fil
   writeFileSync(join(root, '.gitignore'), 'src/ignore.ts\n');
   writeFileSync(join(dir, 'known.ts'), 'keep');
   const turn = await run();
+  assert.equal(turn.status, 'completed', turn.error);
   assert.deepEqual(
     turn.changes.map((c) => c.path),
     ['src/missing', 'src/missing/new', 'src/ignore.ts', 'src/new.ts'],
@@ -2818,6 +2820,7 @@ test('T146 only contiguous full reads of the current version allow a rewrite', a
   const original = '\uFEFFone\r\n二\r\nthree';
   writeFileSync(disk, original);
   const turn = await run();
+  assert.equal(turn.status, 'completed', turn.error);
   assert.deepEqual(
     turn.tools.map((t) => t.state),
     ['completed', 'completed', 'completed', 'denied', 'completed', 'completed', 'denied'],
@@ -2964,6 +2967,7 @@ test('read-only directories expose neither edit nor write', async (t) => {
   ];
   const { dir, run, requests } = await directoryTurn(t, (_, n) => steps[n - 1]);
   const turn = await run();
+  if (!liveShell) assert.equal(turn.shellNotice, '测试环境未启用前台命令');
   assert.deepEqual(requests[0].body.tools.map((t) => t.function.name).sort(), readOnlyTools);
   assert.deepEqual(turn.changes, []);
   assert.deepEqual(readdirSync(dir), []);

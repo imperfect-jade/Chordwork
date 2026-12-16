@@ -3,24 +3,23 @@ import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { localFolders, ProjectFiles, windowsForegroundAvailable } from '@chordwork/adapters';
+import { localFolders, ProjectFiles } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
-import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
+import { projectApi } from './support/project-api.mjs';
+import { projectTemp } from './support/project-temp.mjs';
 
 function disk(t, shutdown) {
-  const home = mkdtempSync(join(tmpdir(), 'cw-review-'));
+  const home = projectTemp('cw-review-');
   const root = join(home, '验收 project');
   mkdirSync(root);
   mkdirSync(join(home, 'data'));
@@ -58,11 +57,11 @@ test('two file services saving the same baseline leave exactly the winning bytes
   assert.deepEqual(readdirSync(root), [path]);
 });
 
-async function session(t, reply) {
+async function session(t, reply, selectShell) {
   let close;
   const { home, root } = disk(t, () => close?.());
   const mock = await modelServer(reply);
-  const api = new ChatApi(join(home, 'data', 'chat.sqlite'));
+  const api = projectApi(join(home, 'data', 'chat.sqlite'), selectShell);
   const server = createLocalServer(api);
   server.listen(0, '127.0.0.1');
   close = async () => {
@@ -142,23 +141,48 @@ test('a project downgrade removes tools from an existing inherited session and p
   assert.equal((await cli.history(chatId)).turns.length, 3);
 });
 
-test('cancelling while waiting invalidates the command decision without creating the output directory', {
-  skip: !windowsForegroundAvailable(),
-}, async (t) => {
-  const { root, cli, web, run, requests } = await session(t, () => ({
-    tool: 'powershell',
-    args: {
-      command: 'Get-Location',
-      sandbox_permissions: 'require_escalated',
-      justification: '需要访问宿主',
+test('cancelling while waiting invalidates the command decision and prevents host execution', async (t) => {
+  let executions = 0;
+  const { root, cli, web, run, requests } = await session(
+    t,
+    (_, n) =>
+      n === 1
+        ? {
+            tool: 'powershell',
+            args: {
+              command: 'Set-Content -LiteralPath report -Value test',
+              sandbox_permissions: 'require_escalated',
+              justification: '需要访问宿主',
+            },
+          }
+        : { parts: ['unexpected second request'] },
+    async (mode) => {
+      assert.equal(mode, 'powershell');
+      return {
+        kind: mode,
+        prepareCommand: (_request, execution) => {
+          assert.equal(execution, 'escalated');
+          return {
+            cwd: root,
+            outputDirectory: root,
+            host: true,
+            shell: { kind: mode, path: 'powershell.exe' },
+            async run() {
+              executions++;
+              return { state: 'exited', exitCode: 0 };
+            },
+          };
+        },
+      };
     },
-  }));
+  );
   let decision;
   const turn = await run(0, 'workspace-write', async (d) => {
     decision = d;
     await web.cancel(d.chatId, d.turnId);
   });
-  assert.ok(decision);
+  assert.ok(decision, turn.shellNotice ?? turn.error);
+  assert.equal(executions, 0);
   assert.equal(turn.status, 'cancelled');
   await assert.rejects(cli.decideCommand(decision), { status: 409 });
   assert.equal(existsSync(join(root, 'report')), false);
