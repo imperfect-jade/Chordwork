@@ -8,7 +8,7 @@ import type {
   Project,
   Turn,
 } from '@chordwork/client';
-import { commandFileStatus, fileApprovalDetail } from '@chordwork/client';
+import { commandFileStatus, fileApprovalDetail, shellLabel } from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
   chatPermission,
@@ -48,7 +48,8 @@ function fileApprovalSummary(turn: Turn) {
 
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
-    `PowerShell · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    `${shellLabel(command)} · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
     command.command,
     `工作目录 ${command.cwd}`,
@@ -71,6 +72,7 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
 export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
+    if (turn.shellNotice) console.log(clean(turn.shellNotice));
     console.log(clean(`\n你  ${turn.input}`));
     if (turn.thinking) console.log(clean(`模型思考  ${turn.thinking}`));
     console.log(clean(`Pi  ${turn.answer}`));
@@ -115,6 +117,7 @@ export async function exchange(
   requests?: string,
   shownMode?: string,
   shownBinding?: number,
+  initialShell?: string,
 ): Promise<Turn> {
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
@@ -142,7 +145,15 @@ export async function exchange(
   if (shownMode && shownMode !== permission)
     throw new Error('权限已从其他入口变更，请用 /history 或 /project 刷新后发送');
   if (requests && (!permission || permission === 'none')) throw new Error('请先开启项目文件权限');
+  if (
+    initialShell !== undefined &&
+    initialShell !== 'auto' &&
+    initialShell !== 'bash' &&
+    initialShell !== 'powershell'
+  )
+    throw new Error('请选择 auto、bash 或 powershell');
   const message = {
+    initialShell: initialShell as 'auto' | 'bash' | 'powershell' | undefined,
     id: crypto.randomUUID(),
     chatId,
     input,
@@ -157,6 +168,7 @@ export async function exchange(
   let printed = '';
   let thought = '';
   let thinking = false;
+  let notified = false;
   const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
   let lastApproval: string | undefined;
   const stop = () => {
@@ -191,13 +203,17 @@ export async function exchange(
         process.stderr.write('\n');
         thinking = false;
       }
+      if (turn.shellNotice && !notified) {
+        console.error(clean(turn.shellNotice));
+        notified = true;
+      }
       if (turn.fileApproval && turn.fileApproval.id !== lastApproval) {
         console.error(fileApprovalSummary(turn));
         lastApproval = turn.fileApproval.id;
       }
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);
-        if (command.state === 'waiting' && !previous) {
+        if (!previous && (!json || command.state === 'waiting')) {
           console.error(clean(`\n${commandSummary(command, chatId, turn.id)}`));
         }
         if (!json) {
@@ -205,15 +221,11 @@ export async function exchange(
           if (offset < command.outputStart) console.error('［已省略较早的输出］');
           const delta = command.output.slice(Math.max(0, offset - command.outputStart));
           if (delta) process.stderr.write(clean(delta));
-          if (
-            previous?.state !== command.state &&
-            command.state !== 'waiting' &&
-            command.state !== 'running'
-          ) {
+          if (previous?.state !== command.state && command.state !== 'waiting' && previous) {
             const exitCode = command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`;
             console.error(
               clean(
-                `\nPowerShell · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
+                `\n${shellLabel(command)} · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
               ),
             );
             const status = commandFileStatus(command);

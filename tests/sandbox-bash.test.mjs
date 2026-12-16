@@ -19,7 +19,7 @@ test('T248 Git Bash discovery validates the whole installation without launching
   function install(base, layout) {
     for (const file of [
       'cmd/git.exe',
-      layout + '/bin/git.exe',
+      `${layout}/bin/git.exe`,
       'bin/bash.exe',
       'usr/bin/bash.exe',
       'etc/fstab',
@@ -46,7 +46,12 @@ test('T248 Git Bash discovery validates the whole installation without launching
   assert.ok(windowsToolchain(project).tools.some((t) => t.name === 'git'));
 });
 
-import { localFolders, ProjectFiles, prepareWindowsCommand } from '@chordwork/adapters';
+import {
+  localFolders,
+  ProjectFiles,
+  prepareWindowsCommand,
+  projectAccess,
+} from '@chordwork/adapters';
 import { checkShell } from '../packages/adapters/dist/sandbox/foreground.js';
 
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
@@ -78,7 +83,7 @@ node -e "if(process.env.PI_BASH_COMMAND)process.exit(2);console.log(require('fs'
 printf '%s' "$(printf '%s' '中文\\xyz')"
 exit 37`;
       const { output, result } = await run(command);
-      assert.equal(output.trim(), marker + marker + '\n中文\\xyz');
+      assert.equal(output.trim(), `${marker + marker}\n中文\\xyz`);
       assert.equal(result.exitCode, 37);
     }),
   );
@@ -90,4 +95,46 @@ exit 37`;
   assert.equal(npm.result.exitCode, 0, npm.output);
   assert.match(npm.output, /12345/);
   assert.equal((await run('sleep 10', 1)).result.state, 'timed-out');
+  const stop = new AbortController();
+  const cancelled = await prepareWindowsCommand(
+    files,
+    { command: 'echo ready; sleep 10' },
+    chain,
+  ).run({
+    signal: stop.signal,
+    onData: (s) => {
+      if (s.includes('ready')) stop.abort();
+    },
+  });
+  assert.equal(cancelled.state, 'cancelled');
+});
+
+test('T249 automatic fallback checks PowerShell, explicit Bash stays disabled without an installation', {
+  skip: !live,
+}, async (t) => {
+  const root = projectTemp('cw-shell-choice-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const key of ['ProgramFiles', 'ProgramFiles(x86)', 'PATH']) {
+    const original = process.env[key];
+    process.env[key] = root;
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+  }
+  const access = projectAccess(new ProjectFiles(localFolders.bind(root, false, []), ':memory:'));
+  const signal = AbortSignal.timeout(20000);
+  const bash = await access.selectShell('bash', signal);
+  assert.equal(bash.prepareCommand, undefined);
+  assert.match(bash.notice, /Git Bash/);
+  const auto = await access.selectShell('auto', signal);
+  assert.equal(auto.kind, 'powershell');
+  assert.match(auto.notice, /Git Bash.*Windows PowerShell/);
+  assert.equal(auto.prepareCommand({ command: 'Get-Location' }).shell.kind, 'powershell');
+});
+
+import { shellLabel } from '@chordwork/client';
+
+test('T256 old command history never guesses an installation path', () => {
+  assert.equal(shellLabel({}), 'PowerShell（历史记录）');
 });

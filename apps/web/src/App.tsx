@@ -494,6 +494,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   </span>
                   <ChevronDown />
                 </button>
+                {project && c.permission && c.permission !== 'none' && (
+                  <select
+                    className="shellPicker"
+                    aria-label="前台命令解释器"
+                    title="前台命令解释器"
+                    value={c.shell}
+                    disabled={!inputReady || !!c.running}
+                    onChange={(e) => void c.changeShell(e.target.value as typeof c.shell)}
+                  >
+                    <option value="auto">Git Bash 优先</option>
+                    <option value="bash">Git Bash</option>
+                    <option value="powershell">Windows PowerShell</option>
+                  </select>
+                )}
                 {project && c.permission && (
                   <PermissionSelect
                     value={c.override ?? 'inherit'}

@@ -3,6 +3,7 @@ import {
   commandFileStatus,
   fileApprovalDetail,
   gitLabel,
+  shellLabel,
   type Turn,
 } from '@chordwork/client';
 import { Terminal } from 'lucide-react';
@@ -24,6 +25,9 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
   return (
     <>
       <div className="commandScope">
+        <span>
+          {shellLabel(c)} {c.shell?.path}
+        </span>
         <span>
           {c.command.split('\n').length} 行 · {Array.from(c.command).length} 字符
         </span>
@@ -123,7 +127,7 @@ export function ApprovalCard({
             <div className="approvalTitle">
               <strong role="status">
                 <Terminal size={17} />
-                允许运行这条 PowerShell 命令吗？
+                允许运行这条 {shellLabel(command)} 命令吗？
               </strong>
               <button type="button" onClick={() => preview.current?.showModal()}>
                 查看全文
@@ -201,7 +205,9 @@ export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
         <details key={c.id}>
           <summary>
             <span className="commandTitle">
-              <span>{c.command.split('\n')[0]}</span>
+              <span>
+                {shellLabel(c)} · {c.command.split('\n')[0]}
+              </span>
               <span>
                 {states[c.state]}
                 {c.exitCode !== undefined && ` · 退出码 ${c.exitCode}`}

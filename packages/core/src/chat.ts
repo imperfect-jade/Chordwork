@@ -22,6 +22,7 @@ import {
   type CommandOptions,
   type CommandRequest,
   type FileEdit,
+  type PreparedCommand,
   type ProjectAccess,
   workspacePermissions,
 } from './workspace.js';
@@ -53,6 +54,8 @@ type Open = (
   context: { sequence: number; checkpoint: ContextCheckpoint | undefined },
 ) => Promise<AgentSession>;
 interface Job {
+  probe?: AbortController;
+  prepareShell?(): Promise<void>;
   chat: Chat;
   turn: Turn;
   session?: AgentSession;
@@ -124,6 +127,7 @@ export class Conversations {
         previous.input !== input.input ||
         previous.maxRequests !== input.maxRequests ||
         previous.permission !== input.permission ||
+        previous.initialShell !== input.initialShell ||
         previous.initialPermission !== input.initialPermission ||
         saved?.chat.model.key !== modelKey ||
         saved.turns[version]?.id !== id
@@ -141,6 +145,8 @@ export class Conversations {
       throw new ChatError(409, '本对话正在生成回复');
     if ((saved?.chat.version ?? 0) !== version || (saved && saved.chat.model.key !== modelKey))
       throw new ChatError(409, '对话已更新，请刷新后再发送');
+    if (input.initialShell && (saved || !project))
+      throw new ChatError(400, '仅新项目对话可指定初始 Shell');
     if (input.initialPermission && (saved || !input.permission))
       throw new ChatError(400, '仅新对话可指定初始权限');
     const permission = saved?.chat.permission ?? input.initialPermission;
@@ -170,6 +176,7 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
+      shellPreference: saved?.chat.shellPreference ?? input.initialShell,
       permission,
       contextStart: saved?.chat.contextStart,
       title:
@@ -188,6 +195,7 @@ export class Conversations {
       input: input.input,
       permission: input.permission,
       initialPermission: input.initialPermission,
+      initialShell: input.initialShell,
       maxRequests: input.maxRequests,
       answer: '',
       status: 'running',
@@ -198,8 +206,7 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand, commandTools, git, prepareGitOperation, editGitIndex } =
-        this.access(project);
+      const { files, selectShell, git, prepareGitOperation, editGitIndex } = this.access(project);
       turn.changes = [];
       const confirm: NonNullable<Parameters<typeof prepareFiles>[4]> = async (request, signal) => {
         if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
@@ -282,11 +289,24 @@ export class Conversations {
           });
         }
       }
-      if (prepareCommand) {
-        if (commandTools) workspace.commandTools = commandTools;
-        workspace.command = (request, options) =>
-          this.runCommand(job, prepareCommand, recordCommand, request, options);
-      }
+      if (selectShell)
+        job.prepareShell = async () => {
+          const probe = new AbortController();
+          job.probe = probe;
+          const selected = await selectShell(chat.shellPreference ?? 'auto', probe.signal);
+          probe.signal.throwIfAborted();
+          if (selected.notice) {
+            turn.shellNotice = selected.notice;
+            this.publish(job);
+          }
+          const prepare = selected.prepareCommand;
+          if (prepare && selected.kind) {
+            workspace.shell = selected.kind;
+            workspace.commandTools = selected.commandTools ?? [];
+            workspace.command = (request, options) =>
+              this.runCommand(job, prepare, recordCommand, request, options);
+          }
+        };
       turn.requests = 0;
       task = { workspace, maxRequests: input.maxRequests ?? null };
     }
@@ -377,7 +397,7 @@ export class Conversations {
 
   private async runCommand(
     job: Job,
-    prepareCommand: NonNullable<ProjectAccess['prepareCommand']>,
+    prepareCommand: (request: CommandRequest) => PreparedCommand,
     recordCommand: ReturnType<typeof prepareFiles>['recordCommand'],
     request: CommandRequest,
     options: CommandOptions,
@@ -390,6 +410,7 @@ export class Conversations {
       id: crypto.randomUUID(),
       command: request.command,
       cwd: prepared.cwd,
+      shell: prepared.shell,
       toolchain: prepared.toolchain,
       outputDirectory: prepared.outputDirectory,
       state: 'waiting',
@@ -473,6 +494,8 @@ export class Conversations {
     }
     this.watch(job);
     try {
+      if (job.prepareShell) await job.prepareShell();
+      if (job.stopped) return;
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         sequence,
         checkpoint,
@@ -556,6 +579,7 @@ export class Conversations {
   private stop(job: Job, reason: 'timeout' | 'cancelled') {
     if (job.stopped) return;
     job.stopped = reason;
+    job.probe?.abort();
     job.approval?.resolve(false);
     void job.session?.cancel();
   }

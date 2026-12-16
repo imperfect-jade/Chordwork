@@ -25,6 +25,9 @@ export const connectionSchema = z.strictObject({
   model: z.string().trim().min(1).max(160),
   apiKey: z.string().trim().min(1).max(4096),
 });
+const preference = z.enum(['auto', 'bash', 'powershell']);
+export const shellChangeSchema = z.strictObject({ chatId: id, mode: preference });
+export type ShellChange = z.infer<typeof shellChangeSchema>;
 export const sendSchema = z.strictObject({
   id,
   chatId: id,
@@ -34,6 +37,7 @@ export const sendSchema = z.strictObject({
   modelKey: key,
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
+  initialShell: preference.optional(),
   maxRequests: maxRequests.optional(),
   input: z.string().trim().min(1).max(8000),
 });
@@ -48,6 +52,7 @@ const commandSchema = z.object({
   id,
   command: z.string(),
   cwd: z.string(),
+  shell: z.object({ kind: z.enum(['bash', 'powershell']), path: z.string().min(1) }).optional(),
   toolchain: z
     .array(z.object({ name: z.enum(['node', 'npm.cmd', 'git']), path: z.string() }))
     .optional(),
@@ -83,6 +88,7 @@ export const chatSchema = z.object({
   id,
   projectId: id.optional(),
   permission: permissionSchema.optional(),
+  shellPreference: preference.optional(),
   contextStart: count.optional(),
   workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
@@ -103,8 +109,10 @@ export const turnSchema = z.object({
   omitted: count,
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
+  initialShell: preference.optional(),
   maxRequests: maxRequests.optional(),
   tools: z.array(toolRecordSchema).optional(),
+  shellNotice: z.string().optional(),
   commands: z.array(commandSchema).optional(),
   fileApproval: z
     .object({

@@ -92,14 +92,21 @@ export interface ProjectSource {
 /** Files and command preparation must refer to the same project binding. */
 export interface ProjectAccess {
   files: ProjectSource;
+  selectShell?(
+    mode: 'auto' | 'bash' | 'powershell',
+    signal: AbortSignal,
+  ): Promise<{
+    notice?: string;
+    kind?: 'bash' | 'powershell';
+    commandTools?: string[];
+    prepareCommand?: (request: CommandRequest) => PreparedCommand;
+  }>;
   editGitIndex?(edit: GitIndexEdit, signal: AbortSignal): Promise<void>;
   prepareGitOperation?(
     edit: GitReviewed,
     signal: AbortSignal,
   ): Promise<{ plan: GitPlan; apply(signal: AbortSignal): Promise<GitReceipt> }>;
   git?(query: GitQuery, signal: AbortSignal): Promise<GitResult>;
-  commandTools?: string[];
-  prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
 }
 
 /** Full snapshots. The Harness computes the patch before submitting it to the host. */
@@ -159,6 +166,7 @@ export interface FileReview {
 }
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
+  shell?: 'bash' | 'powershell';
   transfer?(
     operation: 'move' | 'copy',
     source: string,
@@ -211,6 +219,7 @@ export interface CommandChanges {
 }
 
 export interface PreparedCommand {
+  shell: NonNullable<CommandRecord['shell']>;
   cwd: string;
   toolchain?: CommandRecord['toolchain'];
   outputDirectory?: string | undefined;

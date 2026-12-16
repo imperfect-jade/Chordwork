@@ -132,6 +132,13 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   };
 }
 
+export function shellLabel(command: CommandRecord) {
+  return !command.shell
+    ? 'PowerShell（历史记录）'
+    : command.shell.kind === 'bash'
+      ? 'Git Bash'
+      : 'Windows PowerShell';
+}
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
   if (command.state === 'waiting')

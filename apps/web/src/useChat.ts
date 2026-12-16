@@ -5,6 +5,7 @@ import {
   type Permission,
   type Project,
   ServiceError,
+  type ShellChange,
   type Turn,
 } from '@chordwork/client';
 import { useCallback, useEffect, useState } from 'react';
@@ -24,6 +25,20 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [modelKey, setModel] = useState('');
+  const [initialShell, setInitialShell] = useState<ShellChange['mode']>('auto');
+  async function changeShell(mode: ShellChange['mode']) {
+    if (!id) return setInitialShell(mode);
+    setSetting(true);
+    setNotice('');
+    try {
+      await client.setShell({ chatId: id, mode });
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setNotice(explain(e));
+    } finally {
+      setSetting(false);
+    }
+  }
   const [initialPermission, setInitialPermission] = useState<{
     mode: Permission;
     fileHistoryFrom: number;
@@ -158,6 +173,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   function choose(next: string, scope = '') {
     if (sending || setting) return;
     setInitialPermission(undefined);
+    setInitialShell('auto');
     setNotice('');
     if (next !== id) setHistory(undefined);
     setDraftProject(next ? '' : scope);
@@ -215,6 +231,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         bindingVersion: project?.bindingVersion,
         input: draft,
         permission,
+        initialShell: !id && project ? initialShell : undefined,
         initialPermission: !id && permission ? override : undefined,
         maxRequests: permission && permission !== 'none' && limit ? limit : undefined,
         modelKey: model.key,
@@ -222,6 +239,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       });
       setDraft('');
       setInitialPermission(undefined);
+      setInitialShell('auto');
       setDraftProject('');
       select(target);
     } catch (error) {
@@ -266,6 +284,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     permission,
     override,
     changePermission,
+    changeShell,
+    shell: id ? (chat?.shellPreference ?? 'auto') : initialShell,
     setting,
     limit,
     setLimit,

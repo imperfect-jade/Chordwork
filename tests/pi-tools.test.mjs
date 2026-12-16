@@ -43,6 +43,7 @@ async function game(t, replies, { allow = true, limit = replies.length, command 
   const load = async () => readFile(settings, 'utf8');
   const writes = [];
   const workspace = {
+    shell: command ? 'powershell' : undefined,
     command,
     ...projectWorkspace({
       read: load,

@@ -21,6 +21,7 @@ import { runMxc } from './process.js';
 import { windowsToolchain } from './toolchain.js';
 
 const writing = new Set<string>();
+class ShellUnavailable extends ChatError {}
 
 // Capture $? inside the block as in Pi, but defer exit until the formatter
 // finishes. Windows PowerShell 5.1 otherwise discards buffered table rows.
@@ -66,15 +67,49 @@ async function publishOutput(stream: AsyncIterable<string>, onData: (text: strin
 }
 
 export function projectAccess(files: ProjectFiles): ProjectAccess {
-  if (!windowsForegroundAvailable() || !process.env.SYSTEMROOT) return { files };
-  const toolchain = windowsToolchain(files.checkAvailable());
+  if (process.platform !== 'win32') return { files };
+  if (!windowsForegroundAvailable() || !process.env.SYSTEMROOT)
+    return {
+      files,
+      selectShell: async () => ({ notice: 'Windows MXC 运行环境不可用，本轮已停用前台命令' }),
+    };
+
   return {
     files,
     prepareGitOperation: (edit, signal) => prepareGitOperation(files, edit, signal),
     editGitIndex: (edit, signal) => editGitIndex(files, edit, signal),
     git: (query, signal) => queryGit(files, query, signal),
-    commandTools: toolchain.tools.map((tool) => tool.name),
-    prepareCommand: (request) => prepareWindowsCommand(files, request, toolchain),
+    async selectShell(mode, signal) {
+      const failures: string[] = [];
+      for (const kind of ['bash', 'powershell'] as const) {
+        if (mode !== 'auto' && mode !== kind) continue;
+        const name = kind === 'bash' ? 'Git Bash' : 'Windows PowerShell';
+        try {
+          const chain = windowsToolchain(files.checkAvailable(), kind === 'bash');
+          if (kind === 'bash' && !chain.launcher)
+            throw new ShellUnavailable(503, '未找到完整可信的安装与运行库');
+          if (contains(files.checkAvailable(), await realpath(tmpdir())))
+            throw new ChatError(403, '系统临时目录位于项目内');
+          await checkShell(chain, signal);
+          const commandTools: string[] = chain.tools.map((t) => t.name);
+          if (chain.npmScript) commandTools.push('npm');
+          return {
+            kind,
+            commandTools,
+            ...(failures.length && { notice: `${failures.join('；')}。本轮使用 ${name}` }),
+            prepareCommand: (request: CommandRequest) =>
+              prepareWindowsCommand(files, request, chain),
+          };
+        } catch (error) {
+          signal.throwIfAborted();
+          failures.push(
+            `${name} 不可用（${error instanceof ChatError ? error.message : '隔离环境准备失败'}）`,
+          );
+          if (!(error instanceof ShellUnavailable)) break;
+        }
+      }
+      return { notice: `${failures.join('；')}。本轮已停用前台命令` };
+    },
   };
 }
 
@@ -99,11 +134,14 @@ export function prepareWindowsCommand(
     if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(visible))
       throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
   }
-  const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershell = powerShellPath(systemRoot);
   if (!toolchain.launcher) toolchain.bindExecutable(powershell);
   else if (!toolchain.tools.some((tool) => tool.name === 'node'))
-    throw new ChatError(503, '缺少容器启动所需的 Node');
+    throw new ShellUnavailable(503, '缺少容器启动所需的 Node');
   return {
+    shell: toolchain.launcher
+      ? { kind: 'bash', path: toolchain.launcher }
+      : { kind: 'powershell', path: powershell },
     cwd: scope.cwd,
     toolchain: toolchain.tools,
     outputDirectory: scope.outputDirectory,
@@ -182,6 +220,9 @@ export function prepareWindowsCommand(
   };
 }
 
+function powerShellPath(systemRoot: string) {
+  return join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
 function powerShellLaunch(
   powershell: string,
   command: string,
@@ -212,24 +253,39 @@ function powerShellLaunch(
 function bashLaunch(path: string, command: string) {
   const config = getShellConfig(path);
   if (config.commandTransport !== 'env' || config.shell !== path)
-    throw new ChatError(503, 'Pi Bash 参数不兼容');
-  const source = `
- const fs=require('node:fs'),p=require('node:path'),tmp=require('node:os').tmpdir();
- const relative=p.relative(process.env.TMPDIR,tmp);
- if(p.isAbsolute(relative)||relative.split(p.sep)[0]==='..')throw Error('Invalid MXC temporary directory');
- fs.mkdirSync(tmp,{recursive:true});
- const child=require('node:child_process').spawnSync(${JSON.stringify(path)},${JSON.stringify(['--noprofile', '--norc', ...config.args])},{stdio:'inherit'});
- if(child.error)throw child.error;
- process.exitCode=child.status??1;`;
-  const encoded = Buffer.from(source).toString('base64');
+    throw new ShellUnavailable(503, 'Pi Bash 参数不兼容');
+  const configData = Buffer.from(
+    JSON.stringify([path, ['--noprofile', '--norc', ...config.args]]),
+  ).toString('base64');
+  const source = [
+    "const fs=require('node:fs'),p=require('node:path'),tmp=require('node:os').tmpdir()",
+    'const relative=p.relative(process.env.TMPDIR,tmp)',
+    "if(p.isAbsolute(relative)||relative.split(p.sep)[0]==='..')throw Error('Invalid MXC temporary directory')",
+    'fs.mkdirSync(tmp,{recursive:true})',
+    `const [path,args]=JSON.parse(Buffer.from('${configData}','base64').toString())`,
+    "const child=require('node:child_process').spawnSync(path,args,{stdio:'inherit'})",
+    'if(child.error)throw child.error',
+    'process.exitCode=child.status??1',
+  ].join(';');
   return {
-    line: `"${process.execPath}" -e "eval(Buffer.from('${encoded}','base64').toString())"`,
+    line: `"${process.execPath}" -e "${source}"`,
     env: { [SHELL_COMMAND_ENV_VAR]: command },
   };
 }
 
+// At most one successful installation per Shell. Never cache project permissions.
+const verified = new Map<string, string>();
 export async function checkShell(chain: ReturnType<typeof windowsToolchain>, signal: AbortSignal) {
-  const root = await mkdtemp(join(await realpath(tmpdir()), 'chordwork-shell-'));
+  signal.throwIfAborted();
+  const base = await realpath(tmpdir());
+  const systemRoot = process.env.SYSTEMROOT;
+  if (!systemRoot) throw new ChatError(503, '缺少 Windows 系统目录');
+  const kind = chain.launcher ? 'bash' : 'powershell';
+  if (!chain.launcher) chain.bindExecutable(powerShellPath(systemRoot));
+  const key = JSON.stringify([base, systemRoot, chain.fingerprint()]);
+  if (verified.get(kind) === key) return;
+  verified.delete(kind);
+  const root = await mkdtemp(join(base, 'chordwork-shell-'));
   try {
     const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
     const command = chain.launcher
@@ -244,11 +300,12 @@ export async function checkShell(chain: ReturnType<typeof windowsToolchain>, sig
     });
     signal.throwIfAborted();
     if (result.state !== 'exited' || result.exitCode !== 37 || output.trim() !== '验证')
-      throw new ChatError(
+      throw new ShellUnavailable(
         503,
         `命令、管道或临时目录检查失败（${result.state === 'exited' ? result.exitCode : result.state}）`,
       );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+  verified.set(kind, key);
 }

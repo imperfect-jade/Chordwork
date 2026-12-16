@@ -103,6 +103,7 @@ async function session(t, reply) {
           projectId,
           version,
           permission,
+          initialShell: version === 0 ? 'powershell' : undefined,
           modelKey: key,
           input: 'check fixture',
         });

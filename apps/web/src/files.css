@@ -213,6 +213,18 @@
 .composer > .row {
   justify-content: flex-start;
 }
+.composer .shellPicker {
+  min-width: 0;
+  max-width: 32%;
+  border: 0;
+  background: transparent;
+  color: #535664;
+  font: inherit;
+  font-size: 13px;
+}
+.commandScope span {
+  overflow-wrap: anywhere;
+}
 .composer .picker {
   min-width: 0;
 }

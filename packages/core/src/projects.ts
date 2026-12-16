@@ -6,6 +6,7 @@ import type {
   PermissionChange,
   Project,
   RebindTarget,
+  ShellChange,
 } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
@@ -111,6 +112,14 @@ export class Projects {
     );
     if (duplicate)
       throw new ChatError(409, `该文件夹已绑定项目「${duplicate.name}」，请直接打开该项目`);
+  }
+
+  setShell({ chatId, mode }: ShellChange) {
+    const chat = this.source(chatId);
+    if (!chat.projectId || chat.workflow) throw new ChatError(400, '仅普通项目对话可选择 Shell');
+    if (chat.running) throw new ChatError(409, '请先停止当前对话或等待完成');
+    this.store.updateChat({ ...chat, shellPreference: mode });
+    this.changed();
   }
 
   setPermission(change: PermissionChange) {

@@ -1,5 +1,6 @@
 import { ChatError, type TaskWorkspace } from '@chordwork/core';
 import {
+  createBashToolDefinition,
   createPowerShellToolDefinition,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
@@ -14,18 +15,28 @@ export function foregroundTool(
   cwd: string,
   run: NonNullable<TaskWorkspace['command']>,
   active: () => boolean,
+  shell: NonNullable<TaskWorkspace['shell']>,
   tools?: string[],
 ): ToolDefinition {
-  const definition = createPowerShellToolDefinition(cwd, { exposeSessionEnvironment: false });
+  const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
+  const definition = create(cwd, { exposeSessionEnvironment: false });
   return defineTool({
     ...definition,
     executionMode: 'sequential',
     description:
-      'Run Windows PowerShell 5.1. Batches containing this tool run sequentially, with separate approval for each command. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. Project read-only except an explicitly approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
+      (shell === 'bash'
+        ? 'Run Git Bash without profiles. ' +
+          (tools?.includes('npm')
+            ? 'Use npm for offline scripts. '
+            : tools?.includes('npm.cmd')
+              ? 'Only npm.cmd is installed. '
+              : 'npm is unavailable. ')
+        : 'Run Windows PowerShell 5.1. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. ') +
+      'Batches containing this tool run sequentially, with separate approval for each command. Project read-only except an explicitly approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
       (tools
         ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
         : ''),
-    promptSnippet: 'Run approved PowerShell commands in the project with network blocked.',
+    promptSnippet: `Run approved ${shell} commands in the project with network blocked.`,
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 8000 }),
       outputDirectory: Type.Optional(
@@ -46,7 +57,7 @@ export function foregroundTool(
     }),
     async execute(id, args, signal, onUpdate, ctx) {
       if (!signal || !active()) throw new Error('Inactive tool');
-      const tool = createPowerShellToolDefinition(cwd, {
+      const tool = create(cwd, {
         exposeSessionEnvironment: false,
         operations: {
           async exec(command, _cwd, options) {

@@ -46,7 +46,14 @@ test('T183 only inactivity times out, and waiting for approval suspends the cloc
     () => {},
     () => ({
       files: { checkAvailable: () => '/test' },
-      prepareCommand: () => ({ cwd: '/test', run: async () => ({ state: 'exited', exitCode: 0 }) }),
+      selectShell: async () => ({
+        kind: 'bash',
+        prepareCommand: () => ({
+          shell: { kind: 'bash', path: '/bin/bash' },
+          cwd: '/test',
+          run: async () => ({ state: 'exited', exitCode: 0 }),
+        }),
+      }),
     }),
   );
   const turn = engine.send(body, model);
@@ -125,6 +132,10 @@ test('database excludes another writer, preserves partial text and never replays
       id,
       chatId,
       input,
+      commands: [
+        { state: 'completed' },
+        { state: 'waiting', shell: { kind: 'bash', path: 'fixture/bash.exe' } },
+      ],
       answer: 'partial',
       created: 1,
       omitted: 0,
@@ -141,6 +152,10 @@ test('database excludes another writer, preserves partial text and never replays
   assert.equal(restarted.list()[0].running, false);
   assert.equal(restarted.findTurn(id).status, 'interrupted');
   assert.equal(restarted.findTurn(id).answer, 'partial');
+  const [legacy, pending] = restarted.findTurn(id).commands;
+  assert.equal(legacy.shell, undefined);
+  assert.equal(pending.state, 'interrupted');
+  assert.deepEqual(pending.shell, { kind: 'bash', path: 'fixture/bash.exe' });
   let seen;
   const engine = new Conversations(
     restarted,

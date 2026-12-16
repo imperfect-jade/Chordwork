@@ -41,6 +41,7 @@ import {
   type SendInput,
   type ServiceAction,
   type ServiceCheck,
+  type ShellChange,
   searchResultSchema,
   servicesSchema,
   textFileSchema,
@@ -90,6 +91,7 @@ export type {
   ServiceAction,
   ServiceCheck,
   ServiceView,
+  ShellChange,
   TextFile,
   ToolTrace,
   Turn,
@@ -179,6 +181,10 @@ export class ChatClient {
   async index() {
     return indexSchema.parse(await (await this.request('conversations')).json());
   }
+  async setShell(change: ShellChange) {
+    await this.request('shell', change);
+  }
+
   async setPermission(change: PermissionChange) {
     await this.request('permissions', change);
   }

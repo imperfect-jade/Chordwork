@@ -1828,6 +1828,7 @@ test('read-only permission and a one-request limit cannot yield a write', async 
     input: 'test',
     permission: 'read-only',
     initialPermission: 'read-only',
+    initialShell: 'powershell',
     maxRequests: 1,
   });
   assert.equal(turn.status, 'failed');
@@ -1974,7 +1975,12 @@ async function directoryTurn(t, respond, editable = false) {
     permission,
     maxRequests: 12,
   };
-  return { ...project, input, requests: mock.requests, run: () => runTurn(project.web, input) };
+  return {
+    ...project,
+    input,
+    requests: mock.requests,
+    run: () => runTurn(project.web, { ...input, initialShell: 'powershell' }),
+  };
 }
 
 test('T226 Windows Pi compares original turn, live disk and all Git scopes without taking credit for user edits', {

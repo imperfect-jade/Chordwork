@@ -128,6 +128,7 @@ const Message = memo(function Message({
           >
             {turn.answer}
           </Markdown>
+          {turn.shellNotice && <p role="status">{turn.shellNotice}</p>}
           <CommandHistory commands={turn.commands ?? []} />
           {!!turn.changes?.length && (
             <ChangeCard

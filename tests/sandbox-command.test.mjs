@@ -19,12 +19,12 @@ import {
   localFolders,
   ProjectFiles,
   prepareWindowsCommand,
-  projectAccess,
   windowsForegroundAvailable,
 } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
+import { windowsToolchain } from '../packages/adapters/dist/sandbox/toolchain.js';
 import { modelServer } from './support/model.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -65,10 +65,13 @@ test('command scopes reject project-root writes, private paths, and stale direct
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
 const runCli = promisify(execFile);
 
-test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC workspace', {
-  skip: !live,
-  timeout: 45000,
-}, async (t) => {
+for (const bash of [true, false])
+  test(
+    `T177/T252 ${bash ? 'Bash' : 'PowerShell'} offline Git, Node and npm scripts run inside the approved MXC workspace`,
+    { skip: !live, timeout: 45000 },
+    (t) => offlineBuild(t, bash),
+  );
+async function offlineBuild(t, bash) {
   const { root, files, project, privateRoot } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(project, '.git', 'objects'), { recursive: true });
@@ -109,25 +112,36 @@ test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC
   `,
   );
   writeFileSync(join(project, 'result.ts'), 'export const result: string = "构建完成";');
-  const command = [
-    '$ErrorActionPreference = "Stop"',
-    'node --version',
-    'git --version',
-    'git status --short',
-    'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
-    'git diff --no-index -- package.json result.ts',
-    'if ($LASTEXITCODE -ne 1) { exit 23 }',
-    'npm.cmd --version',
-    'npm test',
-    'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
-    'npm.cmd run build',
-  ].join('; ');
+  const command = bash
+    ? `node --version && git --version && git status --short || exit 22
+git diff --no-index -- package.json result.ts
+[ "$?" = 1 ] || exit 23
+npm test && npm run build`
+    : [
+        '$ErrorActionPreference = "Stop"',
+        'node --version',
+        'git --version',
+        'git status --short',
+        'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+        'git diff --no-index -- package.json result.ts',
+        'if ($LASTEXITCODE -ne 1) { exit 23 }',
+        'npm.cmd --version',
+        'npm test',
+        'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+        'npm.cmd run build',
+      ].join('; ');
   let output = '';
   let changes;
   const previous = process.env.CHORDWORK_FIXTURE_MARKER;
   process.env.CHORDWORK_FIXTURE_MARKER = 'host-only';
   try {
-    const result = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
+    const chain = windowsToolchain(project, bash);
+    if (bash) assert.ok(chain.launcher);
+    const result = await prepareWindowsCommand(
+      files,
+      { command, outputDirectory: 'build' },
+      chain,
+    ).run({
       signal: AbortSignal.timeout(35000),
       onData(text) {
         output += text;
@@ -158,7 +172,7 @@ test('T177 Windows offline Git, Node and npm scripts run inside the approved MXC
     if (previous === undefined) delete process.env.CHORDWORK_FIXTURE_MARKER;
     else process.env.CHORDWORK_FIXTURE_MARKER = previous;
   }
-});
+}
 
 function fakeGit(root, layout = 'mingw64') {
   const cmd = join(root, 'cmd');
@@ -175,7 +189,11 @@ function withPath(path, files) {
   const previous = process.env.PATH;
   process.env.PATH = path;
   try {
-    return projectAccess(files);
+    const chain = windowsToolchain(files.checkAvailable());
+    return {
+      commandTools: chain.tools.map((t) => t.name),
+      prepareCommand: (request) => prepareWindowsCommand(files, request, chain),
+    };
   } finally {
     process.env.PATH = previous;
   }
@@ -287,90 +305,125 @@ test('T185 Windows MXC flushes the default PowerShell table before reporting suc
   assert.ok(output.includes(project), JSON.stringify(output));
 });
 
-test('T186 Pi requests separate approvals in order and returns each PowerShell result by call ID', {
-  skip: !live,
-  timeout: 40000,
-}, async (t) => {
-  const { root, project, privateRoot } = fixture();
-  writeFileSync(join(project, 'probe.txt'), 'abc');
-  const commands = [
-    'Get-ChildItem | Select-Object Name,Length',
-    'Write-Output should-not-run',
-    "Write-Output '  '",
-  ];
-  const mock = await modelServer((body) =>
-    body.messages.at(-1).role === 'tool'
-      ? { parts: ['done'] }
-      : { calls: commands.map((command) => ({ tool: 'powershell', args: { command } })) },
-  );
-  const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
-  const server = createLocalServer(api);
-  t.after(async () => {
-    mock.close();
-    server.close();
-    server.closeAllConnections();
-    await api.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
-  const { baseUrl, model, apiKey } = mock.config;
-  const connection = await client.configure({ baseUrl, model, apiKey });
-  const bound = await client.createProject({
-    id: crypto.randomUUID(),
-    name: 'fixture',
-    root: project,
-    createFolder: false,
-    defaultPermission: 'read-only',
-  });
-  const chatId = crypto.randomUUID();
-  const turnId = crypto.randomUUID();
-  const decisions = new Set();
-  for await (const event of client.events(AbortSignal.timeout(30000))) {
-    if (event.type === 'ready')
-      await client.send({
-        chatId,
-        id: turnId,
-        projectId: bound.id,
-        modelKey: connection.key,
-        input: 'fixture',
-        permission: 'read-only',
-        bindingVersion: 0,
-        version: 0,
-      });
-    if (event.type !== 'turn' || event.turn.id !== turnId) continue;
-    const records = event.turn.commands ?? [];
-    const pending = records.filter((c) => c.state === 'waiting');
-    assert.ok(pending.length <= 1);
-    const entry = pending[0];
-    if (entry && !decisions.has(entry.id)) {
-      assert.equal(entry.command, commands[decisions.size]);
-      assert.ok(records.every((c) => c.state !== 'running'));
-      decisions.add(entry.id);
-      await client.decideCommand({ chatId, turnId, id: entry.id, allow: decisions.size !== 2 });
+for (const kind of ['powershell', 'bash'])
+  test(`T186/T253 ${kind} Pi requests separate approvals in order and returns each shell result by call ID`, {
+    skip: !live,
+    timeout: 40000,
+  }, async (t) => {
+    const { root, project, privateRoot } = fixture();
+    writeFileSync(join(project, 'probe.txt'), 'abc');
+    const commands =
+      kind === 'bash'
+        ? ['wc -c probe.txt', 'echo should-not-run', "printf '  '"]
+        : [
+            'Get-ChildItem | Select-Object Name,Length',
+            'Write-Output should-not-run',
+            "Write-Output '  '",
+          ];
+    const mock = await modelServer((body) =>
+      body.messages.at(-1).role === 'tool'
+        ? { parts: ['done'] }
+        : { calls: commands.map((command) => ({ tool: kind, args: { command } })) },
+    );
+    const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
+    const server = createLocalServer(api);
+    t.after(async () => {
+      mock.close();
+      server.close();
+      server.closeAllConnections();
+      await api.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+    const { baseUrl, model, apiKey } = mock.config;
+    const connection = await client.configure({ baseUrl, model, apiKey });
+    const bound = await client.createProject({
+      id: crypto.randomUUID(),
+      name: 'fixture',
+      root: project,
+      createFolder: false,
+      defaultPermission: 'read-only',
+    });
+    const chatId = crypto.randomUUID();
+    const turnId = crypto.randomUUID();
+    const decisions = new Set();
+    for await (const event of client.events(AbortSignal.timeout(30000))) {
+      if (event.type === 'ready')
+        await client.send({
+          chatId,
+          id: turnId,
+          projectId: bound.id,
+          initialShell: kind === 'bash' ? undefined : kind,
+          modelKey: connection.key,
+          input: 'fixture',
+          permission: 'read-only',
+          bindingVersion: 0,
+          version: 0,
+        });
+      if (event.type !== 'turn' || event.turn.id !== turnId) continue;
+      const records = event.turn.commands ?? [];
+      const pending = records.filter((c) => c.state === 'waiting');
+      assert.ok(pending.length <= 1);
+      const entry = pending[0];
+      if (entry && !decisions.has(entry.id)) {
+        assert.equal(entry.shell.kind, kind);
+        assert.ok(entry.shell.path.endsWith(`${kind}.exe`));
+        await assert.rejects(client.setShell({ chatId, mode: 'auto' }), { status: 409 });
+        assert.equal(entry.command, commands[decisions.size]);
+        assert.ok(records.every((c) => c.state !== 'running'));
+        decisions.add(entry.id);
+        await client.decideCommand({ chatId, turnId, id: entry.id, allow: decisions.size !== 2 });
+      }
+      if (event.turn.status !== 'running') {
+        assert.equal(event.turn.status, 'completed');
+        break;
+      }
     }
-    if (event.turn.status !== 'running') {
-      assert.equal(event.turn.status, 'completed');
-      break;
-    }
-  }
-  assert.equal(decisions.size, 3);
-  const records = (await client.history(chatId)).turns[0].commands;
-  assert.deepEqual(
-    records.map((c) => c.state),
-    ['completed', 'denied', 'completed'],
-  );
-  assert.match(records[0].output, /probe\.txt\s+3/);
-  const results = mock.requests.at(-1).body.messages.filter((m) => m.role === 'tool');
-  assert.deepEqual(
-    results.map((m) => m.tool_call_id),
-    ['call_1', 'call_1_1', 'call_1_2'],
-  );
-  assert.match(results[0].content, /probe\.txt\s+3/);
-  assert.match(results[1].content, /用户拒绝/);
-  assert.match(results[2].content, /exit code 0.*no (?:visible )?output/i);
-});
+    assert.equal(decisions.size, 3);
+    const { rows } = await client.debugPage({ chatId, turnId });
+    const requests = rows.filter((r) => r.kind === 'request');
+    const tools = rows.filter((r) => r.kind === 'tool');
+    assert.equal(requests.length, 2);
+    assert.deepEqual(
+      tools.map((r) => r.name),
+      [kind, kind, kind],
+    );
+    t.diagnostic(
+      JSON.stringify({
+        kind,
+        states: requests.map((r) => r.state),
+        repeated: requests.flatMap((r) => r.tools).filter((r) => r.repeat).length,
+        cache: requests.map((r) => r.cacheReported),
+        outputs: tools.map((r) => r.length),
+      }),
+    );
+    assert.deepEqual(
+      mock.requests[0].body.tools
+        .map((t) => t.function.name)
+        .filter((n) => ['bash', 'powershell'].includes(n)),
+      [kind],
+    );
+    await client.setShell({ chatId, mode: 'powershell' });
+    assert.equal((await client.history(chatId)).chat.shellPreference, 'powershell');
+    const records = (await client.history(chatId)).turns[0].commands;
+    assert.deepEqual(
+      records.map((c) => c.state),
+      ['completed', 'denied', 'completed'],
+    );
+    assert.equal(records[0].shell.kind, kind);
+    const pattern = kind === 'bash' ? /3\s+probe\.txt/ : /probe\.txt\s+3/;
+    assert.match(records[0].output, pattern);
+    const results = mock.requests.at(-1).body.messages.filter((m) => m.role === 'tool');
+    assert.deepEqual(
+      results.map((m) => m.tool_call_id),
+      ['call_1', 'call_1_1', 'call_1_2'],
+    );
+    assert.match(results[0].content, pattern);
+    assert.match(results[1].content, /用户拒绝/);
+    assert.match(results[2].content, /exit code 0.*no (?:visible )?output/i);
+  });
 
 test('T151 invisible command and output path controls are refused before approval', {
   skip: !windowsForegroundAvailable(),
@@ -389,209 +442,232 @@ test('T151 invisible command and output path controls are refused before approva
   assert.doesNotThrow(() => prepareWindowsCommand(files, { command: 'Get-Location\r\nGet-Date' }));
 });
 
-test('T143 Windows Pi commands share one-time approvals and isolated output across Web and CLI', {
-  skip: !live,
-  timeout: 45000,
-}, async (t) => {
-  const { root, project, privateRoot } = fixture();
-  let shutdown;
-  t.after(async () => {
-    await shutdown?.();
-    rmSync(root, { recursive: true, force: true });
-  });
-  const source = join(project, 'source.txt');
-  const outside = join(root, 'outside.txt');
-  const output = join(project, 'build');
-  mkdirSync(output);
-  writeFileSync(source, 'original');
-  writeFileSync(outside, 'outside-content');
-  writeFileSync(join(privateRoot, 'private.txt'), 'app-contents');
-  writeFileSync(join(output, '.cw-write-pending'), 'unfinished-contents');
-  const oldText = '\uFEFF修改前\r\n';
-  writeFileSync(join(output, 'edit.txt'), oldText);
-  writeFileSync(join(output, 'remove.txt'), 'restore me');
-  writeFileSync(join(output, 'private.txt'), 'API_KEY=fixture-credential-content');
-  linkSync(outside, join(project, 'hardlink.txt'));
-  linkSync(outside, join(output, 'hardlink.txt'));
-  const command = [
-    "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
-    'Write-Output (Get-Location).Path',
-    'node --version',
-    'Start-Sleep -Milliseconds 1000',
-    'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
-    "Set-Content -LiteralPath build/edit.txt -Value '修改后' -ErrorAction Stop",
-    'Remove-Item -LiteralPath build/remove.txt -ErrorAction Stop',
-    'Set-Content -LiteralPath build/private.txt -Value harmless -ErrorAction Stop',
-    "try { Set-Content -LiteralPath source.txt -Value changed -ErrorAction Stop } catch { Write-Output 'source-blocked' }",
-    "try { Get-Content -LiteralPath hardlink.txt -ErrorAction Stop } catch { Write-Output 'hardlink-blocked' }",
-    "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
-    "try { Get-Content -LiteralPath 'app data/private.txt' -ErrorAction Stop } catch { Write-Output 'app-data-blocked' }",
-    "try { Get-Content -LiteralPath 'build/.cw-write-pending' -ErrorAction Stop } catch { Write-Output 'temporary-blocked' }",
-    "[Console]::Error.WriteLine('stderr-marker')",
-    "[Console]::Write('API_KEY=')",
-    'Start-Sleep -Milliseconds 150',
-    "[Console]::WriteLine(('fixture-' + 'stdout-local'))",
-    "[Console]::Error.Write(('password=' + 'fixture-' + 'stderr-local'))",
-    'exit 7',
-  ].join('; ');
-  const mock = await modelServer((body) =>
-    body.messages.at(-1).role === 'tool'
-      ? { parts: ['已查看命令结果'] }
-      : { tool: 'powershell', args: { command, outputDirectory: 'build' } },
-  );
-  const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
-  const server = createLocalServer(api);
-  server.listen(0, '127.0.0.1');
-  shutdown = async () => {
-    mock.close();
-    server.close();
-    server.closeAllConnections();
-    await api.close();
-  };
-  await once(server, 'listening');
-  const port = String(server.address().port);
-  const origin = `http://127.0.0.1:${port}`;
-  writeFileSync(join(root, `cli-${port}.token`), api.cliToken);
-  const cli = new ChatClient(origin, api.cliToken);
-  const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
-  const { baseUrl, model: modelName, apiKey } = mock.config;
-  const model = await web.configure({ baseUrl, model: modelName, apiKey });
-  const bound = await web.createProject({
-    id: crypto.randomUUID(),
-    name: 'test',
-    root: project,
-    createFolder: false,
-    defaultPermission: 'read-only',
-  });
-  const artifact = join(output, 'result.txt');
-  async function execute(allow) {
-    const chatId = crypto.randomUUID();
-    const turnId = crypto.randomUUID();
-    let approved = false;
-    let streamed = false;
-    for await (const event of cli.events(AbortSignal.timeout(20000))) {
-      if (event.type === 'ready')
-        await web.send({
-          chatId,
-          id: turnId,
-          projectId: bound.id,
-          modelKey: model.key,
-          input: 'Run the fixture',
-          permission: 'read-only',
-          bindingVersion: 0,
-          version: 0,
-        });
-      if (event.type !== 'turn' || event.turn.id !== turnId) continue;
-      const entry = event.turn.commands?.[0];
-      assert.doesNotMatch(
-        entry?.output ?? '',
-        /API_KEY=|fixture-stdout-local|fixture-stderr-local/,
-      );
-      if (entry?.state === 'waiting' && !approved) {
-        approved = true;
-        assert.equal(existsSync(artifact), false);
-        assert.equal(entry.outputDirectory, output);
-        assert.equal(entry.cwd, bound.root);
-        assert.deepEqual(
-          entry.toolchain.map((tool) => tool.name),
-          ['node', 'npm.cmd', 'git'],
-        );
-        assert.equal(entry.toolchain[0].path, process.execPath);
-        assert.equal(entry.command, command);
-        assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
-        const decision = { chatId, turnId, id: entry.id, allow };
-        await assert.rejects(cli.decideCommand({ ...decision, turnId: crypto.randomUUID() }), {
-          status: 409,
-        });
-        if (allow) {
-          const entrypoint = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
-          const result = await runCli(
-            process.execPath,
-            [entrypoint, 'command', chatId, turnId, entry.id, 'allow', '--json'],
-            { env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root } },
-          );
-          assert.deepEqual(JSON.parse(result.stdout), { ok: true });
-        } else {
-          await web.decideCommand(decision);
-        }
-        await assert.rejects(web.decideCommand(decision), { status: 409 });
-      }
-      if (entry?.state === 'running' && entry.output.includes('开始 original')) streamed = true;
-      if (event.turn.status !== 'running') {
-        assert.equal(event.turn.status, 'completed');
-        assert.ok(approved);
+for (const kind of ['powershell', 'bash'])
+  test(`T143/T254 ${kind} Windows Pi commands share one-time approvals and isolated output across Web and CLI`, {
+    skip: !live,
+    timeout: 45000,
+  }, async (t) => {
+    const { root, project, privateRoot } = fixture();
+    let shutdown;
+    t.after(async () => {
+      await shutdown?.();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const source = join(project, 'source.txt');
+    const outside = join(root, 'outside.txt');
+    const output = join(project, 'build');
+    mkdirSync(output);
+    writeFileSync(source, 'original');
+    writeFileSync(outside, 'outside-content');
+    writeFileSync(join(privateRoot, 'private.txt'), 'app-contents');
+    writeFileSync(join(output, '.cw-write-pending'), 'unfinished-contents');
+    const oldText = '\uFEFF修改前\r\n';
+    writeFileSync(join(output, 'edit.txt'), oldText);
+    writeFileSync(join(output, 'remove.txt'), 'restore me');
+    writeFileSync(join(output, 'private.txt'), 'API_KEY=fixture-credential-content');
+    linkSync(outside, join(project, 'hardlink.txt'));
+    linkSync(outside, join(output, 'hardlink.txt'));
+    const command =
+      kind === 'bash'
+        ? `echo "开始 $(cat source.txt)"
+node -p "process.cwd()"
+node --version
+sleep 1
+echo produced > build/result.txt
+echo 修改后 > build/edit.txt
+rm build/remove.txt
+echo harmless > build/private.txt
+echo changed > source.txt || echo source-blocked
+cat hardlink.txt || echo hardlink-blocked
+echo changed > build/hardlink.txt || echo write-alias-blocked
+cat 'app data/private.txt' || echo app-data-blocked
+cat build/.cw-write-pending || echo temporary-blocked
+echo stderr-marker >&2
+printf 'API_KEY='
+sleep 0.15
+echo 'fixture-''stdout-local'
+echo 'password=''fixture-''stderr-local' >&2
+exit 7`
+        : [
+            "Write-Output ('开始 ' + (Get-Content -LiteralPath source.txt))",
+            'Write-Output (Get-Location).Path',
+            'node --version',
+            'Start-Sleep -Milliseconds 1000',
+            'Set-Content -LiteralPath build/result.txt -Value produced -ErrorAction Stop',
+            "Set-Content -LiteralPath build/edit.txt -Value '修改后' -ErrorAction Stop",
+            'Remove-Item -LiteralPath build/remove.txt -ErrorAction Stop',
+            'Set-Content -LiteralPath build/private.txt -Value harmless -ErrorAction Stop',
+            "try { Set-Content -LiteralPath source.txt -Value changed -ErrorAction Stop } catch { Write-Output 'source-blocked' }",
+            "try { Get-Content -LiteralPath hardlink.txt -ErrorAction Stop } catch { Write-Output 'hardlink-blocked' }",
+            "try { Set-Content -LiteralPath build/hardlink.txt -Value changed -ErrorAction Stop } catch { Write-Output 'write-alias-blocked' }",
+            "try { Get-Content -LiteralPath 'app data/private.txt' -ErrorAction Stop } catch { Write-Output 'app-data-blocked' }",
+            "try { Get-Content -LiteralPath 'build/.cw-write-pending' -ErrorAction Stop } catch { Write-Output 'temporary-blocked' }",
+            "[Console]::Error.WriteLine('stderr-marker')",
+            "[Console]::Write('API_KEY=')",
+            'Start-Sleep -Milliseconds 150',
+            "[Console]::WriteLine(('fixture-' + 'stdout-local'))",
+            "[Console]::Error.Write(('password=' + 'fixture-' + 'stderr-local'))",
+            'exit 7',
+          ].join('; ');
+    const mock = await modelServer((body) =>
+      body.messages.at(-1).role === 'tool'
+        ? { parts: ['已查看命令结果'] }
+        : { tool: kind, args: { command, outputDirectory: 'build' } },
+    );
+    const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
+    const server = createLocalServer(api);
+    server.listen(0, '127.0.0.1');
+    shutdown = async () => {
+      mock.close();
+      server.close();
+      server.closeAllConnections();
+      await api.close();
+    };
+    await once(server, 'listening');
+    const port = String(server.address().port);
+    const origin = `http://127.0.0.1:${port}`;
+    writeFileSync(join(root, `cli-${port}.token`), api.cliToken);
+    const cli = new ChatClient(origin, api.cliToken);
+    const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
+    const { baseUrl, model: modelName, apiKey } = mock.config;
+    const model = await web.configure({ baseUrl, model: modelName, apiKey });
+    const bound = await web.createProject({
+      id: crypto.randomUUID(),
+      name: 'test',
+      root: project,
+      createFolder: false,
+      defaultPermission: 'read-only',
+    });
+    const artifact = join(output, 'result.txt');
+    async function execute(allow) {
+      const chatId = crypto.randomUUID();
+      const turnId = crypto.randomUUID();
+      let approved = false;
+      let streamed = false;
+      for await (const event of cli.events(AbortSignal.timeout(20000))) {
+        if (event.type === 'ready')
+          await (allow ? web : cli).send({
+            chatId,
+            id: turnId,
+            projectId: bound.id,
+            initialShell: kind,
+            modelKey: model.key,
+            input: 'Run the fixture',
+            permission: 'read-only',
+            bindingVersion: 0,
+            version: 0,
+          });
+        if (event.type !== 'turn' || event.turn.id !== turnId) continue;
+        const entry = event.turn.commands?.[0];
         assert.doesNotMatch(
-          JSON.stringify(await web.history(chatId)),
-          /fixture-stdout-local|fixture-stderr-local/,
+          entry?.output ?? '',
+          /API_KEY=|fixture-stdout-local|fixture-stderr-local/,
         );
-        return { entry, streamed, turn: event.turn };
+        if (entry?.state === 'waiting' && !approved) {
+          approved = true;
+          assert.equal(existsSync(artifact), false);
+          assert.equal(entry.outputDirectory, output);
+          assert.equal(entry.cwd, bound.root);
+          assert.deepEqual(
+            entry.toolchain.map((tool) => tool.name),
+            ['node', 'npm.cmd', 'git'],
+          );
+          assert.equal(entry.toolchain[0].path, process.execPath);
+          assert.equal(entry.command, command);
+          assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
+          const decision = { chatId, turnId, id: entry.id, allow };
+          await assert.rejects(cli.decideCommand({ ...decision, turnId: crypto.randomUUID() }), {
+            status: 409,
+          });
+          if (allow) {
+            const entrypoint = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
+            const result = await runCli(
+              process.execPath,
+              [entrypoint, 'command', chatId, turnId, entry.id, 'allow', '--json'],
+              { env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root } },
+            );
+            assert.deepEqual(JSON.parse(result.stdout), { ok: true });
+          } else {
+            await web.decideCommand(decision);
+          }
+          await assert.rejects(web.decideCommand(decision), { status: 409 });
+        }
+        if (entry?.state === 'running' && entry.output.includes('开始 original')) streamed = true;
+        if (event.turn.status !== 'running') {
+          assert.equal(event.turn.status, 'completed');
+          assert.ok(approved);
+          assert.doesNotMatch(
+            JSON.stringify(await web.history(chatId)),
+            /fixture-stdout-local|fixture-stderr-local/,
+          );
+          return { entry, streamed, turn: event.turn };
+        }
       }
+      assert.fail('Missing final turn');
     }
-    assert.fail('Missing final turn');
-  }
-  const denied = await execute(false);
-  assert.equal(denied.entry.state, 'denied');
-  assert.equal(existsSync(artifact), false);
-  const approved = await execute(true);
-  const spec = mock.requests[0].body.tools.find((t) => t.function.name === 'powershell').function;
-  assert.match(spec.description, /node, npm\.cmd, git/);
-  for (const tool of approved.entry.toolchain) assert.ok(!spec.description.includes(tool.path));
-  assert.ok(approved.streamed);
-  assert.ok(approved.entry.output.includes(bound.root));
-  assert.ok(approved.entry.output.includes(process.version));
-  assert.ok(
-    mock.requests[0].body.messages[0].content.includes(
-      `<cwd>\n${bound.root.replaceAll('\\', '/')}\n</cwd>`,
-    ),
-  );
-  assert.equal(approved.entry.state, 'failed');
-  assert.equal(approved.entry.exitCode, 7);
-  assert.match(approved.entry.output, /source-blocked/);
-  assert.match(approved.entry.output, /hardlink-blocked/);
-  assert.match(approved.entry.output, /write-alias-blocked/);
-  assert.match(approved.entry.output, /app-data-blocked/);
-  assert.match(approved.entry.output, /temporary-blocked/);
-  assert.match(approved.entry.output, /stderr-marker/);
-  assert.equal(approved.entry.output.match(/疑似凭据/g)?.length, 2);
-  assert.match(mock.requests.at(-1).body.messages.at(-1).content, /疑似凭据/);
-  assert.doesNotMatch(JSON.stringify(mock.requests), /fixture-stdout-local|fixture-stderr-local/);
-  assert.doesNotMatch(approved.entry.output, /outside-content|app-contents|unfinished-contents/);
-  assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
-  assert.equal(readFileSync(source, 'utf8'), 'original');
-  assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
-  const { turn } = approved;
-  assert.deepEqual(turn.changes.map((c) => c.path).sort(), [
-    'build/edit.txt',
-    'build/remove.txt',
-    'build/result.txt',
-  ]);
-  assert.equal(approved.entry.tracking.state, 'partial');
-  assert.equal(denied.turn.changes.length, 0);
-  assert.doesNotMatch(
-    JSON.stringify(mock.requests),
-    /修改前|restore me|fixture-credential-content/,
-  );
-  assert.match(await cli.diffFile(turn.id, 'build/edit.txt'), /修改前/);
-  const removed = await web.diffFile(turn.id, 'build/remove.txt');
-  assert.match(removed, /deleted file mode 100644[\s\S]*\+\+\+ \/dev\/null\n@@.*\n-restore me/);
-  assert.equal(removed, await cli.diffFile(turn.id, 'build/remove.txt'));
-  await assert.rejects(web.diffFile(turn.id, 'build/private.txt'), { status: 404 });
-  const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
-  const preview = await web.previewRecovery(target);
-  assert.ok(preview.warning);
-  assert.ok(preview.confirmation);
-  writeFileSync(join(output, 'remove.txt'), 'user replacement');
-  await assert.rejects(cli.applyRecovery(target, preview.confirmation), { status: 409 });
-  assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'user replacement');
-  assert.match(readFileSync(join(output, 'edit.txt'), 'utf8'), /修改后/);
-  rmSync(join(output, 'remove.txt'));
-  const fresh = await web.previewRecovery(target);
-  assert.equal((await cli.applyRecovery(target, fresh.confirmation)).state, 'completed');
-  assert.equal(readFileSync(join(output, 'edit.txt'), 'utf8'), oldText);
-  assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'restore me');
-  assert.ok(!existsSync(artifact));
-  await assert.rejects(web.applyRecovery(target, fresh.confirmation), { status: 409 });
-});
+    const denied = await execute(false);
+    assert.equal(denied.entry.state, 'denied');
+    assert.equal(existsSync(artifact), false);
+    const approved = await execute(true);
+    const spec = mock.requests[0].body.tools.find((t) => t.function.name === kind).function;
+    assert.match(spec.description, /node, npm\.cmd, git/);
+    for (const tool of approved.entry.toolchain) assert.ok(!spec.description.includes(tool.path));
+    assert.ok(approved.streamed);
+    assert.ok(approved.entry.output.includes(bound.root));
+    assert.ok(approved.entry.output.includes(process.version));
+    assert.ok(
+      mock.requests[0].body.messages[0].content.includes(
+        `<cwd>\n${bound.root.replaceAll('\\', '/')}\n</cwd>`,
+      ),
+    );
+    assert.equal(approved.entry.state, 'failed');
+    assert.equal(approved.entry.exitCode, 7);
+    assert.match(approved.entry.output, /source-blocked/);
+    assert.match(approved.entry.output, /hardlink-blocked/);
+    assert.match(approved.entry.output, /write-alias-blocked/);
+    assert.match(approved.entry.output, /app-data-blocked/);
+    assert.match(approved.entry.output, /temporary-blocked/);
+    assert.match(approved.entry.output, /stderr-marker/);
+    assert.equal(approved.entry.output.match(/疑似凭据/g)?.length, 2);
+    assert.match(mock.requests.at(-1).body.messages.at(-1).content, /疑似凭据/);
+    assert.doesNotMatch(JSON.stringify(mock.requests), /fixture-stdout-local|fixture-stderr-local/);
+    assert.doesNotMatch(approved.entry.output, /outside-content|app-contents|unfinished-contents/);
+    assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
+    assert.equal(readFileSync(source, 'utf8'), 'original');
+    assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
+    const { turn } = approved;
+    assert.deepEqual(turn.changes.map((c) => c.path).sort(), [
+      'build/edit.txt',
+      'build/remove.txt',
+      'build/result.txt',
+    ]);
+    assert.equal(approved.entry.tracking.state, 'partial');
+    assert.equal(denied.turn.changes.length, 0);
+    assert.doesNotMatch(
+      JSON.stringify(mock.requests),
+      /修改前|restore me|fixture-credential-content/,
+    );
+    assert.match(await cli.diffFile(turn.id, 'build/edit.txt'), /修改前/);
+    const removed = await web.diffFile(turn.id, 'build/remove.txt');
+    assert.match(removed, /deleted file mode 100644[\s\S]*\+\+\+ \/dev\/null\n@@.*\n-restore me/);
+    assert.equal(removed, await cli.diffFile(turn.id, 'build/remove.txt'));
+    await assert.rejects(web.diffFile(turn.id, 'build/private.txt'), { status: 404 });
+    const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
+    const preview = await web.previewRecovery(target);
+    assert.ok(preview.warning);
+    assert.ok(preview.confirmation);
+    writeFileSync(join(output, 'remove.txt'), 'user replacement');
+    await assert.rejects(cli.applyRecovery(target, preview.confirmation), { status: 409 });
+    assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'user replacement');
+    assert.match(readFileSync(join(output, 'edit.txt'), 'utf8'), /修改后/);
+    rmSync(join(output, 'remove.txt'));
+    const fresh = await web.previewRecovery(target);
+    assert.equal((await cli.applyRecovery(target, fresh.confirmation)).state, 'completed');
+    assert.equal(readFileSync(join(output, 'edit.txt'), 'utf8'), oldText);
+    assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'restore me');
+    assert.ok(!existsSync(artifact));
+    await assert.rejects(web.applyRecovery(target, fresh.confirmation), { status: 409 });
+  });
 
 test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit encoding', {
   skip: !live,

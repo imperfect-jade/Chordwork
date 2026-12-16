@@ -6,7 +6,10 @@ import { contains } from '../storage/paths.js';
 function identity(path: string, directory: boolean) {
   try {
     const stat = lstatSync(path, { bigint: true });
-    if ((directory ? stat.isDirectory() : stat.isFile()) && realpathSync.native(path).toLowerCase() === path.toLowerCase())
+    if (
+      (directory ? stat.isDirectory() : stat.isFile()) &&
+      realpathSync.native(path).toLowerCase() === path.toLowerCase()
+    )
       return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':');
   } catch {
     // An absent or inaccessible installation is not a command capability.
@@ -131,12 +134,18 @@ export function windowsToolchain(project: string, bash = false) {
     launcher,
     npmScript: paths.has(join(dirname(node), 'npm')),
     bindExecutable(path: string) {
+      if (paths.has(path)) return;
       if (!outsideProject(dirname(path)) || !grant([path]))
         throw new ChatError(503, '无法验证解释器安装');
     },
     tools,
     enumeratePaths: [...bins],
-    readonlyPaths: [...paths.keys()],
+    get readonlyPaths() {
+      return [...paths.keys()];
+    },
+    fingerprint() {
+      return JSON.stringify([...paths]);
+    },
     verify() {
       for (const [path, expected] of paths) {
         if (identity(path, expected.directory) !== expected.stamp)

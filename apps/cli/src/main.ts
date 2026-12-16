@@ -13,6 +13,7 @@ const usage = `Chordwork
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--move 对话ID] [--permission 模式]
   projects permission <项目 ID> none|read-only|workspace-write
+  shell <对话 ID> auto|bash|powershell
   permission <对话 ID> inherit|none|read-only|workspace-write
   projects move <独立对话 ID> <项目 ID>
   projects rebind <项目 ID> <工作文件夹绝对路径> [--confirm 预览确认码]
@@ -23,7 +24,7 @@ const usage = `Chordwork
   history <对话 ID> | cancel <对话 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--requests 上限]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--requests 上限]
 ${fileUsage}
 ${gitUsage}
   chat [对话 ID]   交互对话
@@ -53,7 +54,7 @@ async function main() {
     return;
   }
   const valid =
-    (command === 'permission' && args.length === 3) ||
+    (['shell', 'permission'].includes(command) && args.length === 3) ||
     (['command', 'file-decision'].includes(command) &&
       args.length === 5 &&
       ['allow', 'deny'].includes(rest[1] ?? '')) ||
@@ -93,6 +94,13 @@ async function main() {
     if (command === 'file-decision') await client.decideFile(decision);
     else await client.decideCommand(decision);
     console.log(json ? JSON.stringify({ ok: true }) : allow ? '已批准本次执行' : '已拒绝本次执行');
+    return;
+  }
+  if (command === 'shell' && id && input) {
+    if (input !== 'auto' && input !== 'bash' && input !== 'powershell')
+      throw new Error('请选择 auto、bash 或 powershell');
+    await client.setShell({ chatId: id, mode: input });
+    console.log(json ? JSON.stringify({ chatId: id, mode: input }) : `Shell · ${input}`);
     return;
   }
   if (command === 'permission' && id && input) {
@@ -135,7 +143,7 @@ async function main() {
     const result = await client.cancel(id, turn.id);
     console.log(json ? JSON.stringify(result) : result.status);
   } else if (command === 'send' && id && input) {
-    const options = flags(rest, ['--model', '--project', '--permission', '--requests']);
+    const options = flags(rest, ['--model', '--project', '--permission', '--requests', '--shell']);
     const turn = await exchange(
       client,
       id,
@@ -146,6 +154,9 @@ async function main() {
       options.get('--project'),
       options.get('--permission'),
       options.get('--requests'),
+      undefined,
+      undefined,
+      options.get('--shell'),
     );
     if (json) console.log(JSON.stringify(turn));
     if (turn.status !== 'completed') process.exitCode = 1;
