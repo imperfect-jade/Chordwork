@@ -17,6 +17,7 @@ export function foregroundTool(
   active: () => boolean,
   shell: NonNullable<TaskWorkspace['shell']>,
   tools?: string[],
+  mode: TaskWorkspace['approvalMode'] = 'ask',
 ): ToolDefinition {
   const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
   const definition = create(cwd, { exposeSessionEnvironment: false });
@@ -24,19 +25,24 @@ export function foregroundTool(
     ...definition,
     executionMode: 'sequential',
     description:
-      (shell === 'bash'
-        ? 'Run Git Bash without profiles. ' +
-          (tools?.includes('npm')
-            ? 'Use npm for offline scripts. '
-            : tools?.includes('npm.cmd')
-              ? 'Only npm.cmd is installed. '
-              : 'npm is unavailable. ')
-        : 'Run Windows PowerShell 5.1. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. ') +
-      'Batches containing this tool run sequentially, with separate approval for each command. Project read-only except an explicitly approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
-      (tools
-        ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
-        : ''),
-    promptSnippet: `Run approved ${shell} commands in the project with network blocked.`,
+      mode === 'full'
+        ? `Run ${shell} on the host with full file and network access. Never include credentials. Track generated files using outputDirectory. Do not use commands to bypass file confirmations.`
+        : (shell === 'bash'
+            ? 'Run Git Bash without profiles. ' +
+              (tools?.includes('npm')
+                ? 'Use npm for offline scripts. '
+                : tools?.includes('npm.cmd')
+                  ? 'Only npm.cmd is installed. '
+                  : 'npm is unavailable. ')
+            : 'Run Windows PowerShell 5.1. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. ') +
+          'Batches containing this tool run sequentially, under the current approval policy. Project read-only except an approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
+          (tools
+            ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
+            : ''),
+    promptSnippet:
+      mode === 'full'
+        ? `Run ${shell} on the host with full access.`
+        : `Run approved ${shell} commands in the project with network blocked.`,
     parameters: Type.Object({
       command: Type.String({ minLength: 1, maxLength: 8000 }),
       outputDirectory: Type.Optional(

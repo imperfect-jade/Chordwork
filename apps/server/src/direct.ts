@@ -3,14 +3,17 @@ import { type AgentSession, RequestBudget, type SessionOptions } from '@chordwor
 
 interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'workspace'> {
   connection: PiConnection;
-  maxRequests: number | null;
+  maxRequests: number | null | RequestBudget;
   discussion?: boolean;
   continuity?: { sequence: number; checkpoint: SessionOptions['checkpoint'] };
 }
 
 // Internal service entry point only. A health check never loads Pi or selects a model.
 export async function openDirectSession(options: DirectOptions): Promise<AgentSession> {
-  const budget = new RequestBudget(options.maxRequests);
+  const budget =
+    options.maxRequests instanceof RequestBudget
+      ? options.maxRequests
+      : new RequestBudget(options.maxRequests);
   const { createPiRuntime } = await import('@chordwork/adapters');
   return createPiRuntime(options.connection).open({
     budget,
@@ -51,7 +54,9 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
         : []),
       ...(options.workspace?.command && options.workspace.shell
         ? [
-            `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root and runs only after the user approves the exact command. The project is read-only except for an approved outputDirectory. Use this only for generated files, such as build or dist. Its parent must already exist. Files there can be overwritten or deleted. Only recorded text changes can be undone. Network access is unavailable.`,
+            options.workspace.approvalMode === 'full'
+              ? `Host ${options.workspace.shell} starts in the project with unrestricted file and network access. Commands run without approval. Respect user intent. Never use commands to evade dedicated file or Git confirmations. Only declared outputDirectory changes are tracked.`
+              : `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root. ${options.workspace.approvalMode === 'review' ? 'Read-only commands run directly. A separate reviewer assesses new output directories. Existing output directories require user approval.' : 'The user must approve each command.'} The project is read-only except for an approved outputDirectory. Use this only for generated files, such as build or dist. Its parent must already exist. Files there can be overwritten or deleted. Only recorded text changes can be undone. Network access is unavailable.`,
           ]
         : []),
       'If a change is denied or verification fails, report that explicitly.',

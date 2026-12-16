@@ -1,5 +1,28 @@
 import type { ChatClient, Permission, Project } from '@chordwork/client';
 
+export async function changeApproval(
+  client: ChatClient,
+  scope: 'project' | 'chat',
+  id: string,
+  mode: string,
+  confirmed: boolean,
+) {
+  if (mode !== 'ask' && mode !== 'review' && mode !== 'full' && mode !== 'inherit')
+    throw new Error('请选择 ask、review、full 或 inherit');
+  const projectId = scope === 'project' ? id : (await client.history(id)).chat.projectId;
+  if (!projectId) throw new Error('请先选择项目对话');
+  const project = await getProject(client, projectId);
+  const full = mode === 'full' || (mode === 'inherit' && project.defaultApproval === 'full');
+  if (full && !confirmed)
+    throw new Error('完全访问可读写、删除任意账户文件并联网。确认后追加 --confirm-full');
+  const options = {
+    bindingVersion: project.bindingVersion,
+    confirmFull: full ? (true as const) : undefined,
+  };
+  if (scope === 'chat') await client.setApproval({ chatId: id, mode, ...options });
+  else if (mode !== 'inherit') await client.setApproval({ projectId: id, mode, ...options });
+  else throw new Error('项目不能选择 inherit');
+}
 export function parsePermission(value: string): Permission {
   if (value === 'none' || value === 'read-only' || value === 'workspace-write') return value;
   throw new Error('请选择 none、read-only 或 workspace-write');
@@ -24,7 +47,10 @@ export function flags(args: string[], names: string[]) {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (!flag || !names.includes(flag) || options.has(flag)) throw new Error('参数无效或重复');
-    const value = flag === '--create' ? 'yes' : args[++i];
+    const value =
+      flag === '--create' || flag === '--sandbox-required' || flag === '--confirm-full'
+        ? 'yes'
+        : args[++i];
     if (!value || value.startsWith('--')) throw new Error(`请提供 ${flag} 的值`);
     options.set(flag, value);
   }
@@ -33,7 +59,7 @@ export function flags(args: string[], names: string[]) {
 
 export function describe(project: Project) {
   const status = { ready: '可访问', changed: '目录已变化', missing: '无法访问' };
-  return `${project.id}  ${project.name} · ${project.host} · ${status[project.status]} · ${project.defaultPermission}\n  ${project.root}`;
+  return `${project.id}  ${project.name} · ${project.host} · ${status[project.status]} · ${project.defaultPermission} · ${project.defaultApproval ?? 'ask'}${project.sandboxRequired ? ' · 强制离线沙箱' : ''}\n  ${project.root}`;
 }
 
 export async function getProject(client: ChatClient, id: string) {
@@ -83,13 +109,14 @@ export async function projectCommand(client: ChatClient, args: string[], json: b
       return result({ projectId: first, mode }, `项目默认权限 · ${mode}`);
     }
     if (action === 'add') {
-      const opts = flags(rest, ['--create', '--move', '--permission']);
+      const opts = flags(rest, ['--create', '--sandbox-required', '--move', '--permission']);
       const project = await client.createProject({
         id: crypto.randomUUID(),
         name: first,
         root: second,
         defaultPermission: parsePermission(opts.get('--permission') ?? 'workspace-write'),
         createFolder: opts.has('--create'),
+        sandboxRequired: opts.has('--sandbox-required') || undefined,
         chatId: opts.get('--move'),
       });
       return result(project, describe(project));

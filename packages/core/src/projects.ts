@@ -1,4 +1,5 @@
 import type {
+  ApprovalChange,
   Chat,
   CreateProject,
   Discussion,
@@ -58,6 +59,8 @@ export class Projects {
       created,
       bindingVersion: record.bindingVersion ?? 0,
       fileHistoryFrom: record.fileHistoryFrom ?? 0,
+      defaultApproval: record.defaultApproval,
+      sandboxRequired: record.sandboxRequired,
       defaultPermission: record.defaultPermission ?? 'none',
       status: this.folders.status(record),
     };
@@ -99,7 +102,13 @@ export class Projects {
       ...project,
       ...folder,
       bindingVersion,
-      ...(sameDirectory ? {} : { fileHistoryFrom: bindingVersion, defaultPermission: 'none' }),
+      ...(sameDirectory
+        ? {}
+        : {
+            fileHistoryFrom: bindingVersion,
+            defaultPermission: 'none',
+            defaultApproval: undefined,
+          }),
     };
     this.store.rebindProject(next, !sameDirectory);
     this.changed();
@@ -114,6 +123,37 @@ export class Projects {
       throw new ChatError(409, `该文件夹已绑定项目「${duplicate.name}」，请直接打开该项目`);
   }
 
+  setApproval(change: ApprovalChange) {
+    const chat = 'chatId' in change ? this.source(change.chatId) : undefined;
+    const projectId = 'projectId' in change ? change.projectId : chat?.projectId;
+    if (!projectId || chat?.workflow) throw new ChatError(400, '仅普通项目对话可设置审批');
+    const project = this.requireProject(projectId);
+    requireProjectBinding(project, change.bindingVersion);
+    if (
+      chat
+        ? chat.running
+        : this.store
+            .list()
+            .some((c) => c.projectId === projectId && c.running && !c.approval && !c.workflow)
+    )
+      throw new ChatError(409, '请先停止相关对话或等待完成');
+    const mode = change.mode === 'inherit' ? project.defaultApproval : change.mode;
+    if (mode === 'full' && project.sandboxRequired)
+      throw new ChatError(403, '此项目强制使用离线沙箱，不能开启完全访问');
+    if (
+      mode === 'full' &&
+      (!change.confirmFull || (chat?.permission ?? project.defaultPermission) !== 'workspace-write')
+    )
+      throw new ChatError(400, '完全访问需要工作区可写并明确确认宿主文件和联网风险');
+    if (chat)
+      this.store.updateChat({
+        ...chat,
+        approval: change.mode === 'inherit' ? undefined : change.mode,
+      });
+    else if (change.mode !== 'inherit')
+      this.store.updateProject({ ...project, defaultApproval: change.mode });
+    this.changed();
+  }
   setShell({ chatId, mode }: ShellChange) {
     const chat = this.source(chatId);
     if (!chat.projectId || chat.workflow) throw new ChatError(400, '仅普通项目对话可选择 Shell');
@@ -154,6 +194,7 @@ export class Projects {
       if (
         r.name !== input.name ||
         r.defaultPermission !== input.defaultPermission ||
+        r.sandboxRequired !== input.sandboxRequired ||
         r.root !== input.root ||
         r.createFolder !== input.createFolder ||
         r.chatId !== input.chatId
@@ -171,6 +212,7 @@ export class Projects {
       name: input.name,
       ...folder,
       defaultPermission: input.defaultPermission ?? 'workspace-write',
+      sandboxRequired: input.sandboxRequired,
       created: Date.now(),
       request: input,
     };

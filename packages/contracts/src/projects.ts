@@ -13,8 +13,25 @@ const root = z
   .max(4096)
   .regex(/^[^\p{Cc}]+$/u);
 
+export const approvalModeSchema = z.enum(['ask', 'review', 'full']);
+export type ApprovalMode = z.infer<typeof approvalModeSchema>;
 export const permissionSchema = z.enum(['none', 'read-only', 'workspace-write']);
 export const bindingVersionSchema = z.int().nonnegative();
+export const approvalChangeSchema = z.union([
+  z.strictObject({
+    projectId: z.uuid(),
+    bindingVersion: bindingVersionSchema,
+    mode: approvalModeSchema,
+    confirmFull: z.literal(true).optional(),
+  }),
+  z.strictObject({
+    chatId: z.uuid(),
+    bindingVersion: bindingVersionSchema,
+    mode: approvalModeSchema.or(z.literal('inherit')),
+    confirmFull: z.literal(true).optional(),
+  }),
+]);
+export type ApprovalChange = z.infer<typeof approvalChangeSchema>;
 export const permissionChangeSchema = z.union([
   z.strictObject({
     projectId: z.uuid(),
@@ -35,6 +52,7 @@ export const createProjectSchema = z.strictObject({
   name,
   root,
   defaultPermission: permissionSchema.optional(),
+  sandboxRequired: z.boolean().optional(),
   createFolder: z.boolean(),
   chatId: z.uuid().optional(),
 });
@@ -43,6 +61,8 @@ export const projectSchema = z.object({
   name,
   root,
   defaultPermission: permissionSchema,
+  defaultApproval: approvalModeSchema.optional(),
+  sandboxRequired: z.boolean().optional(),
   host: z.string(),
   created: z.int().nonnegative(),
   bindingVersion: bindingVersionSchema.default(0),

@@ -10,9 +10,11 @@ import {
   projectAccess,
   queryGit,
   recordedPatch,
+  reviewCommand,
   type systemCredentials,
 } from '@chordwork/adapters';
 import {
+  approvalChangeSchema,
   type ChatEvent,
   type ConnectionInput,
   cancelSchema,
@@ -41,6 +43,7 @@ import {
   rebindPreviewRequestSchema,
   recoveryApplyRequestSchema,
   recoveryPreviewRequestSchema,
+  reviewerSchema,
   saveServiceSchema,
   sendSchema,
   serviceActionSchema,
@@ -133,7 +136,7 @@ export class ChatApi {
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: task ? task.maxRequests : 1,
+          maxRequests: task ? task.budget : 1,
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
@@ -142,6 +145,25 @@ export class ChatApi {
       },
       (e) => this.broadcast(e),
       (project) => projectAccess(this.files(project.id, project)),
+      (model) => {
+        const key = this.store.reviewer() ?? model.key;
+        const chosen = this.services.resolve(key);
+        if (
+          !chosen ||
+          chosen.info.service !== model.service ||
+          chosen.info.endpoint !== model.endpoint
+        )
+          return;
+        return {
+          model: chosen.info,
+          run: async (action, budget, signal, emit) => {
+            const result = await reviewCommand(chosen.config, action, budget, signal, emit);
+            if ((this.store.reviewer() ?? model.key) !== key || !this.services.resolve(key))
+              throw new ChatError(409, '审查连接已切换');
+            return result;
+          },
+        };
+      },
     );
     this.projects = new Projects(this.store, localFolders, (chat) => {
       if (chat?.projectId) this.engine.assigned(chat.id, chat.projectId);
@@ -269,6 +291,17 @@ export class ChatApi {
         return reply(res, result);
       }
       const data = await body(req);
+      if (path === '/v1/approvals') {
+        this.projects.setApproval(parse(approvalChangeSchema, data));
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/reviewer') {
+        const { key } = parse(reviewerSchema, data);
+        if (key && !this.services.resolve(key)) throw new ChatError(409, '审查模型不可用');
+        this.store.setReviewer(key);
+        this.broadcast({ type: 'models' });
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/shell') {
         this.projects.setShell(parse(shellChangeSchema, data));
         return reply(res, { ok: true });
@@ -449,6 +482,7 @@ export class ChatApi {
       if (path === '/v1/conversations')
         return reply(res, {
           chats: this.store.list(),
+          reviewer: this.store.reviewer(),
           models: this.services.available(),
         });
       if (path.startsWith('/v1/conversations/')) {

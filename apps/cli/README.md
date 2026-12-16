@@ -65,13 +65,29 @@
 
 用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 
+## 命令审批
+
+默认「询问我」。项目和会话的审批方式独立于文件权限。空闲时在 Web 输入区、项目设置或终端切换。交互终端使用 `/approval` 和 `/project-approval` 加相应模式。
+
+| 操作                           | 示例                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| 项目默认帮我批准               | `npm run cli -- project-approval 项目ID review`                                  |
+| 新会话单独选择                 | `npm run cli -- send new "运行测试" --project 项目ID --approval review`          |
+| 已有会话逐条询问或恢复跟随     | `npm run cli -- approval 对话ID ask` 或 `npm run cli -- approval 对话ID inherit` |
+| 全局指定独立审查模型或恢复跟随 | `npm run cli -- reviewer 模型连接ID` 或 `npm run cli -- reviewer follow`         |
+| 仅限可信项目，明确开启宿主命令 | `npm run cli -- approval 对话ID full --confirm-full`                             |
+
+`review` 直接运行只读离线命令。新输出目录交给独立 Agent 判断，已有目录或无法审查时交给本人。审查计入本轮请求次数。明确拒绝不会自动重试。
+
+**完全访问风险**　`full` 允许命令直接访问宿主文件和网络，脚本可能删除或覆盖项目以外的文件。只有声明的输出目录参与命令变更追踪。专用文件工具的删除与覆盖仍须本人确认。新建项目时在 `projects add` 加 `--sandbox-required` 可强制该项目的前台命令使用离线沙箱，禁止开启完全访问。
+
 ## Windows 前台命令
 
 新旧项目对话默认优先使用 Git Bash。新建时可在 `send new` 后加 `--shell bash`。已有对话空闲时运行 `npm run cli -- shell 对话ID powershell` 选择 Windows PowerShell，改为 `bash` 固定 Git Bash，改为 `auto` 恢复优先模式。设置与 Web 同步。自动模式下 Git Bash 不可用时会说明原因，只有通过检查的 PowerShell 可接替。固定选择失败时本轮停用命令。
 
 审批与历史显示检测到的 Node.js、npm 和 Git 程序位置。执行 `npm test` 或 `npm.cmd run build` 前请核对项目脚本和实际写入目录。沙箱保持离线，依赖需要预先安装。见[工具链验收](../../docs/16-Windows沙箱开发工具链验收.md)。
 
-在支持实时 MXC 的 Windows 服务上，有文件访问权限的普通项目对话可申请执行一条前台命令。终端会显示待执行命令、实际路径和回合 ID。可在 Web 审批，也可在另一个终端运行 `npm run cli -- command 对话ID 回合ID 命令ID allow`。将末尾改为 `deny` 即可拒绝。审批与运行状态可用 `history 对话ID` 查看。执行时项目只读，单次批准可授予指定子目录的写权限。用 `cancel 对话ID` 或交互终端的 Ctrl+C 请求停止当前回合和运行中的命令。
+在支持实时 MXC 的 Windows 服务上，有文件访问权限的普通项目对话可申请执行一条前台命令。终端会显示待执行命令、实际路径和回合 ID。可在 Web 审批，也可在另一个终端运行 `npm run cli -- command 对话ID 回合ID 命令ID allow`。将末尾改为 `deny` 即可拒绝。审批与运行状态可用 `history 对话ID` 查看。使用离线沙箱时项目只读，单次批准可授予指定子目录的写权限。用 `cancel 对话ID` 或交互终端的 Ctrl+C 请求停止当前回合和运行中的命令。
 
 ## 独立对话
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { fileChangeSchema, fileRecoverySchema, toolRecordSchema } from './files.js';
 import { gitPlanSchema } from './git.js';
 
-import { bindingVersionSchema, permissionSchema } from './projects.js';
+import { approvalModeSchema, bindingVersionSchema, permissionSchema } from './projects.js';
 
 // Avoid dynamic evaluation when these schemas run under the local UI's CSP.
 z.config({ jitless: true });
@@ -25,6 +25,7 @@ export const connectionSchema = z.strictObject({
   model: z.string().trim().min(1).max(160),
   apiKey: z.string().trim().min(1).max(4096),
 });
+export const reviewerSchema = z.strictObject({ key: key.nullable() });
 const preference = z.enum(['auto', 'bash', 'powershell']);
 export const shellChangeSchema = z.strictObject({ chatId: id, mode: preference });
 export type ShellChange = z.infer<typeof shellChangeSchema>;
@@ -38,6 +39,9 @@ export const sendSchema = z.strictObject({
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
   initialShell: preference.optional(),
+  approvalMode: approvalModeSchema.optional(),
+  initialApproval: approvalModeSchema.optional(),
+  confirmFull: z.literal(true).optional(),
   maxRequests: maxRequests.optional(),
   input: z.string().trim().min(1).max(8000),
 });
@@ -51,6 +55,15 @@ export const commandDecisionSchema = z.strictObject({
 const commandSchema = z.object({
   id,
   command: z.string(),
+  approval: z.enum(['user', 'policy', 'reviewer', 'full']).optional(),
+  review: z
+    .object({
+      model: modelSchema.optional(),
+      decision: z.enum(['allow', 'deny', 'ask', 'pending']),
+      reason: z.string(),
+      usage: usage.nullable(),
+    })
+    .optional(),
   cwd: z.string(),
   shell: z.object({ kind: z.enum(['bash', 'powershell']), path: z.string().min(1) }).optional(),
   toolchain: z
@@ -65,6 +78,7 @@ const commandSchema = z.object({
     })
     .optional(),
   state: z.enum([
+    'reviewing',
     'waiting',
     'running',
     'completed',
@@ -89,6 +103,7 @@ export const chatSchema = z.object({
   projectId: id.optional(),
   permission: permissionSchema.optional(),
   shellPreference: preference.optional(),
+  approval: approvalModeSchema.optional(),
   contextStart: count.optional(),
   workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
@@ -110,6 +125,9 @@ export const turnSchema = z.object({
   permission: permissionSchema.optional(),
   initialPermission: permissionSchema.optional(),
   initialShell: preference.optional(),
+  approvalMode: approvalModeSchema.optional(),
+  initialApproval: approvalModeSchema.optional(),
+  confirmFull: z.literal(true).optional(),
   maxRequests: maxRequests.optional(),
   tools: z.array(toolRecordSchema).optional(),
   shellNotice: z.string().optional(),
@@ -157,7 +175,11 @@ export const turnSchema = z.object({
     .optional(),
 });
 export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
-export const indexSchema = z.object({ chats: z.array(chatSchema), models: z.array(modelSchema) });
+export const indexSchema = z.object({
+  reviewer: key.optional(),
+  chats: z.array(chatSchema),
+  models: z.array(modelSchema),
+});
 export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('models') }),

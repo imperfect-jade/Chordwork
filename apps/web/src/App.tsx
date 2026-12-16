@@ -1,4 +1,10 @@
-import { ChatClient, type Project, type RecoveryTarget } from '@chordwork/client';
+import {
+  approvalNames,
+  ChatClient,
+  fullWarning,
+  type Project,
+  type RecoveryTarget,
+} from '@chordwork/client';
 import {
   Activity,
   ArrowUp,
@@ -436,6 +442,37 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
+          {project && c.permission && c.permission !== 'none' && (
+            <div className="approvalModes">
+              <label>
+                命令审批{' '}
+                <select
+                  value={c.approvalOverride ?? 'inherit'}
+                  disabled={!inputReady || !!c.running}
+                  onChange={(e) => void c.setPolicy('chat', e.target.value)}
+                >
+                  <option value="inherit">
+                    跟随项目 · {approvalNames[project.defaultApproval ?? 'ask']}
+                  </option>
+                  <option value="ask">询问我</option>
+                  <option value="review">帮我批准</option>
+                  <option
+                    value="full"
+                    disabled={project.sandboxRequired || c.permission !== 'workspace-write'}
+                  >
+                    完全访问
+                  </option>
+                </select>
+              </label>
+              {c.approval === 'full' ? (
+                <strong role="alert">{fullWarning}</strong>
+              ) : c.approval === 'review' ? (
+                <small>只读命令直接运行，代审计入请求额度。</small>
+              ) : (
+                <small>沙箱内逐条询问</small>
+              )}
+            </div>
+          )}
           {c.running && (pendingCommand || c.running.fileApproval) ? (
             <ApprovalCard
               key={c.running.fileApproval?.id ?? pendingCommand?.id}
@@ -630,6 +667,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             setProjectSettings(false);
             setAction({ kind: 'rebind', project });
           }}
+          index={c.index}
+          setPolicy={c.setPolicy}
           changeDefault={(value) => void c.changePermission('project', value)}
           setLimit={c.setLimit}
         />

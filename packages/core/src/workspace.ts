@@ -95,6 +95,7 @@ export interface ProjectAccess {
   selectShell?(
     mode: 'auto' | 'bash' | 'powershell',
     signal: AbortSignal,
+    host: boolean,
   ): Promise<{
     notice?: string;
     kind?: 'bash' | 'powershell';
@@ -167,6 +168,7 @@ export interface FileReview {
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   shell?: 'bash' | 'powershell';
+  approvalMode?: 'ask' | 'review' | 'full';
   transfer?(
     operation: 'move' | 'copy',
     source: string,
@@ -219,6 +221,8 @@ export interface CommandChanges {
 }
 
 export interface PreparedCommand {
+  createsOutputDirectory?: boolean | undefined;
+  host?: boolean;
   shell: NonNullable<CommandRecord['shell']>;
   cwd: string;
   toolchain?: CommandRecord['toolchain'];

@@ -1,6 +1,8 @@
 import {
+  type ApprovalMode,
   type ChatClient,
   type ChatIndex,
+  fullWarning,
   type History,
   type Permission,
   type Project,
@@ -39,6 +41,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setSetting(false);
     }
   }
+  const [initialApproval, setInitialApproval] = useState<{ mode: ApprovalMode; version: number }>();
   const [initialPermission, setInitialPermission] = useState<{
     mode: Permission;
     fileHistoryFrom: number;
@@ -68,6 +71,51 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     project?.status === 'ready' && !chat?.workflow
       ? (override ?? project.defaultPermission)
       : undefined;
+  const approvalOverride = id
+    ? chat?.approval
+    : initialApproval?.version === project?.bindingVersion
+      ? initialApproval?.mode
+      : undefined;
+  const selectedApproval = approvalOverride ?? project?.defaultApproval ?? 'ask';
+  const approval =
+    selectedApproval === 'full' && permission !== 'workspace-write' ? 'ask' : selectedApproval;
+  async function setPolicy(scope: 'project' | 'chat' | 'reviewer', value: string) {
+    if (!project || setting || sending || running) return;
+    setNotice('');
+    setSetting(true);
+    try {
+      if (scope === 'reviewer') await client.setReviewer(value || null);
+      else {
+        const mode = value as ApprovalMode | 'inherit';
+        const full = mode === 'full' || (mode === 'inherit' && project.defaultApproval === 'full');
+        if (
+          full &&
+          !window.confirm(
+            (scope === 'project' ? '将对跟随项目设置的可写会话生效。' : '') + fullWarning,
+          )
+        )
+          return;
+        const flags = {
+          bindingVersion: project.bindingVersion,
+          confirmFull: full ? (true as const) : undefined,
+        };
+        if (scope === 'chat' && !id) {
+          setInitialApproval(
+            mode === 'inherit' ? undefined : { mode, version: project.bindingVersion },
+          );
+          return;
+        }
+        if (scope === 'chat') await client.setApproval({ chatId: id, mode, ...flags });
+        else if (mode !== 'inherit')
+          await client.setApproval({ projectId: project.id, mode, ...flags });
+      }
+      setRefresh((n) => n + 1);
+    } catch (error) {
+      setNotice(explain(error));
+    } finally {
+      setSetting(false);
+    }
+  }
   const model = id
     ? (index.models.find((m) => m.key === chat?.model.key) ?? chat?.model)
     : index.models.find((m) => m.key === modelKey);
@@ -174,6 +222,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     if (sending || setting) return;
     setInitialPermission(undefined);
     setInitialShell('auto');
+    setInitialApproval(undefined);
     setNotice('');
     if (next !== id) setHistory(undefined);
     setDraftProject(next ? '' : scope);
@@ -231,6 +280,12 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         bindingVersion: project?.bindingVersion,
         input: draft,
         permission,
+        approvalMode: permission && permission !== 'none' ? approval : undefined,
+        initialApproval:
+          !id && permission && permission !== 'none' && approvalOverride === approval
+            ? approvalOverride
+            : undefined,
+        confirmFull: !id && approvalOverride === 'full' && approval === 'full' ? true : undefined,
         initialShell: !id && project ? initialShell : undefined,
         initialPermission: !id && permission ? override : undefined,
         maxRequests: permission && permission !== 'none' && limit ? limit : undefined,
@@ -240,6 +295,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setDraft('');
       setInitialPermission(undefined);
       setInitialShell('auto');
+      setInitialApproval(undefined);
       setDraftProject('');
       select(target);
     } catch (error) {
@@ -285,6 +341,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     override,
     changePermission,
     changeShell,
+    approvalOverride,
+    approval,
+    setPolicy,
     shell: id ? (chat?.shellPreference ?? 'auto') : initialShell,
     setting,
     limit,

@@ -4,15 +4,18 @@ import { join } from 'node:path';
 import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
 import { fileCommand, fileUsage } from './files.js';
 import { gitCommand, gitUsage } from './git.js';
-import { chatPermission, flags, projectCommand } from './projects.js';
+import { changeApproval, chatPermission, flags, projectCommand } from './projects.js';
 import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
   status | pair | models | list
   projects | projects show <项目 ID>
-  projects add <名称> <工作文件夹绝对路径> [--create] [--move 对话ID] [--permission 模式]
+  projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
   projects permission <项目 ID> none|read-only|workspace-write
+  approval <对话 ID> inherit|ask|review|full [--confirm-full]
+  project-approval <项目 ID> ask|review|full [--confirm-full]
+  reviewer <模型连接 ID 或 follow>
   shell <对话 ID> auto|bash|powershell
   permission <对话 ID> inherit|none|read-only|workspace-write
   projects move <独立对话 ID> <项目 ID>
@@ -24,7 +27,7 @@ const usage = `Chordwork
   history <对话 ID> | cancel <对话 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
-  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--requests 上限]
+  send <new 或对话 ID> "消息" [--model 连接ID] [--project 项目ID] [--permission 新会话模式] [--shell auto|bash|powershell] [--approval ask|review|full] [--confirm-full] [--requests 上限]
 ${fileUsage}
 ${gitUsage}
   chat [对话 ID]   交互对话
@@ -54,6 +57,9 @@ async function main() {
     return;
   }
   const valid =
+    (['approval', 'project-approval'].includes(command) &&
+      (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
+    (command === 'reviewer' && args.length === 2) ||
     (['shell', 'permission'].includes(command) && args.length === 3) ||
     (['command', 'file-decision'].includes(command) &&
       args.length === 5 &&
@@ -94,6 +100,22 @@ async function main() {
     if (command === 'file-decision') await client.decideFile(decision);
     else await client.decideCommand(decision);
     console.log(json ? JSON.stringify({ ok: true }) : allow ? '已批准本次执行' : '已拒绝本次执行');
+    return;
+  }
+  if (command === 'reviewer' && id) {
+    await client.setReviewer(id === 'follow' ? null : id);
+    console.log(json ? JSON.stringify({ reviewer: id }) : `审查模型 · ${id}`);
+    return;
+  }
+  if ((command === 'approval' || command === 'project-approval') && id && input) {
+    await changeApproval(
+      client,
+      command === 'approval' ? 'chat' : 'project',
+      id,
+      input,
+      rest[0] === '--confirm-full',
+    );
+    console.log(json ? JSON.stringify({ id, mode: input }) : `命令审批 · ${input}`);
     return;
   }
   if (command === 'shell' && id && input) {
@@ -143,21 +165,23 @@ async function main() {
     const result = await client.cancel(id, turn.id);
     console.log(json ? JSON.stringify(result) : result.status);
   } else if (command === 'send' && id && input) {
-    const options = flags(rest, ['--model', '--project', '--permission', '--requests', '--shell']);
-    const turn = await exchange(
-      client,
-      id,
-      input,
-      options.get('--model'),
-      json,
-      undefined,
-      options.get('--project'),
-      options.get('--permission'),
-      options.get('--requests'),
-      undefined,
-      undefined,
-      options.get('--shell'),
-    );
+    const options = flags(rest, [
+      '--model',
+      '--project',
+      '--permission',
+      '--requests',
+      '--shell',
+      '--approval',
+      '--confirm-full',
+    ]);
+    const turn = await exchange(client, id, input, options.get('--model'), json, {
+      projectId: options.get('--project'),
+      preset: options.get('--permission'),
+      requests: options.get('--requests'),
+      initialShell: options.get('--shell'),
+      initialApproval: options.get('--approval'),
+      confirmFull: options.has('--confirm-full'),
+    });
     if (json) console.log(JSON.stringify(turn));
     if (turn.status !== 'completed') process.exitCode = 1;
   } else if (command === 'chat' && tty) {

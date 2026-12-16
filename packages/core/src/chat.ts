@@ -18,6 +18,7 @@ import type {
   ToolTrace,
   TraceSink,
 } from './runtime.js';
+import { RequestBudget, type RuntimeEvent } from './runtime.js';
 import {
   type CommandOptions,
   type CommandRequest,
@@ -53,7 +54,26 @@ type Open = (
   task: FileTask | undefined,
   context: { sequence: number; checkpoint: ContextCheckpoint | undefined },
 ) => Promise<AgentSession>;
+interface Reviewer {
+  model: ModelInfo;
+  run(
+    action: {
+      goal: string;
+      command: string;
+      shell: string;
+      cwd: string;
+      outputDirectory: string;
+      timeout: number;
+      denied: string[];
+    },
+    budget: RequestBudget,
+    signal: AbortSignal,
+    emit: (event: RuntimeEvent) => void,
+  ): Promise<{ decision: 'ask' | 'allow' | 'deny'; reason: string }>;
+}
 interface Job {
+  budget: RequestBudget;
+  reviewStop?: AbortController;
   probe?: AbortController;
   prepareShell?(): Promise<void>;
   chat: Chat;
@@ -108,6 +128,7 @@ export class Conversations {
     private open: Open,
     private emit: (event: ChatEvent) => void,
     private access?: (project: ProjectRecord) => ProjectAccess,
+    private reviewer?: (model: ModelInfo) => Reviewer | undefined,
   ) {}
 
   // An in-flight turn keeps its original runtime. Its next snapshot must keep the new owner.
@@ -127,6 +148,8 @@ export class Conversations {
         previous.input !== input.input ||
         previous.maxRequests !== input.maxRequests ||
         previous.permission !== input.permission ||
+        previous.initialApproval !== input.initialApproval ||
+        previous.approvalMode !== input.approvalMode ||
         previous.initialShell !== input.initialShell ||
         previous.initialPermission !== input.initialPermission ||
         saved?.chat.model.key !== modelKey ||
@@ -145,6 +168,25 @@ export class Conversations {
       throw new ChatError(409, '本对话正在生成回复');
     if ((saved?.chat.version ?? 0) !== version || (saved && saved.chat.model.key !== modelKey))
       throw new ChatError(409, '对话已更新，请刷新后再发送');
+    if (input.initialApproval && (saved || !project || !input.permission))
+      throw new ChatError(400, '仅新项目会话可指定初始审批模式');
+    if (
+      input.initialApproval === 'full' &&
+      (!input.confirmFull || input.permission !== 'workspace-write')
+    )
+      throw new ChatError(400, '完全访问需要明确确认并开启工作区写入');
+    const approval = saved?.chat.approval ?? input.initialApproval;
+    const selectedMode = approval ?? project?.defaultApproval ?? 'ask';
+    if (selectedMode === 'full' && project?.sandboxRequired)
+      throw new ChatError(403, '此项目强制使用离线沙箱，不能开启完全访问');
+    const effective =
+      input.permission === 'workspace-write' || selectedMode !== 'full' ? selectedMode : 'ask';
+    if (
+      input.permission &&
+      input.permission !== 'none' &&
+      (input.approvalMode ?? 'ask') !== effective
+    )
+      throw new ChatError(409, '审批方式已变化，请核对后重新发送');
     if (input.initialShell && (saved || !project))
       throw new ChatError(400, '仅新项目对话可指定初始 Shell');
     if (input.initialPermission && (saved || !input.permission))
@@ -176,6 +218,7 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
+      approval,
       shellPreference: saved?.chat.shellPreference ?? input.initialShell,
       permission,
       contextStart: saved?.chat.contextStart,
@@ -196,13 +239,15 @@ export class Conversations {
       permission: input.permission,
       initialPermission: input.initialPermission,
       initialShell: input.initialShell,
+      approvalMode: input.approvalMode,
+      initialApproval: input.initialApproval,
       maxRequests: input.maxRequests,
       answer: '',
       status: 'running',
       error: null,
       usage: null,
     };
-    const job: Job = { chat, turn };
+    const job: Job = { chat, turn, budget: new RequestBudget(input.maxRequests ?? null) };
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
@@ -293,7 +338,11 @@ export class Conversations {
         job.prepareShell = async () => {
           const probe = new AbortController();
           job.probe = probe;
-          const selected = await selectShell(chat.shellPreference ?? 'auto', probe.signal);
+          const selected = await selectShell(
+            chat.shellPreference ?? 'auto',
+            probe.signal,
+            effective === 'full',
+          );
           probe.signal.throwIfAborted();
           if (selected.notice) {
             turn.shellNotice = selected.notice;
@@ -301,6 +350,7 @@ export class Conversations {
           }
           const prepare = selected.prepareCommand;
           if (prepare && selected.kind) {
+            workspace.approvalMode = effective;
             workspace.shell = selected.kind;
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
@@ -308,7 +358,7 @@ export class Conversations {
           }
         };
       turn.requests = 0;
-      task = { workspace, maxRequests: input.maxRequests ?? null };
+      task = { workspace, budget: job.budget };
     }
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
@@ -395,6 +445,96 @@ export class Conversations {
     }
   }
 
+  private async authorize(
+    job: Job,
+    entry: CommandRecord,
+    prepared: PreparedCommand,
+    signal: AbortSignal,
+  ) {
+    const mode = job.turn.approvalMode ?? 'ask';
+    if (Boolean(prepared.host) !== (mode === 'full'))
+      throw new ChatError(409, '命令执行环境与审批模式不一致');
+    if (mode === 'full') {
+      entry.approval = 'full';
+      return true;
+    }
+    if (mode === 'review') {
+      if (!prepared.outputDirectory) {
+        entry.approval = 'policy';
+        return true;
+      }
+      if (prepared.createsOutputDirectory) {
+        const denied = (job.turn.commands ?? [])
+          .filter((c) => c.state === 'denied')
+          .map((c) => c.command);
+        const reviewer = this.reviewer?.(job.chat.model);
+        const review: NonNullable<CommandRecord['review']> = {
+          model: reviewer?.model,
+          usage: null,
+          decision: 'pending',
+          reason: '独立审查中',
+        };
+        entry.review = review;
+        if (denied.includes(entry.command)) {
+          review.decision = 'deny';
+          review.reason = '本轮已拒绝此命令';
+        } else if (!reviewer || job.budget.remaining === 0) {
+          review.decision = 'ask';
+          review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
+        } else {
+          entry.state = 'reviewing';
+          this.publish(job);
+          const stop = new AbortController();
+          job.reviewStop = stop;
+          const timeout = AbortSignal.timeout(30000);
+          const combined = AbortSignal.any([signal, stop.signal, timeout]);
+          try {
+            const result = await reviewer.run(
+              {
+                goal: job.turn.input,
+                command: entry.command,
+                shell: prepared.shell.kind,
+                cwd: entry.cwd,
+                outputDirectory: prepared.outputDirectory,
+                timeout: entry.timeout,
+                denied,
+              },
+              job.budget,
+              combined,
+              (event) => {
+                if (event.type === 'request') job.turn.requests = (job.turn.requests ?? 0) + 1;
+                if (event.type === 'usage') {
+                  review.usage = addUsage(event, review.usage);
+                  job.turn.usage = addUsage(event, job.turn.usage);
+                }
+              },
+            );
+            combined.throwIfAborted();
+            Object.assign(review, result);
+          } catch {
+            review.decision = 'ask';
+            review.reason = timeout.aborted ? '独立审查超时' : '独立审查中断或服务不可用';
+          } finally {
+            delete job.reviewStop;
+          }
+          if (signal.aborted || job.stopped) return false;
+        }
+        if (review.decision !== 'ask') {
+          entry.approval = 'reviewer';
+          return review.decision === 'allow';
+        }
+      } else
+        entry.review = {
+          decision: 'ask',
+          reason: '输出目录已存在，可能删除或覆盖文件，需要本人确认',
+          usage: null,
+        };
+    }
+    entry.state = 'waiting';
+    entry.approval = 'user';
+    return this.ask(job, entry.id, signal);
+  }
+
   private async runCommand(
     job: Job,
     prepareCommand: (request: CommandRequest) => PreparedCommand,
@@ -422,11 +562,16 @@ export class Conversations {
     job.turn.commands ??= [];
     job.turn.commands.push(entry);
     try {
-      const approved = await this.ask(job, entry.id, options.signal);
+      const approved = await this.authorize(job, entry, prepared, options.signal);
       if (job.stopped || options.signal.aborted) return { state: 'cancelled' } as const;
       if (!approved) {
         entry.state = 'denied';
-        throw new ChatError(403, '用户拒绝运行这条命令');
+        throw new ChatError(
+          403,
+          entry.approval === 'reviewer'
+            ? `审查拒绝：${entry.review?.reason}`
+            : '用户拒绝运行这条命令',
+        );
       }
       entry.state = 'running';
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
@@ -455,7 +600,7 @@ export class Conversations {
       }
       throw error;
     } finally {
-      if (entry.state === 'waiting') entry.state = 'cancelled';
+      if (entry.state === 'waiting' || entry.state === 'reviewing') entry.state = 'cancelled';
       delete job.commandActive;
       this.watch(job);
       this.queuePublish(job);
@@ -580,6 +725,7 @@ export class Conversations {
     if (job.stopped) return;
     job.stopped = reason;
     job.probe?.abort();
+    job.reviewStop?.abort();
     job.approval?.resolve(false);
     void job.session?.cancel();
   }

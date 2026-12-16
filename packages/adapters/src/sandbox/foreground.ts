@@ -1,13 +1,21 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { CommandResult } from '@chordwork/core';
 import {
   ChatError,
   type CommandRequest,
   type PreparedCommand,
   type ProjectAccess,
 } from '@chordwork/core';
-import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '@earendil-works/pi-coding-agent';
+import {
+  createLocalBashOperations,
+  createLocalPowerShellOperations,
+  getPowerShellConfig,
+  getShellConfig,
+  SHELL_COMMAND_ENV_VAR,
+} from '@earendil-works/pi-coding-agent';
 import { containsSecret } from '../sensitive.js';
 import { trackOutput } from '../storage/command-changes.js';
 import { ProjectFiles } from '../storage/files.js';
@@ -79,7 +87,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
     prepareGitOperation: (edit, signal) => prepareGitOperation(files, edit, signal),
     editGitIndex: (edit, signal) => editGitIndex(files, edit, signal),
     git: (query, signal) => queryGit(files, query, signal),
-    async selectShell(mode, signal) {
+    async selectShell(mode, signal, host) {
       const failures: string[] = [];
       for (const kind of ['bash', 'powershell'] as const) {
         if (mode !== 'auto' && mode !== kind) continue;
@@ -90,7 +98,9 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
             throw new ShellUnavailable(503, '未找到完整可信的安装与运行库');
           if (contains(files.checkAvailable(), await realpath(tmpdir())))
             throw new ChatError(403, '系统临时目录位于项目内');
-          await checkShell(chain, signal);
+          if (host) {
+            if (!chain.launcher) chain.bindExecutable(hostPowerShell());
+          } else await checkShell(chain, signal);
           const commandTools: string[] = chain.tools.map((t) => t.name);
           if (chain.npmScript) commandTools.push('npm');
           return {
@@ -98,7 +108,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
             commandTools,
             ...(failures.length && { notice: `${failures.join('；')}。本轮使用 ${name}` }),
             prepareCommand: (request: CommandRequest) =>
-              prepareWindowsCommand(files, request, chain),
+              prepareWindowsCommand(files, request, chain, host),
           };
         } catch (error) {
           signal.throwIfAborted();
@@ -117,6 +127,7 @@ export function prepareWindowsCommand(
   files: ProjectFiles,
   input: CommandRequest,
   toolchain = windowsToolchain(files.checkAvailable()),
+  host = false,
 ): PreparedCommand {
   const systemRoot = process.env.SYSTEMROOT;
   if (!windowsForegroundAvailable() || !systemRoot)
@@ -134,11 +145,13 @@ export function prepareWindowsCommand(
     if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(visible))
       throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
   }
-  const powershell = powerShellPath(systemRoot);
+  const powershell = host && !toolchain.launcher ? hostPowerShell() : powerShellPath(systemRoot);
   if (!toolchain.launcher) toolchain.bindExecutable(powershell);
-  else if (!toolchain.tools.some((tool) => tool.name === 'node'))
+  else if (!host && !toolchain.tools.some((tool) => tool.name === 'node'))
     throw new ShellUnavailable(503, '缺少容器启动所需的 Node');
   return {
+    host,
+    createsOutputDirectory: scope.createsOutputDirectory,
     shell: toolchain.launcher
       ? { kind: 'bash', path: toolchain.launcher }
       : { kind: 'powershell', path: powershell },
@@ -158,52 +171,64 @@ export function prepareWindowsCommand(
           throw new ChatError(403, '系统临时目录位于项目内，无法为命令创建独立临时空间');
         const scratch = await mkdtemp(join(base, 'chordwork-command-'));
         try {
-          const launch = toolchain.launcher
-            ? bashLaunch(toolchain.launcher, command)
-            : { line: powerShellLaunch(powershell, command, toolchain), env: {} };
-          const deniedPaths = await scope.deniedPaths(signal);
-          signal.throwIfAborted();
-          const request = offlineMxcRequest(
-            'processcontainer',
-            launch.line,
-            scope.cwd,
-            {
-              readonlyPaths: [scope.cwd, ...toolchain.readonlyPaths],
-              readwritePaths: [scratch, ...(scope.outputDirectory ? [scope.outputDirectory] : [])],
-              deniedPaths,
-            },
-            {
-              SYSTEMROOT: systemRoot,
-              LOCALAPPDATA: scratch,
-              TEMP: scratch,
-              TMP: scratch,
-              ...toolchain.environment(systemRoot, scratch),
-              TMPDIR: scratch,
-              ...launch.env,
-            },
-          );
-          configureContainerUi(request, toolchain.enumeratePaths);
-          request.timeoutMs = timeout * 1000;
-          const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
           let tracker: ReturnType<typeof trackOutput> | undefined;
           try {
-            const result = await runMxc({
-              request,
-              signal,
-              verify() {
-                toolchain.verify();
-                scope.verify();
-                if (onChanges && input.outputDirectory && scope.outputDirectory)
-                  tracker = trackOutput(
-                    files,
-                    input.outputDirectory,
-                    scope.outputDirectory,
-                    scope.createsOutputDirectory,
-                  );
-              },
-              stdout: publish,
-              stderr: publish,
-            });
+            function verify() {
+              toolchain.verify();
+              scope.verify();
+              if (onChanges && input.outputDirectory && scope.outputDirectory)
+                tracker = trackOutput(
+                  files,
+                  input.outputDirectory,
+                  scope.outputDirectory,
+                  scope.createsOutputDirectory,
+                );
+            }
+            let result: CommandResult;
+            if (host) {
+              verify();
+              result = await runHost(
+                toolchain.launcher,
+                powershell,
+                command,
+                scope.cwd,
+                timeout,
+                signal,
+                onData,
+              );
+            } else {
+              const launch = toolchain.launcher
+                ? bashLaunch(toolchain.launcher, command)
+                : { line: powerShellLaunch(powershell, command, toolchain), env: {} };
+              const deniedPaths = await scope.deniedPaths(signal);
+              signal.throwIfAborted();
+              const request = offlineMxcRequest(
+                'processcontainer',
+                launch.line,
+                scope.cwd,
+                {
+                  readonlyPaths: [scope.cwd, ...toolchain.readonlyPaths],
+                  readwritePaths: [
+                    scratch,
+                    ...(scope.outputDirectory ? [scope.outputDirectory] : []),
+                  ],
+                  deniedPaths,
+                },
+                {
+                  SYSTEMROOT: systemRoot,
+                  LOCALAPPDATA: scratch,
+                  TEMP: scratch,
+                  TMP: scratch,
+                  ...toolchain.environment(systemRoot, scratch),
+                  TMPDIR: scratch,
+                  ...launch.env,
+                },
+              );
+              configureContainerUi(request, toolchain.enumeratePaths);
+              request.timeoutMs = timeout * 1000;
+              const publish = (stream: AsyncIterable<string>) => publishOutput(stream, onData);
+              result = await runMxc({ request, signal, verify, stdout: publish, stderr: publish });
+            }
             const changes = await tracker?.finish();
             if (changes) onChanges?.(changes);
             return result;
@@ -308,4 +333,79 @@ export async function checkShell(chain: ReturnType<typeof windowsToolchain>, sig
     await rm(root, { recursive: true, force: true });
   }
   verified.set(kind, key);
+}
+
+function hostPowerShell() {
+  const path = getPowerShellConfig().shell;
+  const trusted = [
+    powerShellPath(process.env.SYSTEMROOT ?? ''),
+    join(process.env.ProgramFiles ?? '', 'PowerShell', '7', 'pwsh.exe'),
+  ];
+  const apps = process.env.ProgramFiles && join(process.env.ProgramFiles, 'WindowsApps');
+  if (
+    !(apps && contains(apps, path)) &&
+    !trusted.some((p) => p.toLowerCase() === path.toLowerCase())
+  )
+    throw new ChatError(503, '无法验证宿主 PowerShell 来源');
+  return path;
+}
+
+async function runHost(
+  bash: string | undefined,
+  powershell: string,
+  command: string,
+  cwd: string,
+  timeout: number,
+  signal: AbortSignal,
+  onData: (s: string) => void,
+): Promise<CommandResult> {
+  if (!bash && hostPowerShell() !== powershell) throw new ChatError(409, '宿主解释器已变化');
+  const operations = bash
+    ? createLocalBashOperations({ shellPath: bash })
+    : createLocalPowerShellOperations();
+  const output = new PassThrough();
+  output.setEncoding('utf8');
+  const drained = publishOutput(output, onData);
+  // Do not inherit the service's API credentials or Pi session variables.
+  const env: Record<string, string> = {};
+  for (const name of [
+    'PATH',
+    'PATHEXT',
+    'SystemRoot',
+    'ComSpec',
+    'TEMP',
+    'TMP',
+    'USERPROFILE',
+    'HOME',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'ProgramFiles',
+    'ProgramFiles(x86)',
+    'ProgramData',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'USERNAME',
+  ]) {
+    const value = process.env[name];
+    if (value) env[name] = value;
+  }
+  try {
+    const { exitCode } = await operations.exec(command, cwd, {
+      signal,
+      timeout,
+      env,
+      onData: (data) => {
+        output.write(data);
+      },
+    });
+    return { state: 'exited', exitCode: exitCode ?? 1 };
+  } catch (error) {
+    if (signal.aborted) return { state: 'cancelled' };
+    if (error instanceof Error && error.message === `timeout:${timeout}`)
+      return { state: 'timed-out' };
+    throw new ChatError(503, '宿主命令执行失败');
+  } finally {
+    output.end();
+    await drained;
+  }
 }

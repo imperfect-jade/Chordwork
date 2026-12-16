@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reviewCommand } from '@chordwork/adapters';
-import { RequestBudget } from '@chordwork/core';
+import { ChatStore, reviewCommand } from '@chordwork/adapters';
+import { Conversations, RequestBudget } from '@chordwork/core';
 import { modelServer } from './support/model.mjs';
 
 const action = {
@@ -40,4 +40,260 @@ test('T118 malformed reviews and credential-bearing materials never grant permis
     'ask',
   );
   assert.equal(mock.requests.length, 1);
+});
+
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { ChatClient } from '@chordwork/client';
+import { ChatApi } from '../apps/server/dist/chat-api.js';
+import { createLocalServer } from '../apps/server/dist/server.js';
+import { projectTemp } from './support/project-temp.mjs';
+
+test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full host commands', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const root = projectTemp('cw-review-');
+  const project = join(root, 'project');
+  mkdirSync(project);
+  mkdirSync(join(root, 'state'));
+  const api = new ChatApi(join(root, 'state', 'chat.sqlite'));
+  const server = createLocalServer(api);
+  let tool = 'bash';
+  let calls = [];
+  let decision = 'allow';
+  const mock = await modelServer((body) => {
+    if (!body.tools?.length)
+      return { parts: [JSON.stringify({ decision, reason: '模拟独立判断' })] };
+    return body.messages.at(-1).role === 'tool'
+      ? { parts: ['done'] }
+      : { calls: calls.map((args) => ({ tool, args })) };
+  });
+  t.after(async () => {
+    mock.close();
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const cli = new ChatClient(origin, api.cliToken);
+  const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
+  const { baseUrl, model, apiKey } = mock.config;
+  await web.saveService({
+    baseUrl,
+    models: [model, 'review-only'],
+    apiKey,
+    label: 'fixture',
+    billing: 'local',
+    remember: false,
+    contextWindow: 32768,
+    maxTokens: 1024,
+    tokenField: 'auto',
+  });
+  const { models } = await web.index();
+  const { key } = models.find((m) => m.name === model);
+  const dedicated = models.find((m) => m.name === 'review-only');
+  const restricted = await web.createProject({
+    id: crypto.randomUUID(),
+    name: 'restricted',
+    root: join(root, 'restricted'),
+    createFolder: true,
+    sandboxRequired: true,
+    defaultPermission: 'workspace-write',
+  });
+  await assert.rejects(
+    web.setApproval({
+      projectId: restricted.id,
+      bindingVersion: 0,
+      mode: 'full',
+      confirmFull: true,
+    }),
+    { status: 403 },
+  );
+  const projectId = crypto.randomUUID(),
+    chatId = crypto.randomUUID();
+  await web.createProject({
+    id: projectId,
+    name: 'test',
+    root: project,
+    createFolder: false,
+    defaultPermission: 'workspace-write',
+  });
+  const change = { projectId, bindingVersion: 0 };
+  await assert.rejects(cli.setApproval({ ...change, mode: 'full' }), { status: 400 });
+  await cli.setApproval({ ...change, mode: 'review' });
+  const message = {
+    chatId,
+    projectId,
+    bindingVersion: 0,
+    modelKey: key,
+    input: 'Create requested build output',
+    permission: 'workspace-write',
+  };
+  let version = 0;
+  async function run(mode, commands, manual = false) {
+    calls = commands;
+    const id = crypto.randomUUID();
+    let handled = false;
+    for await (const event of web.events(AbortSignal.timeout(30000))) {
+      if (event.type === 'ready')
+        await cli.send({ ...message, id, version: version++, approvalMode: mode });
+      if (event.type !== 'turn' || event.turn.id !== id) continue;
+      const turn = event.turn;
+      const waiting = turn.commands?.find((c) => c.state === 'waiting');
+      if (waiting && !handled) {
+        assert.ok(manual, JSON.stringify(waiting));
+        handled = true;
+        await assert.rejects(cli.setApproval({ chatId, mode: 'ask', bindingVersion: 0 }), {
+          status: 409,
+        });
+        await web.decideCommand({ chatId, turnId: id, id: waiting.id, allow: false });
+      }
+      if (turn.status !== 'running') {
+        assert.equal(turn.status, 'completed', turn.error);
+        assert.equal(handled, manual);
+        return turn;
+      }
+    }
+  }
+  const first = await run('review', [
+    { command: 'echo ok' },
+    { command: 'echo built > dist/test', outputDirectory: 'dist' },
+  ]);
+  assert.deepEqual(
+    first.commands.map((c) => c.approval),
+    ['policy', 'reviewer'],
+  );
+  assert.equal(first.commands[1].review.decision, 'allow');
+  assert.equal(first.requests, 3);
+  assert.equal(first.usage.input, 36);
+  assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'built');
+  const existing = await run(
+    'review',
+    [{ command: 'echo changed > dist/test', outputDirectory: 'dist' }],
+    true,
+  );
+  assert.equal(existing.commands[0].approval, 'user');
+  assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'built');
+  const foreign = await modelServer(() => ({ parts: ['unexpected'] }));
+  t.after(() => foreign.close());
+  const external = await cli.configure({ baseUrl: foreign.config.baseUrl, model, apiKey });
+  await web.setReviewer(external.key);
+  const fallback = await run(
+    'review',
+    [{ command: 'echo x > other/x', outputDirectory: 'other' }],
+    true,
+  );
+  assert.equal(fallback.commands[0].review.decision, 'ask');
+  assert.equal(foreign.requests.length, 0);
+  await cli.setReviewer(dedicated.key);
+  assert.equal((await web.index()).reviewer, dedicated.key);
+  decision = 'deny';
+  const denied = await run('review', [
+    { command: 'echo rejected > out/test', outputDirectory: 'out' },
+  ]);
+  assert.equal(denied.commands[0].state, 'denied');
+  assert.equal(denied.commands[0].review.model.key, dedicated.key);
+  assert.equal(mock.requests.at(-2).body.model, 'review-only');
+  assert.equal(mock.requests.at(-1).body.model, model);
+  await web.setReviewer(null);
+  assert.equal(existsSync(join(project, 'out')), false);
+  await web.setApproval({ chatId, mode: 'full', confirmFull: true, bindingVersion: 0 });
+  await assert.rejects(
+    cli.send({ ...message, id: crypto.randomUUID(), version, approvalMode: 'review' }),
+    { status: 409 },
+  );
+  const full = await run('full', [{ command: 'echo host > ../host-marker' }]);
+  assert.equal(full.commands[0].approval, 'full');
+  assert.equal(readFileSync(join(root, 'host-marker'), 'utf8').trim(), 'host');
+  tool = 'powershell';
+  await cli.setShell({ chatId, mode: tool });
+  const ps = await run('full', [{ command: "Write-Output 'host-powershell'" }]);
+  assert.match(ps.commands[0].output, /host-powershell/);
+  await cli.setApproval({ chatId, mode: 'inherit', bindingVersion: 0 });
+  assert.equal((await web.history(chatId)).chat.approval, undefined);
+});
+
+test('T117 cancelling a delegated request discards a late allow and cannot create a new approval', async (t) => {
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const projectId = crypto.randomUUID(),
+    chatId = crypto.randomUUID(),
+    id = crypto.randomUUID();
+  const model = { key: 'a'.repeat(32), name: 'test', endpoint: 'http://127.0.0.1' };
+  store.findProject = () => ({
+    id: projectId,
+    defaultPermission: 'workspace-write',
+    defaultApproval: 'review',
+  });
+  const ready = Promise.withResolvers(),
+    finish = Promise.withResolvers();
+  let executions = 0;
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, task) => ({
+      async run() {
+        await task.workspace.command(
+          { command: 'build', outputDirectory: 'dist' },
+          { signal: new AbortController().signal, onData() {} },
+        );
+        return { status: 'completed', text: 'done' };
+      },
+      async cancel() {},
+      async close() {},
+    }),
+    () => {},
+    () => ({
+      files: { checkAvailable: () => '/fixture' },
+      selectShell: async () => ({
+        kind: 'bash',
+        prepareCommand: () => ({
+          shell: { kind: 'bash', path: '/bin/bash' },
+          cwd: '/fixture',
+          outputDirectory: '/fixture/dist',
+          createsOutputDirectory: true,
+          run: async () => {
+            executions++;
+            return { state: 'exited', exitCode: 0 };
+          },
+        }),
+      }),
+    }),
+    () => ({
+      model,
+      run: async (_action, _budget, signal) => {
+        ready.resolve(signal);
+        return finish.promise;
+      },
+    }),
+  );
+  const turn = engine.send(
+    {
+      id,
+      chatId,
+      projectId,
+      input: 'build',
+      permission: 'workspace-write',
+      approvalMode: 'review',
+      modelKey: model.key,
+      version: 0,
+    },
+    model,
+  );
+  const signal = await ready.promise;
+  assert.equal(turn.commands[0].state, 'reviewing');
+  assert.throws(
+    () => engine.decideCommand({ id: turn.commands[0].id, turnId: id, chatId, allow: true }),
+    { status: 409 },
+  );
+  const cancelled = engine.cancel(chatId, id);
+  assert.ok(signal.aborted);
+  finish.resolve({ decision: 'allow', reason: 'too late' });
+  await cancelled;
+  assert.equal(turn.commands[0].state, 'cancelled');
+  assert.equal(executions, 0);
+  await engine.close();
 });

@@ -8,9 +8,17 @@ import type {
   Project,
   Turn,
 } from '@chordwork/client';
-import { commandFileStatus, fileApprovalDetail, shellLabel } from '@chordwork/client';
+import {
+  approvalNames,
+  commandApproval,
+  commandFileStatus,
+  fileApprovalDetail,
+  fullWarning,
+  shellLabel,
+} from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
+  changeApproval,
   chatPermission,
   describe,
   discuss,
@@ -49,6 +57,7 @@ function fileApprovalSummary(turn: Turn) {
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
     `${shellLabel(command)} · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    commandApproval(command),
     ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
     command.command,
@@ -56,12 +65,16 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
     ...(command.toolchain
       ? [
           ...command.toolchain.map((tool) => `开发工具 ${tool.path}`),
-          command.toolchain.length
-            ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
-            : '未检测到支持的开发工具',
+          command.approval === 'full'
+            ? '命令可访问当前账户的文件和网络'
+            : command.toolchain.length
+              ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
+              : '未检测到支持的开发工具',
         ]
       : []),
-    `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
+    command.approval === 'full'
+      ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${command.timeout} 秒`
+      : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
     ...(command.state === 'waiting'
       ? [`在另一个终端运行 npm run cli -- command ${chatId} ${turnId} ${command.id} allow 或 deny`]
@@ -111,14 +124,31 @@ export async function exchange(
   input: string,
   key: string | undefined,
   json: boolean,
-  signal?: AbortSignal,
-  projectId?: string | null,
-  preset?: string,
-  requests?: string,
-  shownMode?: string,
-  shownBinding?: number,
-  initialShell?: string,
+  options: {
+    signal?: AbortSignal;
+    projectId?: string | null | undefined;
+    preset?: string | undefined;
+    requests?: string | undefined;
+    shownMode?: string | undefined;
+    shownBinding?: number | undefined;
+    initialShell?: string | undefined;
+    shownApproval?: string;
+    initialApproval?: string | undefined;
+    confirmFull?: boolean;
+  },
 ): Promise<Turn> {
+  const {
+    signal,
+    projectId,
+    preset,
+    requests,
+    shownMode,
+    shownBinding,
+    initialShell,
+    shownApproval,
+    initialApproval,
+    confirmFull,
+  } = options;
   const index = await client.index();
   const chat = id === 'new' ? undefined : index.chats.find((c) => c.id === id);
   if (id !== 'new' && !chat) throw new Error('找不到对话');
@@ -152,7 +182,30 @@ export async function exchange(
     initialShell !== 'powershell'
   )
     throw new Error('请选择 auto、bash 或 powershell');
+  if (initialApproval !== undefined && !['ask', 'review', 'full'].includes(initialApproval))
+    throw new Error('请选择 ask、review 或 full');
+  if (initialApproval && (chat || !permission || permission === 'none'))
+    throw new Error('--approval 仅用于有文件权限的新项目会话');
+  if (initialApproval === 'full' && !confirmFull)
+    throw new Error(`${fullWarning} 确认后追加 --confirm-full`);
+  const selectedApproval =
+    (initialApproval as Project['defaultApproval']) ??
+    chat?.approval ??
+    project?.defaultApproval ??
+    'ask';
+  const approvalMode =
+    permission && permission !== 'none'
+      ? selectedApproval === 'full' && permission !== 'workspace-write'
+        ? 'ask'
+        : selectedApproval
+      : undefined;
+  if (shownApproval && approvalMode && shownApproval !== approvalMode)
+    throw new Error('审批模式已变更，请使用 /history 或 /project 刷新');
+  if (approvalMode === 'full') console.error(fullWarning);
   const message = {
+    approvalMode,
+    initialApproval: initialApproval as Project['defaultApproval'],
+    confirmFull: initialApproval === 'full' && confirmFull ? (true as const) : undefined,
     initialShell: initialShell as 'auto' | 'bash' | 'powershell' | undefined,
     id: crypto.randomUUID(),
     chatId,
@@ -213,10 +266,19 @@ export async function exchange(
       }
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);
-        if (!previous && (!json || command.state === 'waiting')) {
+        if (
+          (!previous && !json) ||
+          (command.state === 'waiting' && previous?.state !== 'waiting')
+        ) {
           console.error(clean(`\n${commandSummary(command, chatId, turn.id)}`));
         }
         if (!json) {
+          if (
+            previous?.state === 'reviewing' &&
+            command.state !== 'reviewing' &&
+            command.state !== 'waiting'
+          )
+            console.error(clean(commandApproval(command)));
           const offset = previous?.offset ?? 0;
           if (offset < command.outputStart) console.error('［已省略较早的输出］');
           const delta = command.output.slice(Math.max(0, offset - command.outputStart));
@@ -268,6 +330,7 @@ export async function interactive(client: ChatClient, initial: string) {
   let project: Project | undefined;
   let workflow = '';
   let override: string | undefined;
+  let approval: Project['defaultApproval'];
   async function openChat(chatId: string) {
     const data = await client.history(chatId);
     project = data.chat.projectId ? await getProject(client, data.chat.projectId) : undefined;
@@ -275,6 +338,7 @@ export async function interactive(client: ChatClient, initial: string) {
     workflow = data.chat.workflow ? data.chat.title : '';
     selected = data.chat.model.key;
     override = data.chat.permission;
+    approval = data.chat.approval;
     printHistory(data);
   }
   let active: AbortController | undefined;
@@ -292,8 +356,19 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log('文件恢复  /undo-turn 回合ID  /restore 回合ID  · 预览后可追加 --confirm 确认码');
     if (id !== 'new') await openChat(id);
     else printIndex(await client.index(), 'models');
+    console.log(
+      '/approval ask|review|full|inherit  /project-approval ask|review|full  完全访问需追加 --confirm-full',
+    );
     for (;;) {
+      const mode = approval ?? project?.defaultApproval ?? 'ask';
+      const effective =
+        mode === 'full' && (override ?? project?.defaultPermission) !== 'workspace-write'
+          ? 'ask'
+          : mode;
       const label = [
+        project && !workflow
+          ? `${approval ? '' : '跟随项目 · '}${approvalNames[effective]}${effective === 'full' ? ' ⚠ 宿主读写与联网' : ''}`
+          : '',
         project?.name ?? '独立对话',
         workflow,
         project && !workflow ? (override ?? project.defaultPermission) : '',
@@ -305,6 +380,35 @@ export async function interactive(client: ChatClient, initial: string) {
       if (!line) continue;
       if (line === '/exit') break;
       try {
+        if (/^\/(approval|project-approval)(\s|$)/u.test(line)) {
+          if (!project || workflow) throw new Error('请先打开普通项目对话');
+          const [cmd, value, confirmation] = line.split(/\s+/);
+          const scope = cmd === '/approval' ? 'chat' : 'project';
+          if (scope === 'chat' && id === 'new') {
+            if (value !== 'ask' && value !== 'review' && value !== 'full' && value !== 'inherit')
+              throw new Error('请选择 ask、review、full 或 inherit');
+            if (value === 'full' && confirmation !== '--confirm-full')
+              throw new Error(`${fullWarning} 确认后追加 --confirm-full`);
+            if (
+              value === 'full' &&
+              (project.sandboxRequired ||
+                (override ?? project.defaultPermission) !== 'workspace-write')
+            )
+              throw new Error('当前项目或权限不允许完全访问');
+            approval = value === 'inherit' ? undefined : value;
+            continue;
+          }
+          await changeApproval(
+            client,
+            scope,
+            scope === 'chat' ? id : project.id,
+            value ?? '',
+            confirmation === '--confirm-full',
+          );
+          if (id === 'new') project = await getProject(client, project.id);
+          else await openChat(id);
+          continue;
+        }
         if (/^\/(permission|project-permission)(\s|$)/u.test(line)) {
           if (!project || workflow) throw new Error('请先进入普通项目对话');
           const [cmd, value] = line.split(/\s+/u);
@@ -351,6 +455,7 @@ export async function interactive(client: ChatClient, initial: string) {
           const index = await client.index();
           project = target;
           override = undefined;
+          approval = undefined;
           workflow = '';
           selected = undefined;
           id = 'new';
@@ -365,6 +470,7 @@ export async function interactive(client: ChatClient, initial: string) {
           await client.transfer(id, target.id);
           project = target;
           override = undefined;
+          approval = undefined;
           console.log(clean(`已转入 ${target.name}`));
         } else if (line.startsWith('/workflow ')) {
           if (!project) throw new Error('请使用 /project 选择项目');
@@ -375,6 +481,7 @@ export async function interactive(client: ChatClient, initial: string) {
           id = 'new';
           project = undefined;
           override = undefined;
+          approval = undefined;
           workflow = '';
           selected = undefined;
           console.log('新对话');
@@ -385,6 +492,7 @@ export async function interactive(client: ChatClient, initial: string) {
           if (!model) throw new Error('连接 ID 无效');
           selected = model.key;
           override = undefined;
+          approval = undefined;
           workflow = '';
           id = 'new';
           console.log(clean(`新对话 · ${model.name}`));
@@ -394,21 +502,19 @@ export async function interactive(client: ChatClient, initial: string) {
           throw new Error('请检查命令参数');
         } else {
           active = new AbortController();
-          const turn = await exchange(
-            client,
-            id,
-            line,
-            selected,
-            false,
-            active.signal,
-            project?.id ?? null,
-            id === 'new' ? override : undefined,
-            undefined,
-            project?.status === 'ready' && !workflow
-              ? (override ?? project.defaultPermission)
-              : undefined,
-            project?.bindingVersion,
-          );
+          const turn = await exchange(client, id, line, selected, false, {
+            signal: active.signal,
+            projectId: project?.id ?? null,
+            preset: id === 'new' ? override : undefined,
+            shownMode:
+              project?.status === 'ready' && !workflow
+                ? (override ?? project.defaultPermission)
+                : undefined,
+            shownBinding: project?.bindingVersion,
+            shownApproval: effective,
+            initialApproval: id === 'new' ? approval : undefined,
+            confirmFull: approval === 'full',
+          });
           id = turn.chatId;
         }
       } catch (error) {

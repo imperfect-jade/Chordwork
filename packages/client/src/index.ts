@@ -139,8 +139,37 @@ export function shellLabel(command: CommandRecord) {
       ? 'Git Bash'
       : 'Windows PowerShell';
 }
+export const approvalNames = { ask: '询问我', review: '帮我批准', full: '完全访问' };
+export const fullWarning =
+  '完全访问允许宿主命令直接联网、读写、覆盖或删除当前账户可访问的文件，项目外修改可能无法撤销。仅对可信项目开启。';
+export function commandApproval(command: CommandRecord) {
+  const review = command.review;
+  const source =
+    command.approval === 'full'
+      ? '完全访问 · 宿主文件和网络'
+      : command.approval === 'policy'
+        ? '授权内直接执行'
+        : command.approval === 'reviewer'
+          ? '独立审查'
+          : command.state === 'reviewing'
+            ? '审查中'
+            : '本人审批';
+  if (!review) return source;
+  const model = review.model;
+  const usage = review.usage;
+  return [
+    source,
+    review.reason,
+    model && `${model.label ?? model.endpoint} / ${model.name}`,
+    usage && `审查输入 ${usage.input} · 输出 ${usage.output} · 费用未知`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
+  if (command.state === 'reviewing') return '审查结果只对本次命令生效。';
   if (command.state === 'waiting')
     return '可覆盖或删除目录内的已有文件。通过检查的文本变更将随会话保存在本机。敏感、二进制或超限内容等可能无法撤销。';
   if (command.state === 'running') return '正在跟踪输出目录，请避免同时编辑。';

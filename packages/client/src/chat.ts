@@ -1,4 +1,5 @@
 import {
+  type ApprovalChange,
   type ChatEvent,
   type CommandDecision,
   type ConnectionInput,
@@ -50,6 +51,8 @@ import {
 } from '@chordwork/contracts';
 
 export type {
+  ApprovalChange,
+  ApprovalMode,
   Chat,
   ChatEvent,
   ChatIndex,
@@ -180,6 +183,12 @@ export class ChatClient {
 
   async index() {
     return indexSchema.parse(await (await this.request('conversations')).json());
+  }
+  async setApproval(change: ApprovalChange) {
+    await this.request('approvals', change);
+  }
+  async setReviewer(key: string | null) {
+    await this.request('reviewer', { key });
   }
   async setShell(change: ShellChange) {
     await this.request('shell', change);

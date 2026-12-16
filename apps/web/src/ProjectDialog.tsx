@@ -49,6 +49,7 @@ export default function ProjectDialog({
   const [root, setRoot] = useState('');
   const [preview, setPreview] = useState<RebindPreview>();
   const [defaultPermission, setDefaultPermission] = useState<Permission>('workspace-write');
+  const [sandboxRequired, setSandboxRequired] = useState(false);
   const [createFolder, setCreateFolder] = useState(false);
   const [model, setModel] = useState(
     models.some((m) => m.key === current?.key) ? (current?.key ?? '') : '',
@@ -123,6 +124,7 @@ export default function ProjectDialog({
           name,
           root,
           createFolder,
+          sandboxRequired: sandboxRequired || undefined,
           defaultPermission,
           chatId: move?.id,
         });
@@ -303,6 +305,15 @@ export default function ProjectDialog({
                         创建新文件夹
                       </label>
                       {createFolder && <small>请确保上级目录已存在，只创建最后一级。</small>}
+                      <label className="createDirectory">
+                        <input
+                          type="checkbox"
+                          checked={sandboxRequired}
+                          disabled={busy || picking}
+                          onChange={(e) => setSandboxRequired(e.target.checked)}
+                        />
+                        前台命令强制使用离线沙箱，禁止完全访问
+                      </label>
                       <label htmlFor="newProjectPermission">
                         项目默认权限
                         <PermissionSelect

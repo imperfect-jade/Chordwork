@@ -1,5 +1,6 @@
 import type { CommandRecord, FileChange, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
+import type { RequestBudget } from './runtime.js';
 import type {
   CommandChanges,
   DirectoryChange,
@@ -14,7 +15,7 @@ import type {
 
 export interface FileTask {
   workspace: TaskWorkspace;
-  maxRequests: number | null;
+  budget: RequestBudget;
 }
 
 // Bind lookups to this chat and directory identity. Never accept a model-supplied storage ID.

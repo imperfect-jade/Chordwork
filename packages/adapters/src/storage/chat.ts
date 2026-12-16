@@ -28,6 +28,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS reviewer(id INTEGER PRIMARY KEY CHECK(id=1),key TEXT);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
@@ -45,7 +46,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
             WHERE json_extract(value,'$.state')='running'
           ) OR EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.commands')
-            WHERE json_extract(value,'$.state') IN ('waiting','running')
+            WHERE json_extract(value,'$.state') IN ('waiting','running','reviewing')
           ) OR EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.changes')
             WHERE json_extract(value,'$.applied.capture')='temporary'
@@ -64,7 +65,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
           }
         }
         for (const command of turn.commands ?? []) {
-          if (command.state === 'waiting' || command.state === 'running')
+          if (
+            command.state === 'reviewing' ||
+            command.state === 'waiting' ||
+            command.state === 'running'
+          )
             command.state = 'interrupted';
         }
         this.updateTurn(turn);
@@ -122,7 +127,12 @@ export class ChatStore implements ConversationStore, ProjectStore {
       if (!reset) return;
       for (const chat of this.list()) {
         if (chat.projectId === project.id) {
-          this.updateChat({ ...chat, permission: undefined, contextStart: chat.version });
+          this.updateChat({
+            ...chat,
+            permission: undefined,
+            approval: undefined,
+            contextStart: chat.version,
+          });
           this.db.prepare('DELETE FROM context_checkpoints WHERE chat=?').run(chat.id);
         }
       }
@@ -315,6 +325,14 @@ export class ChatStore implements ConversationStore, ProjectStore {
       .prepare('SELECT data FROM model_services ORDER BY rowid')
       .all()
       .map((r) => JSON.parse(String(r.data)));
+  }
+
+  reviewer() {
+    return this.db.prepare('SELECT key FROM reviewer WHERE id=1').get()?.key as string | undefined;
+  }
+  setReviewer(key: string | null) {
+    if (key === null) this.db.exec('DELETE FROM reviewer');
+    else this.db.prepare('INSERT OR REPLACE INTO reviewer VALUES(1,?)').run(key);
   }
 
   storeService(id: string, record: object) {

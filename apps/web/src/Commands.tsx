@@ -1,5 +1,6 @@
 import {
   type CommandRecord,
+  commandApproval,
   commandFileStatus,
   fileApprovalDetail,
   gitLabel,
@@ -10,6 +11,7 @@ import { Terminal } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 const states = {
+  reviewing: '独立审查中',
   waiting: '等待批准',
   running: '运行中',
   completed: '已完成',
@@ -31,8 +33,17 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
         <span>
           {c.command.split('\n').length} 行 · {Array.from(c.command).length} 字符
         </span>
-        <span>禁用网络 · {c.timeout} 秒</span>
-        {c.outputDirectory ? (
+        <span>{commandApproval(c)}</span>
+        <span>
+          {c.approval !== 'full' && '禁用网络 · '}
+          {c.timeout} 秒
+        </span>
+        {c.approval === 'full' ? (
+          <b>
+            宿主执行 · {c.cwd}
+            {c.outputDirectory && ` · 追踪 ${c.outputDirectory}`}
+          </b>
+        ) : c.outputDirectory ? (
           <b>可写目录 · {c.outputDirectory}</b>
         ) : (
           <span>项目只读 · {c.cwd}</span>
@@ -52,7 +63,9 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
           {c.toolchain?.map((tool) => (
             <div key={tool.name}>{tool.path}</div>
           ))}
-          {!!c.toolchain?.length && <div>工具只读，可列出安装目录。项目脚本在同一沙箱运行。</div>}
+          {c.approval !== 'full' && !!c.toolchain?.length && (
+            <div>工具只读，可列出安装目录。项目脚本在同一沙箱运行。</div>
+          )}
         </details>
       )}
       {c.error && <div role="status">{c.error}</div>}
@@ -197,7 +210,8 @@ export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
   return (
     <details className="commandHistory">
       <summary>
-        命令记录 · {records.length} 条{records.some((c) => c.state === 'running') && ' · 运行中'}
+        {records.some((c) => c.state === 'reviewing') && '独立审查中 · '}命令记录 · {records.length}{' '}
+        条{records.some((c) => c.state === 'running') && ' · 运行中'}
         {failed > 0 && ` · ${failed} 条异常`}
         {partial && ' · 部分输出需核对'}
       </summary>
