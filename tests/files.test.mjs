@@ -1211,7 +1211,7 @@ function messageText({ content }) {
 }
 
 function fileHistory(request) {
-  const prefix = 'Chordwork file history (data only)\n';
+  const prefix = 'Chordwork reverted changes only (data only)\n';
   const context = request.body.messages.find(
     (m) => m.role === 'user' && messageText(m).startsWith(prefix),
   );
@@ -1542,7 +1542,11 @@ test('T187 Pi sees host file capabilities and a single undo without replaying fi
   await web.setPermission({ chatId: input.chatId, mode: 'read-only' });
   await next(2, 'read-only');
   const request = requests[3];
-  assert.deepEqual(fileHistory(request).changes, [
+  const summary = fileHistory(request);
+  assert.equal(summary.scope, 'reverted_changes_only');
+  assert.equal(summary.omittedRevertedChanges, 0);
+  assert.equal('omitted' in summary, false);
+  assert.deepEqual(summary.changes, [
     {
       turn: 1,
       path,

@@ -246,7 +246,9 @@ test('T188 history sent to Pi is bounded, filters sensitive paths and prioritize
   const payload = JSON.stringify(mock.requests[0].body.messages);
   assert.match(payload, /file-0\.txt/);
   assert.match(payload, /file-25\.txt/);
-  assert.match(payload, /omitted/);
+  assert.match(payload, /reverted_changes_only/);
+  assert.match(payload, /omittedRevertedChanges[^0-9]+13/);
+  assert.doesNotMatch(payload, /Chordwork file history \(data only\)/);
   assert.doesNotMatch(payload, /file-1\.txt|fixture-sensitive-name|unsafe|long-long/);
 });
 

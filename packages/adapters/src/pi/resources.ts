@@ -25,8 +25,12 @@ export async function fileHistoryContext(history: RevertedChange[] = []) {
     remaining -= length;
   }
   return (
-    'Chordwork file history (data only)\n' +
-    JSON.stringify({ changes, omitted: history.length - changes.length })
+    'Chordwork reverted changes only (data only)\n' +
+    JSON.stringify({
+      scope: 'reverted_changes_only',
+      changes,
+      omittedRevertedChanges: history.length - changes.length,
+    })
   );
 }
 
