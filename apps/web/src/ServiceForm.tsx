@@ -1,18 +1,53 @@
 import type { ChatClient, SaveService, ServiceView } from '@chordwork/client';
 import { Check, Download, KeyRound } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { explain } from './useChat.js';
 
 const presets = [
-  ['自定义', ''],
-  ['DeepSeek', 'https://api.deepseek.com'],
-  ['OpenAI', 'https://api.openai.com/v1'],
-  ['Claude', 'https://api.anthropic.com/v1'],
-  ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'],
-  ['百炼 · 北京', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
-  ['百炼 · 新加坡', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'],
-  ['火山方舟 · 北京', 'https://ark.cn-beijing.volces.com/api/v3'],
+  ['DeepSeek', 'https://api.deepseek.com', '国内服务'],
+  ['百炼 · 北京', 'https://dashscope.aliyuncs.com/compatible-mode/v1', '国内服务'],
+  ['百炼 · 新加坡', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', '国内服务'],
+  ['火山方舟 · 北京', 'https://ark.cn-beijing.volces.com/api/v3', '国内服务'],
+  ['智谱', 'https://open.bigmodel.cn/api/paas/v4', '国内服务'],
+  ['月之暗面', 'https://api.moonshot.cn/v1', '国内服务'],
+  ['OpenAI', 'https://api.openai.com/v1', '国际服务'],
+  ['Claude', 'https://api.anthropic.com/v1', '国际服务'],
+  ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', '国际服务'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1', '国际服务'],
+  ['自定义中转', '', '自定义与本地'],
+  ['Ollama', 'http://127.0.0.1:11434/v1', '自定义与本地'],
+  ['LM Studio', 'http://127.0.0.1:1234/v1', '自定义与本地'],
+  ['vLLM', 'http://127.0.0.1:8000/v1', '自定义与本地'],
 ] as const;
+export type Preset = (typeof presets)[number];
+
+export function ProviderPicker({ choose }: { choose: (preset: Preset) => void }) {
+  return (
+    <section className="providerPicker">
+      <p>选择 Chat Completions 兼容服务。同一服务商可添加多个账户。</p>
+      {Array.from(new Set(presets.map((p) => p[2]))).map((group) => (
+        <div key={group}>
+          <h3>{group}</h3>
+          <div className="providerGrid">
+            {presets
+              .filter((p) => p[2] === group)
+              .map((p) => (
+                <button key={p[0]} type="button" onClick={() => choose(p)}>
+                  <span className="providerMark" aria-hidden="true">
+                    {p[1] ? p[0][0] : '＋'}
+                  </span>
+                  <span>
+                    {p[0]}
+                    <small>{p[1] ? new URL(p[1]).host : '手动配置接口地址'}</small>
+                  </span>
+                </button>
+              ))}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 export const billing = { metered: '按量 API', plan: '专用套餐 Key', local: '本地服务' };
 export const sources = {
@@ -29,16 +64,24 @@ export function refOf(s: ServiceView) {
 export function ServiceForm({
   client,
   original,
+  preset,
+  focusModels,
   back,
   saved,
 }: {
   client: ChatClient;
+  focusModels: boolean;
+  preset: Preset | undefined;
   original: ServiceView | undefined;
   back: () => void;
   saved: (services: ServiceView[], id: string) => void;
 }) {
-  const [base, setBase] = useState(original?.baseUrl ?? '');
-  const [label, setLabel] = useState(original?.label ?? '');
+  const modelField = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (focusModels) modelField.current?.focus();
+  }, [focusModels]);
+  const [base, setBase] = useState(original?.baseUrl ?? preset?.[1] ?? '');
+  const [label, setLabel] = useState(original?.label ?? (preset?.[1] ? preset[0] : ''));
   const [secret, setSecret] = useState('');
   const [names, setNames] = useState(original?.models.join('\n') ?? '');
   const [catalog, setCatalog] = useState<string[]>([]);
@@ -46,8 +89,13 @@ export function ServiceForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [tokenField, setField] = useState<SaveService['tokenField']>(
-    original?.tokenField ?? 'auto',
+    original?.tokenField ?? (preset?.[1] && preset[0] !== 'OpenAI' ? 'max_tokens' : 'auto'),
   );
+  const local = base.startsWith('http://127.0.0.1:') || base.startsWith('http://[::1]:');
+  const [payment, setPayment] = useState<SaveService['billing']>(
+    original?.billing ?? (local ? 'local' : 'metered'),
+  );
+  const [visible, setVisible] = useState(false);
   const keep = original?.hasKey && base.trim() === original.baseUrl;
   const models = Array.from(
     new Set(
@@ -57,9 +105,13 @@ export function ServiceForm({
         .filter(Boolean),
     ),
   );
+  const matches = catalog.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const combined = Array.from(new Set([...models, ...matches]));
   function changeAddress(url: string) {
     if (base !== url) {
       setSecret('');
+      setVisible(false);
+      setFilter('');
       setCatalog([]);
       setError('');
     }
@@ -83,6 +135,10 @@ export function ServiceForm({
   }
   async function save(data: FormData) {
     setError('');
+    if (models.length > 100) {
+      setError('每个连接最多添加 100 个模型');
+      return;
+    }
     if (!models.length) {
       setError('请添加至少一个模型 ID');
       return;
@@ -117,24 +173,18 @@ export function ServiceForm({
       }}
     >
       <fieldset disabled={busy}>
+        <h3>连接信息</h3>
         <div className="fieldGrid">
           <label>
-            服务商预设
+            计费来源
             <select
-              name="preset"
-              value={presets.find(([, url]) => url === base)?.[1] ?? ''}
-              onChange={(e) => {
-                const preset = presets.find(([, url]) => url === e.target.value);
-                if (!preset) return;
-                changeAddress(preset[1]);
-                setLabel(preset[1] ? preset[0] : '');
-                setNames('');
-                setField(!preset[1] || preset[0] === 'OpenAI' ? 'auto' : 'max_tokens');
-              }}
+              name="billing"
+              value={payment}
+              onChange={(e) => setPayment(e.target.value as SaveService['billing'])}
             >
-              {presets.map(([name, url]) => (
-                <option key={name} value={url}>
-                  {name}
+              {Object.entries(billing).map(([id, text]) => (
+                <option key={id} value={id}>
+                  {text}
                 </option>
               ))}
             </select>
@@ -166,7 +216,7 @@ export function ServiceForm({
         <label>
           API 密钥
           <input
-            type="password"
+            type={visible ? 'text' : 'password'}
             name="key"
             maxLength={4096}
             autoComplete="off"
@@ -179,14 +229,25 @@ export function ServiceForm({
             }}
           />
         </label>
-        <label className="remember">
-          <input name="remember" type="checkbox" defaultChecked={original?.source === 'keyring'} />
-          <KeyRound size={15} />
-          记住密钥，使用系统凭据库
-        </label>
+        <div className="row">
+          <label className="remember">
+            <input
+              name="remember"
+              type="checkbox"
+              defaultChecked={original?.source === 'keyring'}
+            />
+            <KeyRound size={15} />
+            记住密钥，使用系统凭据库
+          </label>
+          <button type="button" className="linkButton" onClick={() => setVisible(!visible)}>
+            {visible ? '隐藏密钥' : '显示密钥'}
+          </button>
+        </div>
+        {local && <small>本地服务若未开启认证，可填写占位值 local。请勿使用云端密钥。</small>}
         <small>不勾选时，密钥仅本次启动有效。取消勾选将移除已记住的密钥。</small>
+        <h3>选择模型</h3>
         <div className="row modelHeader">
-          <label htmlFor="service-models">模型或部署 ID · {models.length}</label>
+          <label htmlFor="service-models">模型或部署 ID · {models.length} / 100</label>
           <button
             type="button"
             className="linkButton"
@@ -197,8 +258,14 @@ export function ServiceForm({
             读取模型列表
           </button>
         </div>
+        {models.length > 100 && (
+          <span role="alert" className="error">
+            每个连接最多添加 100 个模型
+          </span>
+        )}
         <textarea
           id="service-models"
+          ref={modelField}
           name="models"
           value={names}
           rows={3}
@@ -208,31 +275,44 @@ export function ServiceForm({
         {catalog.length > 0 && (
           <div className="catalog">
             <input
+              aria-label="搜索可选模型"
               placeholder="搜索可选模型…"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
-            <div>
-              {catalog
-                .filter((id) => id.toLowerCase().includes(filter.toLowerCase()))
-                .map((id) => (
-                  <button
-                    type="button"
-                    key={id}
-                    aria-pressed={models.includes(id)}
-                    onClick={() =>
-                      setNames(
-                        (models.includes(id)
-                          ? models.filter((m) => m !== id)
-                          : [...models, id]
-                        ).join('\n'),
-                      )
-                    }
-                  >
-                    {models.includes(id) && <Check />}
-                    {id}
-                  </button>
-                ))}
+            <div className="row">
+              <small>匹配 {matches.length} 项</small>
+              <button
+                type="button"
+                className="linkButton"
+                disabled={
+                  !matches.length || combined.length > 100 || combined.length === models.length
+                }
+                onClick={() => setNames(combined.join('\n'))}
+              >
+                添加全部匹配项
+              </button>
+            </div>
+            {combined.length > 100 && <small>超过 100 个模型，请缩小搜索范围或逐项选择。</small>}
+            <div className="modelChoices">
+              {matches.map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-pressed={models.includes(id)}
+                  disabled={models.length >= 100 && !models.includes(id)}
+                  onClick={() =>
+                    setNames(
+                      (models.includes(id) ? models.filter((m) => m !== id) : [...models, id]).join(
+                        '\n',
+                      ),
+                    )
+                  }
+                >
+                  {models.includes(id) && <Check />}
+                  {id}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -242,18 +322,8 @@ export function ServiceForm({
             : '读取列表会向上方地址发送带密钥的 GET /models 请求。保存不会调用模型。'}
         </small>
         <details>
-          <summary>计费方式与高级参数</summary>
+          <summary>高级参数</summary>
           <div className="fieldGrid">
-            <label>
-              计费来源
-              <select name="billing" defaultValue={original?.billing ?? 'metered'}>
-                {Object.entries(billing).map(([id, text]) => (
-                  <option key={id} value={id}>
-                    {text}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label>
               输出参数
               <select
@@ -303,8 +373,12 @@ export function ServiceForm({
         <button type="button" onClick={back} disabled={busy}>
           取消
         </button>
-        <button className="solid" type="submit" disabled={busy}>
-          {busy ? '处理中…' : '保存服务'}
+        <button
+          className="solid"
+          type="submit"
+          disabled={busy || !models.length || models.length > 100}
+        >
+          {busy ? '处理中…' : `保存服务 · ${models.length} 个模型`}
         </button>
       </footer>
     </form>

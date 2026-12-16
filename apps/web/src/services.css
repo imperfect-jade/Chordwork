@@ -1,6 +1,6 @@
 .sheet.manager {
-  width: min(900px, 94vw);
-  height: min(678px, 92dvh);
+  width: min(1030px, 94vw);
+  height: min(740px, 92dvh);
   max-width: none;
   padding: 0;
   border-radius: 19px;
@@ -41,7 +41,7 @@
   color: #656878;
 }
 .serviceNav :where(nav) button:where([aria-pressed="true"]),
-.serviceList > button:where([aria-pressed="true"]) {
+.connectionRows > button:where([aria-pressed="true"]) {
   color: #5344b6;
   background: var(--pale);
 }
@@ -83,7 +83,7 @@
 .apiBrowser {
   flex: 1;
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: 268px minmax(0, 1fr);
   min-height: 0;
 }
 .serviceList,
@@ -98,26 +98,86 @@
   background: #f9f9fc;
   border-right: 1px solid var(--line);
 }
+.serviceList input[type="search"] {
+  margin: 0 0 12px;
+  background: white;
+}
+.providerMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 35px;
+  height: 35px;
+  border-radius: 11px;
+  color: #5540bd;
+  background: #eae7ff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.facts small,
+.providerGrid small {
+  display: block;
+  margin-bottom: 3px;
+  font-weight: 400;
+  color: #74768a;
+}
+.providerPicker {
+  padding: 12px 30px 30px;
+  overflow: auto;
+}
+.providerPicker h3,
+.profile h3 {
+  color: #383949;
+  font-weight: 600;
+  font-size: 15px;
+  margin: 20px 0 10px;
+}
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(252px, 100%), 1fr));
+  gap: 10px;
+}
+.providerGrid button {
+  justify-content: flex-start;
+  padding: 13px;
+  gap: 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.providerGrid button:where(:hover) {
+  background: var(--pale);
+  border-color: #c4bdf9;
+}
+.providerGrid small {
+  font-size: 11px;
+  margin: 4px 0 0;
+}
 .serviceList .row {
   font-size: 12px;
   color: var(--muted);
   padding: 0 3px 10px 12px;
 }
-.serviceList > button {
+.connectionRows > button {
+  justify-content: flex-start;
   width: 100%;
-  align-items: flex-start;
+  align-items: center;
   text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: 10px;
+  border-radius: 12px;
   padding: 12px;
   margin-bottom: 4px;
   overflow-wrap: anywhere;
 }
-.serviceList > button span {
+.connectionRows > button span:last-child {
+  min-width: 0;
   font-weight: 550;
 }
 .serviceList small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
   font-size: 12px;
 }
 .serviceDetail,
@@ -125,7 +185,8 @@
   padding: 26px 28px;
 }
 .serviceDetail h2 {
-  font-size: 19px;
+  flex: 1;
+  font-size: 20px;
 }
 .badge {
   display: inline-block;
@@ -155,10 +216,13 @@
   gap: 7px;
 }
 .facts {
-  gap: 8px 20px;
+  padding: 15px 18px;
+  background: #f7f7fc;
+  border-radius: 12px;
+  gap: 12px 38px;
   flex-wrap: wrap;
-  color: #6c6f7c;
-  font-size: 12px;
+  color: #33354a;
+  font-size: 13px;
 }
 .actions {
   margin-top: 18px;
@@ -231,6 +295,8 @@
   min-width: 0;
 }
 .profile {
+  width: min(780px, 100%);
+  margin: 0 auto;
   padding: 6px 30px 0;
 }
 .profile label {
@@ -251,6 +317,11 @@
   display: block;
   margin: 6px 0;
 }
+.profile select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .profile textarea {
   resize: vertical;
   min-height: 56px;
@@ -264,7 +335,7 @@
   align-items: center;
   margin-top: 12px;
 }
-.remember input {
+.sheet .remember input {
   width: 16px;
   margin: 0;
   accent-color: var(--accent);
@@ -303,11 +374,11 @@
   padding: 7px 12px;
   margin-bottom: 10px;
 }
-.catalog input {
+.profile .catalog input {
   background: white;
   margin-bottom: 6px;
 }
-.catalog > div {
+.catalog .modelChoices {
   display: flex;
   flex-wrap: wrap;
   max-height: 140px;
@@ -391,14 +462,22 @@
     flex-direction: column;
   }
   .serviceList {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    flex: none;
+    padding: 6px 14px;
+  }
+  .connectionRows {
+    grid-column: 1 / -1;
     display: flex;
     overflow-x: auto;
     flex: none;
-    padding: 8px;
+    padding: 5px 0;
     border-bottom: 1px solid var(--line);
   }
-  .serviceList > button {
-    max-width: 180px;
+  .connectionRows > button {
+    max-width: 200px;
     width: max-content;
     flex: none;
     margin: 0;
@@ -406,6 +485,22 @@
   }
   .serviceList .row {
     padding: 4px;
+  }
+  .providerPicker {
+    padding: 8px 16px 16px;
+  }
+  .connectionRows .providerMark {
+    display: none;
+  }
+  .serviceList input[type="search"] {
+    margin: 0;
+  }
+  .serviceNav nav {
+    overflow-x: auto;
+  }
+  .serviceNav nav button {
+    white-space: nowrap;
+    flex: none;
   }
   .serviceList strong {
     display: none;

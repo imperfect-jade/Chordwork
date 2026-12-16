@@ -22,7 +22,7 @@
 
 ### 浏览器接入与排查
 
-在「设置 → 模型服务 → 新增服务」选择预设或自定义根地址。不同账户建议分别命名。当前 Pi 使用 Bearer 认证和流式 Chat Completions。预设仅填入地址、名称与输出字段，真实账户的授权、模型 ID 和兼容性均需实测。
+在「设置 → 模型服务 → 新增服务」从国内服务、国际服务、自定义与本地三组卡片中选择连接。列表按服务名、根地址和模型 ID 搜索。点击「管理模型」直接进入模型编辑区。模型清单可搜索、多选或添加全部匹配项，合并时去重，不覆盖手动填写的 ID，每个连接最多 100 个。切换地址会清空新输入的密钥与候选清单。不同账户建议分别命名。当前 Pi 使用 Bearer 认证和流式 Chat Completions。预设仅填入地址、名称与输出字段，真实账户的授权、模型 ID 和兼容性均需实测。
 
 | 服务商文档 | 表单根地址 |
 | --- | --- |
@@ -32,6 +32,11 @@
 | [Gemini 兼容接口](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | [百炼 · Qwen](https://help.aliyun.com/zh/model-studio/base-url) | 北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`，新加坡 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
 | [火山方舟 · Seed](https://docs.volcengine.com/docs/82379/1494384?lang=en) | 北京 `https://ark.cn-beijing.volces.com/api/v3` |
+| 智谱、月之暗面 | `https://open.bigmodel.cn/api/paas/v4`、`https://api.moonshot.cn/v1` |
+| [OpenRouter](https://openrouter.ai/developers) | `https://openrouter.ai/api/v1` |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility)、[LM Studio](https://lmstudio.ai/docs/developer/openai-compat)、[vLLM](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/) | 本机回环地址 `http://127.0.0.1`，依次使用端口 11434、1234、8000，均追加 `/v1` |
+
+本地预设默认使用本地计费标记，不自动启动或探测服务。当前传输要求非空密钥，未开启认证的本地服务可手填占位值 `local`，不要填写云端密钥。
 
 1. 核对地址再输入密钥。远程地址要求 HTTPS。本机 HTTP 使用 `127.0.0.1` 或 `[::1]`。不要附加 `/chat/completions`、查询参数或密钥。
 2. 手填模型或部署 ID，最多 100 个。点击「读取模型列表」会把密钥发送到所填地址的 `GET /models`。若服务不提供清单或要求不同的认证方式，可直接手填。列表中的模型可能不支持文本对话。

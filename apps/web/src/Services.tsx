@@ -15,7 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { billing, refOf, ServiceForm, sources } from './ServiceForm.js';
+import {
+  billing,
+  type Preset,
+  ProviderPicker,
+  refOf,
+  ServiceForm,
+  sources,
+} from './ServiceForm.js';
 import { explain } from './useChat.js';
 
 const tabs = [
@@ -25,7 +32,7 @@ const tabs = [
   ['plugins', '插件', Puzzle],
   ['terminal', '终端', Terminal],
 ] as const;
-type Page = (typeof tabs)[number][0] | 'pick' | 'form';
+type Page = (typeof tabs)[number][0] | 'pick' | 'providers' | 'form';
 type Props = {
   client: ChatClient;
   models: ModelInfo[];
@@ -114,7 +121,7 @@ type DetailsProps = {
   client: ChatClient;
   models: ModelInfo[];
   accept: (key: string) => void;
-  edit: () => void;
+  edit: (modelsOnly?: boolean) => void;
   update: (list: ServiceView[]) => void;
   locked: boolean;
   selected: ModelInfo | undefined;
@@ -157,18 +164,29 @@ function Details({
   return (
     <section className="serviceDetail">
       <div className="row">
+        <span className="providerMark" aria-hidden="true">
+          {s.label[0]}
+        </span>
         <h2>{s.label}</h2>
         <span className={usable ? 'badge good' : 'badge'}>{state(s)}</span>
       </div>
       <p className="endpoint">{s.baseUrl}</p>
       <div className="facts">
-        <span>凭据 · {sources[s.source]}</span>
-        <span>{billing[s.billing]}</span>
-        <span>Pi · Chat Completions</span>
+        <span>
+          <small>计费来源</small>
+          {billing[s.billing]}
+        </span>
+        <span>
+          <small>凭据来源</small>
+          {sources[s.source]}
+        </span>
+        <span>
+          <small>接口协议</small>Chat Completions
+        </span>
       </div>
       {editable && (
         <div className="actions">
-          <button type="button" disabled={busy} className="outline" onClick={edit}>
+          <button type="button" disabled={busy} className="outline" onClick={() => edit()}>
             {s.hasKey ? '编辑服务' : '补充密钥'}
           </button>
           <button
@@ -212,6 +230,12 @@ function Details({
       )}
       <div className="row modelTitle">
         <strong>已添加模型 · {s.models.length}</strong>
+        {editable && (
+          <button type="button" className="linkButton" disabled={busy} onClick={() => edit(true)}>
+            <Plus />
+            管理模型
+          </button>
+        )}
         <small>
           窗口 {s.contextWindow.toLocaleString()} · 输出 {s.maxTokens.toLocaleString()}
         </small>
@@ -221,6 +245,7 @@ function Details({
           {error}
         </p>
       )}
+      {s.source !== 'demo' && <small>试调只验证短文本请求，工具调用和图片能力需另行验证。</small>}
       {s.models.map((name) => {
         const item = models.find((m) => m.service === s.id && m.name === name);
         const report = s.checks.find((c) => c.model === name);
@@ -316,10 +341,17 @@ export default function Services({
   const [query, setQuery] = useState('');
   const [id, setId] = useState(selected?.service ?? '');
   const [page, setPage] = useState<Page>(initial);
+  const [preset, setPreset] = useState<Preset>();
+  const [serviceQuery, searchServices] = useState('');
   const [original, setOriginal] = useState<ServiceView>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const selectedService = list.find((s) => s.id === id) ?? list[0];
+  const connections = list.filter((s) =>
+    [s.label, s.baseUrl, ...s.models].some((text) =>
+      text.toLowerCase().includes(serviceQuery.trim().toLowerCase()),
+    ),
+  );
+  const selectedService = connections.find((s) => s.id === id) ?? connections[0];
 
   const reload = useCallback(
     async (inspect = false) => {
@@ -342,10 +374,21 @@ export default function Services({
     void reload();
   }, [reload]);
 
-  function form(s?: ServiceView) {
+  const [focusModels, setFocusModels] = useState(false);
+  const activeRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (page === 'api' && selectedService?.id)
+      activeRow.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [page, selectedService?.id]);
+  function form(s?: ServiceView, modelsOnly = false) {
+    setFocusModels(modelsOnly);
     setOriginal(s);
-    setPage('form');
+    setPreset(undefined);
+    setPage(s ? 'form' : 'providers');
     setError('');
+  }
+  function back() {
+    setPage(page === 'form' && !original ? 'providers' : 'api');
   }
   const filtered = models.filter((m) =>
     [m.name, m.label, m.endpoint].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
@@ -358,8 +401,8 @@ export default function Services({
       aria-label={page === 'pick' ? '选择模型' : '设置'}
     >
       <div className="row serviceHeader">
-        {page === 'form' && (
-          <button type="button" aria-label="返回" onClick={() => setPage('api')}>
+        {(page === 'form' || page === 'providers') && (
+          <button type="button" aria-label="返回" onClick={back}>
             <ArrowLeft />
           </button>
         )}
@@ -369,8 +412,12 @@ export default function Services({
             : page === 'form'
               ? original
                 ? '编辑服务'
-                : '添加 API 服务'
-              : '设置'}
+                : `配置连接 · ${preset?.[0]}`
+              : page === 'providers'
+                ? '选择服务商'
+                : page === 'api'
+                  ? '设置　/　模型服务'
+                  : '设置'}
         </h2>
         <button type="button" aria-label="关闭" onClick={close}>
           <X />
@@ -427,13 +474,23 @@ export default function Services({
             设置 · 模型服务
           </button>
         </>
+      ) : page === 'providers' ? (
+        <ProviderPicker
+          choose={(p) => {
+            setPreset(p);
+            setPage('form');
+          }}
+        />
       ) : page === 'form' ? (
         <ServiceForm
           client={client}
           original={original}
-          back={() => setPage('api')}
+          back={back}
+          preset={preset}
+          focusModels={focusModels}
           saved={(all, next) => {
             setList(all);
+            searchServices('');
             setId(next);
             setPage('api');
           }}
@@ -480,19 +537,35 @@ export default function Services({
                     <RefreshCw />
                   </button>
                 </div>
-                {list.map((s) => (
-                  <button
-                    type="button"
-                    key={s.id}
-                    aria-pressed={s.id === selectedService?.id}
-                    onClick={() => setId(s.id)}
-                  >
-                    <span>{s.label}</span>
-                    <small>
-                      {s.models.length} 个模型 · {state(s)}
-                    </small>
-                  </button>
-                ))}
+                <input
+                  type="search"
+                  aria-label="搜索服务或模型"
+                  placeholder="搜索服务或模型…"
+                  value={serviceQuery}
+                  onChange={(e) => searchServices(e.target.value)}
+                />
+                <div className="connectionRows">
+                  {connections.map((s) => (
+                    <button
+                      type="button"
+                      key={s.id}
+                      ref={s.id === selectedService?.id ? activeRow : undefined}
+                      aria-pressed={s.id === selectedService?.id}
+                      onClick={() => setId(s.id)}
+                    >
+                      <span className="providerMark" aria-hidden="true">
+                        {s.label[0]}
+                      </span>
+                      <span>
+                        {s.label}
+                        <small>
+                          {s.models.length} 个模型 ·{' '}
+                          {s.enabled && s.hasKey ? billing[s.billing] : state(s)}
+                        </small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
               {selectedService ? (
                 <Details
@@ -501,11 +574,19 @@ export default function Services({
                   client={client}
                   models={models}
                   accept={accept}
-                  edit={() => form(selectedService)}
+                  edit={(modelsOnly) => form(selectedService, modelsOnly)}
                   update={setList}
                   locked={locked}
                   selected={selected}
                 />
+              ) : list.length ? (
+                <div className="emptyServices">
+                  <Search />
+                  <h2>没有匹配的连接</h2>
+                  <button type="button" className="linkButton" onClick={() => searchServices('')}>
+                    清空搜索
+                  </button>
+                </div>
               ) : (
                 <div className="emptyServices">
                   <Cloud />
