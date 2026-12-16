@@ -22,7 +22,10 @@ async function metadata(
 ) {
   const root = files.gitPath('.git');
   if (!root)
-    throw new ChatError(404, '项目根目录没有 Git 仓库。若只打开了子目录，请另行授权仓库根目录');
+    throw new ChatError(
+      404,
+      '当前项目根目录未检测到 Git 仓库。可由用户确认初始化，或打开已有仓库根目录。未启用 Git 也可查看对话文件历史。',
+    );
   if (
     !lstatSync(root).isDirectory() ||
     files.gitPath('.git/commondir') ||

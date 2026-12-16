@@ -181,6 +181,31 @@
   font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
+.gitSetup {
+  padding: 28px 16px 12px;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.gitSetup > svg {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+}
+.gitSetup > strong {
+  display: block;
+  margin-top: 8px;
+  color: #363845;
+}
+.gitSetup .gitAction {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0 0 10px;
+}
+.gitSetup .gitActionBar {
+  justify-content: center;
+}
 .gitMore {
   margin: 8px 14px;
   font-size: 13px;

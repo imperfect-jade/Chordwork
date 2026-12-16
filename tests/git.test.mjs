@@ -127,7 +127,13 @@ test('T224 Windows MXC Git queries ignore executable configuration, leave reposi
   } finally {
     process.env.PATH = searchPath;
   }
-  await assert.rejects(live(status), { status: 404 });
+  for (const query of [status, { action: 'branches' }]) {
+    await assert.rejects(live(query), {
+      status: 404,
+      message: /未检测到 Git 仓库.*初始化.*仓库根目录/,
+    });
+    assert.equal(existsSync(join(root, '.git')), false);
+  }
   write('.git', 'gitdir: ../external\n');
   await assert.rejects(live(status), { status: 403 });
   rmSync(join(root, '.git'));

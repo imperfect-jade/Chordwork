@@ -260,6 +260,7 @@ function GitPage(
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const detail = query.action === 'show' || query.action === 'diff' ? query : undefined;
   const nested = query.action === 'show' || (query.action === 'diff' && query.scope === 'branch');
+  const noRepository = missing && !nested && !data;
   const match = (value: string) => value.toLowerCase().includes(filter.toLowerCase().trim());
   const entries = data?.entries.filter((e) => match(e.path) || (!!e.from && match(e.from))) ?? [];
   const commits = data?.commits?.filter((c) => match(c.id) || match(c.title ?? '')) ?? [];
@@ -343,7 +344,7 @@ function GitPage(
               />
             </label>
           )}
-          {notice}
+          {!noRepository && notice}
           {data?.scope === 'staged' && data.entries.length > 0 && (
             <GitAction
               client={client}
@@ -360,13 +361,22 @@ function GitPage(
               done={props.complete}
             />
           )}
-          {missing && !nested && (
-            <GitAction
-              client={client}
-              project={project}
-              edit={{ action: 'init' }}
-              done={props.reload}
-            />
+          {noRepository && (
+            <section className="gitSetup">
+              <GitBranch aria-hidden="true" />
+              <strong>此项目尚未启用 Git</strong>
+              <p role="status">
+                初始化仓库后即可查看 Git
+                差异、创建提交和管理分支。若项目是已有仓库的子目录，请打开仓库根目录。
+              </p>
+              <GitAction
+                client={client}
+                project={project}
+                edit={{ action: 'init' }}
+                done={props.reload}
+              />
+              <small>对话文件历史和撤销功能仍可使用。</small>
+            </section>
           )}
           {error && props.lastTurn && (
             <button type="button" className="linkButton gitMore" onClick={props.lastTurn}>
