@@ -2,7 +2,7 @@
 
 [开发规格](03-开发规格.md) · [Shell 调研](08-Shell命令执行与终端管理调研.md) · [MXC 实测](19-Git-Bash与MXC兼容性实测.md) · [验收用例](modules/acceptance.md)
 
-2026-12-16 · 以 `4e43a7a`、Pi 1.10.0、MXC SDK 1.2.0 为基线。**已确认 Windows 优先使用 Git Bash，保留 PowerShell 选项。** 本页指导后续开发。当前应用仍只开放 Windows PowerShell 5.1 前台命令。安装版 Git Bash 已通过独立实验，尚未完成产品接入。
+2026-12-16 · 以 `4e43a7a`、Pi 1.10.0、MXC SDK 1.2.0 为基线。**已确认 Windows 优先使用 Git Bash，保留 PowerShell 选项。** 已接入单 Agent 前台命令。下文保留重构依据，实际验证范围见文末。
 
 ## 1. 用户应当看到什么
 
@@ -42,18 +42,18 @@ Pi 的查找顺序为显式 `shellPath`、两个 Program Files 下的 Git Bash�
 
 ### 2.2 何时选定解释器
 
-先由服务端在构造本轮 Pi 工具和提示词前选定 Shell。模型、Web 或 CLI 发来的命令参数均无权指定可执行文件。以下为建议的选择规则，未确认的用户行为应在启用默认切换前确定。
+先由服务端在构造本轮 Pi 工具和提示词前选定 Shell。模型、Web 或 CLI 发来的命令参数均无权指定可执行文件。以下选择规则已经确认。
 
 | 条件 | 建议行为 |
 | --- | --- |
 | 默认选择，Git Bash 通过检查 | 使用 `bash`。对话中显示 Git Bash |
-| 默认选择，未安装 Git Bash 或已确认其不兼容 | 若现有 PowerShell 通过独立检查，生成命令前明确告知原因和本轮选用的 PowerShell。未确认这一行为前保留用户手动选择 |
+| 默认选择，未安装 Git Bash 或已确认其不兼容 | 若现有 PowerShell 通过独立检查，生成命令前明确告知原因和本轮选用的 PowerShell。可手动固定解释器 |
 | 明确选择 Git Bash 或 PowerShell | 只使用指定项。不可用时说明原因，允许用户修改选择，不代用户改选 |
 | MXC 无法落实本轮隔离，或两个解释器均不可用 | 不注册前台命令工具，保留可用的对话和文件能力。显示诊断原因 |
 | 审批中或执行前，安装、工作目录、权限或工具身份变化 | 原请求失效，保留历史。重新准备命令并重新申请批准 |
 | 已发起执行后失败、超时或取消 | 只报告该次结果。不得更换解释器、移出沙箱或自动重放 |
 
-建议由用户在会话空闲时选择「Git Bash 优先 / Git Bash / Windows PowerShell」，Web 与 CLI 共用服务端设置。首版不接受任意可执行路径。已有会话是否沿用原 PowerShell 偏好、默认项遇到不兼容时是否自动选用 PowerShell，属于上线前需要确认的交互决策。历史记录始终按实际执行的 Shell 展示。
+用户可在会话空闲时选择「Git Bash 优先 / Git Bash / Windows PowerShell」，Web 与 CLI 共用服务端设置。首版不接受任意可执行路径。新旧会话默认均为 Git Bash 优先，允许在发出模型请求前切换到已验证的 PowerShell。历史记录始终按实际执行的 Shell 展示。
 
 ## 3. 按调用链重构
 
@@ -113,7 +113,16 @@ node --test tests/pi-tools.test.mjs tests/files.test.mjs tests/workspace-review.
 
 ~~~powershell
 $env:CHORDWORK_TEST_MXC = '1'
-node --test --test-concurrency=1 tests/sandbox-command.test.mjs tests/git.test.mjs tests/git-edit.test.mjs tests/git-version.test.mjs
+node --test --test-concurrency=1 tests/sandbox-command.test.mjs tests/sandbox-bash.test.mjs tests/git.test.mjs tests/git-edit.test.mjs tests/git-version.test.mjs
 ~~~
 
-新增 Bash 实机用例建议放在独立的 `tests/sandbox-bash.test.mjs`，创建后加入第二组。上线前还需人工核对 Web 与 CLI 各发起一次审批、跨入口处理、查看历史、检查变更与撤销。区分模拟模型、真实 MXC 和真实模型三类结果。没有实际账单或同等任务对照时，不承诺切换降低 Token 费用。
+上线前还需人工核对 Web 与 CLI 各发起一次审批、跨入口处理、查看历史、检查变更与撤销。区分模拟模型、真实 MXC 和真实模型三类结果。没有实际账单或同等任务对照时，不承诺切换降低 Token 费用。
+
+## 6. 2026-12-16 接入验证
+
+本机 Node 24.24.0、Git for Windows 2.98.0.rc2、真实 MXC，使用临时项目与模拟模型。
+
+- 前台命令与 Bash 测试共 18 项通过。两种解释器都完成同一离线 npm 测试和 TypeScript 构建，生成可追踪的 `build/result.js`。Bash 验证了近上限多行命令、子进程环境、并发临时目录、超时和取消。隐藏 Git 安装后，自动模式选用独立检查通过的 PowerShell，固定 Bash 时没有注册命令。
+- 配对 Web 客户端发起命令、CLI 批准，反向由 CLI 客户端发起、Web 客户端拒绝。写入后返回 7 的命令仍可查看差异并恢复可撤销文本。SQLite 重启测试保留原命令解释器并中断待批请求。
+- T253 通过调试面板使用的 `debugPage` 接口读取模拟任务。两边均为 2 次请求，3 条命令中拒绝第 2 条，无请求重试，无重复带入的工具结果。按调试记录长度，Bash 三条结果为 12、10、33，PowerShell 为 78、10、33。首条分别使用字节计数与目录表格，输出形式不同。模拟连接未报告缓存数据。
+- 尚未人工操作浏览器和交互终端，未对真实模型做 T257 成本对照。原生 Git 的独立回归与上述命令测试分开统计。

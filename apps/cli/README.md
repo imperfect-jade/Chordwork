@@ -65,11 +65,13 @@
 
 用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 
-## 前台 PowerShell
+## Windows 前台命令
+
+新旧项目对话默认优先使用 Git Bash。新建时可在 `send new` 后加 `--shell bash`。已有对话空闲时运行 `npm run cli -- shell 对话ID powershell` 选择 Windows PowerShell，改为 `bash` 固定 Git Bash，改为 `auto` 恢复优先模式。设置与 Web 同步。自动模式下 Git Bash 不可用时会说明原因，只有通过检查的 PowerShell 可接替。固定选择失败时本轮停用命令。
 
 审批与历史显示检测到的 Node.js、npm 和 Git 程序位置。执行 `npm test` 或 `npm.cmd run build` 前请核对项目脚本和实际写入目录。沙箱保持离线，依赖需要预先安装。见[工具链验收](../../docs/16-Windows沙箱开发工具链验收.md)。
 
-在支持实时 MXC 的 Windows 服务上，有文件访问权限的普通项目对话可申请执行一次 PowerShell。终端会显示待执行命令、实际路径和回合 ID。可在 Web 审批，也可在另一个终端运行 `npm run cli -- command 对话ID 回合ID 命令ID allow`。将末尾改为 `deny` 即可拒绝。审批与运行状态可用 `history 对话ID` 查看。执行时项目只读，单次批准可授予指定子目录的写权限。用 `cancel 对话ID` 或交互终端的 Ctrl+C 请求停止当前回合和运行中的命令。
+在支持实时 MXC 的 Windows 服务上，有文件访问权限的普通项目对话可申请执行一条前台命令。终端会显示待执行命令、实际路径和回合 ID。可在 Web 审批，也可在另一个终端运行 `npm run cli -- command 对话ID 回合ID 命令ID allow`。将末尾改为 `deny` 即可拒绝。审批与运行状态可用 `history 对话ID` 查看。执行时项目只读，单次批准可授予指定子目录的写权限。用 `cancel 对话ID` 或交互终端的 Ctrl+C 请求停止当前回合和运行中的命令。
 
 ## 独立对话
 
