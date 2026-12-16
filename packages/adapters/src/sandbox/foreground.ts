@@ -7,9 +7,11 @@ import {
   type PreparedCommand,
   type ProjectAccess,
 } from '@chordwork/core';
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '@earendil-works/pi-coding-agent';
 import { containsSecret } from '../sensitive.js';
 import { trackOutput } from '../storage/command-changes.js';
-import type { ProjectFiles } from '../storage/files.js';
+import { ProjectFiles } from '../storage/files.js';
+import { localFolders } from '../storage/folders.js';
 import { contains } from '../storage/paths.js';
 import { queryGit } from './git.js';
 import { editGitIndex } from './git-edit.js';
@@ -86,10 +88,10 @@ export function prepareWindowsCommand(
     throw new ChatError(503, '当前主机缺少 Windows MXC 实时执行所需的运行环境');
   const { command } = input;
   if (!command.trim() || command.length > 8000 || command.includes('\0'))
-    throw new ChatError(400, 'PowerShell 命令为空或超出长度限制');
+    throw new ChatError(400, '命令为空或超出长度限制');
   const timeout = input.timeout ?? 30;
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 60)
-    throw new ChatError(400, 'PowerShell 前台命令时限需在 1 到 60 秒之间');
+    throw new ChatError(400, '前台命令时限需在 1 到 60 秒之间');
 
   const scope = files.commandScope(input.outputDirectory);
   for (const text of [command, scope.cwd, scope.outputDirectory ?? '']) {
@@ -98,6 +100,9 @@ export function prepareWindowsCommand(
       throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
   }
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!toolchain.launcher) toolchain.bindExecutable(powershell);
+  else if (!toolchain.tools.some((tool) => tool.name === 'node'))
+    throw new ChatError(503, '缺少容器启动所需的 Node');
   return {
     cwd: scope.cwd,
     toolchain: toolchain.tools,
@@ -115,33 +120,17 @@ export function prepareWindowsCommand(
           throw new ChatError(403, '系统临时目录位于项目内，无法为命令创建独立临时空间');
         const scratch = await mkdtemp(join(base, 'chordwork-command-'));
         try {
-          const body = command.endsWith('`') ? command : `${command}\n${exitStatus}`;
-          const payload = Buffer.from(body, 'utf16le').toString('base64');
-          const script = [
-            '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
-            '$OutputEncoding = [Console]::OutputEncoding',
-            // Windows PowerShell 5.1 treats file encoding separately from
-            // console encoding. Defaults apply only to this foreground process.
-            "$PSDefaultParameterValues['Get-Content:Encoding'] = 'utf8'",
-            "$PSDefaultParameterValues['Set-Content:Encoding'] = 'utf8'",
-            "$PSDefaultParameterValues['Add-Content:Encoding'] = 'utf8'",
-            "$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'",
-            "$ProgressPreference = 'SilentlyContinue'",
-            ...(toolchain.tools.some((tool) => tool.name === 'npm.cmd')
-              ? ['Set-Alias npm npm.cmd']
-              : []),
-            `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}')))) | Out-String -Stream -Width 4096`,
-            'if (!$? -and $null -eq $global:chordworkExitCode) { exit 1 }',
-            'exit $global:chordworkExitCode',
-          ].join('; ');
+          const launch = toolchain.launcher
+            ? bashLaunch(toolchain.launcher, command)
+            : { line: powerShellLaunch(powershell, command, toolchain), env: {} };
           const deniedPaths = await scope.deniedPaths(signal);
           signal.throwIfAborted();
           const request = offlineMxcRequest(
             'processcontainer',
-            `"${powershell}" -NoLogo -NoProfile -NonInteractive -Command "${script}"`,
+            launch.line,
             scope.cwd,
             {
-              readonlyPaths: [scope.cwd, powershell, ...toolchain.readonlyPaths],
+              readonlyPaths: [scope.cwd, ...toolchain.readonlyPaths],
               readwritePaths: [scratch, ...(scope.outputDirectory ? [scope.outputDirectory] : [])],
               deniedPaths,
             },
@@ -151,6 +140,8 @@ export function prepareWindowsCommand(
               TEMP: scratch,
               TMP: scratch,
               ...toolchain.environment(systemRoot, scratch),
+              TMPDIR: scratch,
+              ...launch.env,
             },
           );
           configureContainerUi(request, toolchain.enumeratePaths);
@@ -189,4 +180,75 @@ export function prepareWindowsCommand(
       }
     },
   };
+}
+
+function powerShellLaunch(
+  powershell: string,
+  command: string,
+  toolchain: ReturnType<typeof windowsToolchain>,
+) {
+  const body = command.endsWith('`') ? command : `${command}\n${exitStatus}`;
+  const payload = Buffer.from(body, 'utf16le').toString('base64');
+  const script = [
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    '$OutputEncoding = [Console]::OutputEncoding',
+    // Windows PowerShell 5.1 treats file encoding separately from
+    // console encoding. Defaults apply only to this foreground process.
+    "$PSDefaultParameterValues['Get-Content:Encoding'] = 'utf8'",
+    "$PSDefaultParameterValues['Set-Content:Encoding'] = 'utf8'",
+    "$PSDefaultParameterValues['Add-Content:Encoding'] = 'utf8'",
+    "$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    ...(toolchain.tools.some((tool) => tool.name === 'npm.cmd') ? ['Set-Alias npm npm.cmd'] : []),
+    `& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}')))) | Out-String -Stream -Width 4096`,
+    'if (!$? -and $null -eq $global:chordworkExitCode) { exit 1 }',
+    'exit $global:chordworkExitCode',
+  ].join('; ');
+  return `"${powershell}" -NoLogo -NoProfile -NonInteractive -Command "${script}"`;
+}
+
+// Only trusted installation data and Pi's constant argv enter the bootstrap.
+// MXC redirects TEMP per container, so create it inside the same process tree.
+function bashLaunch(path: string, command: string) {
+  const config = getShellConfig(path);
+  if (config.commandTransport !== 'env' || config.shell !== path)
+    throw new ChatError(503, 'Pi Bash 参数不兼容');
+  const source = `
+ const fs=require('node:fs'),p=require('node:path'),tmp=require('node:os').tmpdir();
+ const relative=p.relative(process.env.TMPDIR,tmp);
+ if(p.isAbsolute(relative)||relative.split(p.sep)[0]==='..')throw Error('Invalid MXC temporary directory');
+ fs.mkdirSync(tmp,{recursive:true});
+ const child=require('node:child_process').spawnSync(${JSON.stringify(path)},${JSON.stringify(['--noprofile', '--norc', ...config.args])},{stdio:'inherit'});
+ if(child.error)throw child.error;
+ process.exitCode=child.status??1;`;
+  const encoded = Buffer.from(source).toString('base64');
+  return {
+    line: `"${process.execPath}" -e "eval(Buffer.from('${encoded}','base64').toString())"`,
+    env: { [SHELL_COMMAND_ENV_VAR]: command },
+  };
+}
+
+export async function checkShell(chain: ReturnType<typeof windowsToolchain>, signal: AbortSignal) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'chordwork-shell-'));
+  try {
+    const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
+    const command = chain.launcher
+      ? "printf '%s' '验证' | cat > /tmp/check && cat /tmp/check && exit 37"
+      : "'验证' | Set-Content (Join-Path $env:TEMP check); Get-Content (Join-Path $env:TEMP check); exit 37";
+    let output = '';
+    const result = await prepareWindowsCommand(files, { command, timeout: 10 }, chain).run({
+      signal,
+      onData: (text) => {
+        output += text;
+      },
+    });
+    signal.throwIfAborted();
+    if (result.state !== 'exited' || result.exitCode !== 37 || output.trim() !== '验证')
+      throw new ChatError(
+        503,
+        `命令、管道或临时目录检查失败（${result.state === 'exited' ? result.exitCode : result.state}）`,
+      );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 }

@@ -127,7 +127,7 @@ function decode(path: string, raw: Buffer): TextFile {
 export class ProjectFiles {
   private readonly privateRoot: string | undefined;
   constructor(
-    private readonly project: ProjectRecord,
+    private readonly project: Pick<ProjectRecord,'host'|'identity'|'root'>,
     db: string,
     private readonly verifyBinding?: () => void,
   ) {

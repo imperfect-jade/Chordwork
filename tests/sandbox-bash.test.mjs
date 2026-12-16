@@ -45,3 +45,49 @@ test('T248 Git Bash discovery validates the whole installation without launching
   assert.equal(windowsToolchain(project, true).launcher, undefined);
   assert.ok(windowsToolchain(project).tools.some((t) => t.name === 'git'));
 });
+
+import { localFolders, ProjectFiles, prepareWindowsCommand } from '@chordwork/adapters';
+import { checkShell } from '../packages/adapters/dist/sandbox/foreground.js';
+
+const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
+test('T250–252 MXC Git Bash preserves command transport, isolated temp and exit status', {
+  skip: !live,
+}, async (t) => {
+  const root = projectTemp('cw-bash-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
+  const chain = windowsToolchain(root, true);
+  assert.ok(chain.launcher);
+  await checkShell(windowsToolchain(root), AbortSignal.timeout(15000));
+  await checkShell(chain, AbortSignal.timeout(15000));
+  async function run(command, timeout = 20) {
+    let output = '';
+    const result = await prepareWindowsCommand(files, { command, timeout }, chain).run({
+      signal: AbortSignal.timeout(30000),
+      onData: (s) => {
+        output += s;
+      },
+    });
+    return { output, result };
+  }
+  await Promise.all(
+    ['甲', '乙'].map(async (marker) => {
+      const command = `printf '%s' '${marker}' >/tmp/same && bash -c 'cat /tmp/same' | cat
+node -e "if(process.env.PI_BASH_COMMAND)process.exit(2);console.log(require('fs').readFileSync(require('path').join(require('os').tmpdir(),'same'),'utf8'))"
+#${'x'.repeat(7500)}
+printf '%s' "$(printf '%s' '中文\\xyz')"
+exit 37`;
+      const { output, result } = await run(command);
+      assert.equal(output.trim(), marker + marker + '\n中文\\xyz');
+      assert.equal(result.exitCode, 37);
+    }),
+  );
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ scripts: { test: 'node -e "console.log(12345)"' } }),
+  );
+  const npm = await run('npm test');
+  assert.equal(npm.result.exitCode, 0, npm.output);
+  assert.match(npm.output, /12345/);
+  assert.equal((await run('sleep 10', 1)).result.state, 'timed-out');
+});

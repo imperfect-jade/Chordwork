@@ -6,7 +6,7 @@ import { contains } from '../storage/paths.js';
 function identity(path: string, directory: boolean) {
   try {
     const stat = lstatSync(path, { bigint: true });
-    if ((directory ? stat.isDirectory() : stat.isFile()) && realpathSync.native(path) === path)
+    if ((directory ? stat.isDirectory() : stat.isFile()) && realpathSync.native(path).toLowerCase() === path.toLowerCase())
       return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':');
   } catch {
     // An absent or inaccessible installation is not a command capability.

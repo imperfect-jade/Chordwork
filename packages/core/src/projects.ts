@@ -26,7 +26,7 @@ export function requireProjectBinding(project: ProjectRecord, bindingVersion = 0
 
 export interface ProjectFolders {
   bind(root: string, create: boolean, reserved: readonly ProjectRecord[]): FolderBinding;
-  status(project: ProjectRecord): Project['status'];
+  status(project: FolderBinding): Project['status'];
 }
 export interface ProjectStore {
   projects(): ProjectRecord[];
