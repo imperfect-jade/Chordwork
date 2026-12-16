@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   ChatError,
@@ -140,13 +140,63 @@ export class ProjectFiles {
     return !!this.privateRoot && contains(this.privateRoot, full);
   }
 
+  // Git stores a gitfile relative to its parent and commondir relative to the
+  // git directory. Never follow a repository-supplied pointer outside the binding.
+  private gitDirectories() {
+    const root = this.checkAvailable();
+    const paths: string[] = [];
+    const invalid = () => new ChatError(403, '无法核实 Git 元数据目录，请检查 .git 和 commondir');
+    const target = (file: string, prefix: string) => {
+      const raw = this.readBytes(file, undefined, 16384).buffer;
+      const line = decoder.decode(raw).replace(/[\r\n]+$/, '');
+      const value = line.slice(prefix.length);
+      if (!line.startsWith(prefix) || !value || /[\0\r\n]/.test(value)) throw invalid();
+      const full = resolve(dirname(join(root, file)), value);
+      if (!contains(root, full)) return;
+      if (full === root) throw invalid();
+      const name = relative(root, full).split(sep).join('/');
+      const directory = this.locate(name, 'directory');
+      paths.push(directory);
+      return name;
+    };
+    try {
+      const git = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
+      if (!git) return paths;
+      if (restrictedEntry(git)) throw invalid();
+      const name = git.isDirectory() ? '.git' : target('.git', 'gitdir: ');
+      if (name && this.gitPath(`${name}/commondir`)) target(`${name}/commondir`, '');
+      return paths;
+    } catch {
+      throw invalid();
+    }
+  }
+
+  private metadata(path: string, directories = this.gitDirectories()) {
+    return (
+      isWorkspaceMetadata(path) ||
+      directories.some((dir) => contains(dir, join(this.project.root, path)))
+    );
+  }
+
+  private requireWritable(path: string) {
+    requireWritablePath(path);
+    const full = join(this.project.root, path);
+    if (this.gitDirectories().some((dir) => contains(dir, full) || contains(full, dir)))
+      throw new ChatError(403, 'Git 元数据为只读');
+  }
+
   commandScope() {
     const cwd = this.checkAvailable();
+    const extra = this.gitDirectories();
     return {
       cwd,
-      metadata: workspaceMetadata.map((name) => join(cwd, name)),
+      metadata: [...workspaceMetadata.map((name) => join(cwd, name)), ...extra],
       deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal),
-      verify: () => this.checkAvailable(),
+      verify: () => {
+        this.checkAvailable();
+        if (JSON.stringify(extra) !== JSON.stringify(this.gitDirectories()))
+          throw new ChatError(409, 'Git 元数据目录已变化，请重新申请命令');
+      },
     };
   }
 
@@ -189,7 +239,7 @@ export class ProjectFiles {
     if (localFolders.status(this.project) !== 'ready')
       throw new ChatError(409, '工作文件夹已失联或被替换，请先检查项目');
     if (this.protectedPath(root)) throw new ChatError(403, '不能访问应用数据目录');
-    if (kind === 'new') requireWritablePath(path);
+    if (kind === 'new') this.requireWritable(path);
     if (!path && (kind === 'directory' || kind === 'search')) return root;
     const parts = path.split('/');
     for (const part of parts) validate(part);
@@ -249,7 +299,7 @@ export class ProjectFiles {
     return {
       entries,
       skipped: items.length - entries.length,
-      ...(isWorkspaceMetadata(path) && { readOnly: true }),
+      ...(this.metadata(path) && { readOnly: true }),
     };
   }
 
@@ -291,7 +341,9 @@ export class ProjectFiles {
   }
   private snapshot(path: string, budget?: { remaining: number }) {
     const data = this.readBytes(path, budget);
-    return { ...data, file: decode(path, data.buffer) };
+    const file = decode(path, data.buffer);
+    if (!budget && this.metadata(path)) file.readOnly = true;
+    return { ...data, file };
   }
 
   private currentVersion(path: string) {
@@ -304,7 +356,7 @@ export class ProjectFiles {
 
   async prepareDeletion(path: string, readOnly = false): Promise<FileBaseline> {
     try {
-      if (!readOnly) requireWritablePath(path);
+      if (!readOnly) this.requireWritable(path);
       if (/\p{Cf}/u.test(path)) throw new ChatError(400, '审批路径不能含不可见格式字符');
       const full = this.locate(path, 'file');
       const stat = lstatSync(full, { bigint: true });
@@ -317,7 +369,7 @@ export class ProjectFiles {
       };
       const remove = () => {
         try {
-          requireWritablePath(path);
+          this.requireWritable(path);
           verify();
           unlinkSync(full);
           noteFileWrite(full);
@@ -357,7 +409,7 @@ export class ProjectFiles {
     }
   }
   deletionTree(path: string) {
-    requireWritablePath(path);
+    this.requireWritable(path);
     validate(path.split('/')[0] ?? '');
     if (lstatSync(this.locate(path, 'search')).isFile()) return;
     // Never use a filtered listing for a destructive operation.
@@ -392,7 +444,7 @@ export class ProjectFiles {
   }
 
   async prepareTransfer(source: string, destination: string, move: boolean) {
-    requireWritablePath(destination);
+    this.requireWritable(destination);
     if (source === destination) throw new ChatError(409, '来源与目标相同');
     for (const part of destination.split('/')) validate(part);
     const input = await this.prepareDeletion(source, !move);
@@ -414,7 +466,7 @@ export class ProjectFiles {
 
   copyVerified(source: string, destination: string, version: string, target?: FileBaseline) {
     try {
-      requireWritablePath(destination);
+      this.requireWritable(destination);
       const from = this.currentVersion(source);
       if (from.version !== version) throw new ChatError(409, '来源已变化');
       const to = this.locate(destination, target ? 'file' : 'new');
@@ -471,7 +523,7 @@ export class ProjectFiles {
 
   verifyUndo(path: string, version: string | null, restoring?: ReadonlySet<string>) {
     try {
-      requireWritablePath(path);
+      this.requireWritable(path);
       if (version === null) {
         const parentPath = path.slice(0, Math.max(0, path.lastIndexOf('/')));
         if (restoring?.has(parentPath)) {
@@ -533,7 +585,7 @@ export class ProjectFiles {
     restore = false,
     expectedIdentity?: string,
   ) {
-    requireWritablePath(path);
+    this.requireWritable(path);
     const textFile = version !== null && !restore ? this.snapshot(path) : undefined;
     const old =
       version === null
@@ -618,7 +670,7 @@ export class ProjectFiles {
   }
 
   ensureDirectory(path: string, created: (change: DirectoryChange) => void) {
-    requireWritablePath(path);
+    this.requireWritable(path);
     const parts = path.split('/');
     for (const part of parts) validate(part);
     let current = '';
@@ -643,7 +695,7 @@ export class ProjectFiles {
 
   verifyDirectoryRemoval(path: string, version: string, removing: ReadonlySet<string>) {
     try {
-      requireWritablePath(path);
+      this.requireWritable(path);
       if (this.directoryVersion(path) !== version) throw new ChatError(409, '目录已被替换，请核对');
       const full = this.locate(path, 'directory');
       if (readdirSync(full).some((name) => !removing.has(`${path}/${name}`)))
@@ -684,6 +736,7 @@ export class ProjectFiles {
   // Only called after approval. Do not infer deletion from an incomplete walk.
   // Null marks a known but unsupported file, never an absent one.
   outputSnapshot(output: string) {
+    const metadata = this.gitDirectories();
     const directories = new Map<string, string>();
     const entries = new Map<string, TextFile | null>();
     const pending = [output];
@@ -707,7 +760,7 @@ export class ProjectFiles {
           const name = path ? `${path}/${item.name}` : item.name;
           if (
             !output &&
-            (isWorkspaceMetadata(name) ||
+            (this.metadata(name, metadata) ||
               this.protectedPath(join(directory, item.name)) ||
               item.name.startsWith(temporaryPrefix))
           )

@@ -57,6 +57,31 @@ test('command scopes use the project and exclude private paths and aliases', asy
   assert.ok(!existsSync(join(project, 'build')));
 });
 
+test('T279 Git pointers protect file edits, shared metadata, snapshots and pending commands', async (t) => {
+  const { root, project, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pointer = join(project, '.git');
+  mkdirSync(join(project, 'admin'));
+  mkdirSync(join(project, 'common'));
+  writeFileSync(pointer, 'gitdir: admin\n');
+  writeFileSync(join(project, 'admin', 'commondir'), '../common\n');
+  writeFileSync(join(project, 'common', 'config'), 'fixture');
+  const scope = files.commandScope();
+  assert.ok(scope.metadata.includes(join(project, 'admin')));
+  assert.ok(scope.metadata.includes(join(project, 'common')));
+  const config = files.read('common/config');
+  assert.equal(config.readOnly, true);
+  assert.throws(() => files.save('common/config', 'replacement', config.version), { status: 403 });
+  assert.throws(() => files.save('admin/new-file', 'new', null), { status: 403 });
+  assert.equal(files.outputSnapshot('').directories.has('common'), false);
+  await assert.rejects(files.prepareDeletion('common/config'), { status: 403 });
+  assert.throws(() => files.deletionTree('admin'), { status: 403 });
+  writeFileSync(pointer, 'gitdir: common\n');
+  assert.throws(() => scope.verify(), { status: 409 });
+  writeFileSync(pointer, 'invalid');
+  assert.throws(() => files.commandScope(), { status: 403 });
+});
+
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
 const runCli = promisify(execFile);
 
@@ -166,6 +191,34 @@ npm test && npm run build`
 }
 
 for (const bash of [true, false]) {
+  test(`T280 MXC ${bash ? 'Bash' : 'PowerShell'} protects the actual in-project Git directory`, {
+    skip: !live,
+    timeout: 30000,
+  }, async (t) => {
+    const { root, project, files } = fixture();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const meta = join(project, 'git metadata');
+    initGit(project, false)('init', '-q', '-b', 'main', '--separate-git-dir', meta);
+    writeFileSync(
+      join(project, 'check.cjs'),
+      "const fs=require('node:fs');fs.writeFileSync('ok','ok');try{fs.writeFileSync('git metadata/fixture','test')}catch(e){console.log(e.code)}",
+    );
+    const chain = windowsToolchain(project, bash);
+    if (bash) assert.ok(chain.launcher);
+    let output = '';
+    const result = await prepareWindowsCommand(files, { command: 'node check.cjs' }, chain, {
+      writable: true,
+    }).run({
+      signal: AbortSignal.timeout(20000),
+      onData(text) {
+        output += text;
+      },
+    });
+    assert.equal(result.exitCode, 0, output);
+    assert.equal(existsSync(join(meta, 'fixture')), false);
+    assert.match(output, /EPERM|EACCES/);
+    assert.equal(readFileSync(join(project, 'ok'), 'utf8'), 'ok');
+  });
   for (const existing of [true, false]) {
     test(`T277 MXC ${bash ? 'Bash' : 'PowerShell'} protects ${existing ? 'existing' : 'absent'} root Git metadata`, {
       skip: !live,
