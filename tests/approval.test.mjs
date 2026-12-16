@@ -4,17 +4,20 @@ import { ChatStore, reviewCommand } from '@chordwork/adapters';
 import { Conversations, RequestBudget } from '@chordwork/core';
 import { modelServer } from './support/model.mjs';
 
+function elevated(command) {
+  return { command, sandbox_permissions: 'require_escalated', justification: '需要访问宿主' };
+}
 const action = {
   goal: 'build',
   command: 'npm run build',
   shell: 'bash',
   cwd: '/fixture',
-  outputDirectory: '/fixture/dist',
+  justification: '需要访问宿主',
   timeout: 30,
 };
 test('T120 independent review sends no tools, runs once and charges the shared request limit', async (t) => {
   const mock = await modelServer(() => ({
-    parts: [JSON.stringify({ decision: 'allow', reason: '任务要求构建' })],
+    parts: [JSON.stringify({ risk: 'low', decision: 'allow', reason: '任务要求构建' })],
   }));
   t.after(() => mock.close());
   const usage = [];
@@ -62,9 +65,10 @@ test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full 
   let tool = 'bash';
   let calls = [];
   let decision = 'allow';
+  let risk = 'low';
   const mock = await modelServer((body) => {
     if (!body.tools?.length)
-      return { parts: [JSON.stringify({ decision, reason: '模拟独立判断' })] };
+      return { parts: [JSON.stringify({ risk, decision, reason: '模拟独立判断' })] };
     return body.messages.at(-1).role === 'tool'
       ? { parts: ['done'] }
       : { calls: calls.map((args) => ({ tool, args })) };
@@ -159,42 +163,46 @@ test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full 
       }
     }
   }
+  const invalid = await run('review', [
+    { command: 'echo no', sandbox_permissions: 'require_escalated' },
+    { ...elevated('echo no'), justification: 'two\nlines' },
+  ]);
+  assert.equal(invalid.commands?.length ?? 0, 0);
+  assert.equal(invalid.requests, 2);
   const first = await run('review', [
     { command: 'echo ok' },
-    { command: 'echo built > dist/test', outputDirectory: 'dist' },
+    { command: 'mkdir -p dist && echo built > dist/test' },
   ]);
   assert.deepEqual(
     first.commands.map((c) => c.approval),
-    ['policy', 'reviewer'],
+    ['policy', 'policy'],
   );
-  assert.equal(first.commands[1].review.decision, 'allow');
-  assert.equal(first.requests, 3);
-  assert.equal(first.usage.input, 36);
+  assert.equal(first.requests, 2);
+  assert.equal(first.usage.input, 24);
   assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'built');
-  const existing = await run(
-    'review',
-    [{ command: 'echo changed > dist/test', outputDirectory: 'dist' }],
-    true,
-  );
-  assert.equal(existing.commands[0].approval, 'user');
-  assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'built');
+  const existing = await run('review', [{ command: 'echo changed > dist/test' }]);
+  assert.equal(existing.commands[0].approval, 'policy');
+  assert.equal(readFileSync(join(project, 'dist/test'), 'utf8').trim(), 'changed');
+  const low = await run('review', [elevated('echo low')]);
+  assert.equal(low.commands[0].approval, 'reviewer');
+  assert.equal(low.commands[0].execution, 'escalated');
+  assert.equal(low.requests, 3);
+  risk = 'high';
+  const high = await run('review', [elevated('echo low')], true);
+  assert.equal(high.commands[0].state, 'denied');
+  assert.equal(high.commands[0].review.decision, 'ask');
+  risk = 'low';
   const foreign = await modelServer(() => ({ parts: ['unexpected'] }));
   t.after(() => foreign.close());
   const external = await cli.configure({ baseUrl: foreign.config.baseUrl, model, apiKey });
   await web.setReviewer(external.key);
-  const fallback = await run(
-    'review',
-    [{ command: 'echo x > other/x', outputDirectory: 'other' }],
-    true,
-  );
+  const fallback = await run('review', [elevated('echo x')], true);
   assert.equal(fallback.commands[0].review.decision, 'ask');
   assert.equal(foreign.requests.length, 0);
   await cli.setReviewer(dedicated.key);
   assert.equal((await web.index()).reviewer, dedicated.key);
   decision = 'deny';
-  const denied = await run('review', [
-    { command: 'echo rejected > out/test', outputDirectory: 'out' },
-  ]);
+  const denied = await run('review', [elevated('echo rejected')]);
   assert.equal(denied.commands[0].state, 'denied');
   assert.equal(denied.commands[0].review.model.key, dedicated.key);
   assert.equal(mock.requests.at(-2).body.model, 'review-only');
@@ -208,6 +216,7 @@ test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full 
   );
   const full = await run('full', [{ command: 'echo host > ../host-marker' }]);
   assert.equal(full.commands[0].approval, 'full');
+  assert.equal(full.commands[0].execution, 'full');
   assert.equal(readFileSync(join(root, 'host-marker'), 'utf8').trim(), 'host');
   tool = 'powershell';
   await cli.setShell({ chatId, mode: tool });
@@ -215,6 +224,62 @@ test('T116–122 real Pi and MXC route read-only, delegated, high-risk and full 
   assert.match(ps.commands[0].output, /host-powershell/);
   await cli.setApproval({ chatId, mode: 'inherit', bindingVersion: 0 });
   assert.equal((await web.history(chatId)).chat.approval, undefined);
+});
+
+test('T268 enforced sandbox rejects escalation before preparing the host command', async (t) => {
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const projectId = crypto.randomUUID();
+  const model = { key: 'a'.repeat(32), name: 'test', endpoint: 'http://127.0.0.1' };
+  store.findProject = () => ({
+    id: projectId,
+    defaultPermission: 'workspace-write',
+    sandboxRequired: true,
+  });
+  const ready = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, task) => ({
+      run() {
+        ready.resolve(task.workspace);
+        return done.promise;
+      },
+      async cancel() {
+        done.resolve({ status: 'cancelled' });
+      },
+      async close() {},
+    }),
+    () => {},
+    () => ({
+      files: { checkAvailable: () => '/fixture' },
+      selectShell: async () => ({
+        kind: 'bash',
+        prepareCommand: () => assert.fail('unexpected host preparation'),
+      }),
+    }),
+  );
+  t.after(() => engine.close());
+  const turn = engine.send(
+    {
+      id: crypto.randomUUID(),
+      chatId: crypto.randomUUID(),
+      projectId,
+      input: 'test',
+      permission: 'workspace-write',
+      modelKey: model.key,
+      version: 0,
+    },
+    model,
+  );
+  const workspace = await ready.promise;
+  assert.equal(workspace.sandboxRequired, true);
+  await assert.rejects(
+    workspace.command(elevated('echo test'), { signal: new AbortController().signal, onData() {} }),
+    { status: 403 },
+  );
+  assert.equal(turn.commands?.length ?? 0, 0);
+  done.resolve({ status: 'completed', text: 'done' });
 });
 
 test('T117 cancelling a delegated request discards a late allow and cannot create a new approval', async (t) => {
@@ -236,10 +301,10 @@ test('T117 cancelling a delegated request discards a late allow and cannot creat
     store,
     async (_key, _history, _discussion, task) => ({
       async run() {
-        await task.workspace.command(
-          { command: 'build', outputDirectory: 'dist' },
-          { signal: new AbortController().signal, onData() {} },
-        );
+        await task.workspace.command(elevated('build'), {
+          signal: new AbortController().signal,
+          onData() {},
+        });
         return { status: 'completed', text: 'done' };
       },
       async cancel() {},
@@ -254,7 +319,7 @@ test('T117 cancelling a delegated request discards a late allow and cannot creat
           shell: { kind: 'bash', path: '/bin/bash' },
           cwd: '/fixture',
           outputDirectory: '/fixture/dist',
-          createsOutputDirectory: true,
+          host: true,
           run: async () => {
             executions++;
             return { state: 'exited', exitCode: 0 };

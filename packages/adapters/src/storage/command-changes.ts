@@ -25,12 +25,7 @@ function capture(files: ProjectFiles, path: string) {
   }
 }
 
-export function trackOutput(
-  files: ProjectFiles,
-  path: string,
-  directory: string,
-  createdRoot = false,
-) {
+export function trackOutput(files: ProjectFiles, path: string, directory: string) {
   const before = capture(files, path);
   const touched = new Set<string>();
   const observer = {
@@ -38,7 +33,7 @@ export function trackOutput(
     overlap: false,
     observe(absolute: string) {
       const child = childPath(directory, absolute);
-      if (child) touched.add(`${path}/${child.split(sep).join('/')}`);
+      if (child) touched.add([path, child.split(sep).join('/')].filter(Boolean).join('/'));
     },
   };
   // Even a command without a usable baseline can write into another project's scope.
@@ -61,13 +56,29 @@ export function trackOutput(
       for (const [name, original] of before.directories) {
         if (after.directories.has(name) && after.directories.get(name) !== original) return;
       }
-      const result: CommandChanges = { partial: false, files: [] };
+      // A missing path under an unfinished scan is not evidence of creation or deletion.
+      function uncertain(name: string, missing: Set<string>) {
+        if (!missing.size) return false;
+        while (name) {
+          if (missing.has(name)) return true;
+          name = name.slice(0, Math.max(0, name.lastIndexOf('/')));
+        }
+        return missing.has('');
+      }
+      const result: CommandChanges = {
+        partial: !!(before.incomplete.size || after.incomplete.size),
+        files: [],
+      };
       const removed = new Set<string>();
       for (const name of new Set([...before.directories.keys(), ...after.directories.keys()])) {
-        const previous =
-          createdRoot && name === path ? null : (before.directories.get(name) ?? null);
+        const previous = before.directories.get(name) ?? null;
         const current = after.directories.get(name) ?? null;
-        if (previous === current) continue;
+        if (
+          previous === current ||
+          (previous === null && uncertain(name, before.incomplete)) ||
+          (current === null && uncertain(name, after.incomplete))
+        )
+          continue;
         try {
           if (
             before.entries.has(name) ||
@@ -91,6 +102,8 @@ export function trackOutput(
         const previous = before.entries.get(name);
         const current = after.entries.get(name);
         if (
+          (previous === undefined && uncertain(name, before.incomplete)) ||
+          (current === undefined && uncertain(name, after.incomplete)) ||
           previous === null ||
           current === null ||
           before.directories.has(name) ||

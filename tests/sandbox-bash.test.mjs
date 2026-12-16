@@ -138,3 +138,49 @@ import { shellLabel } from '@chordwork/client';
 test('T256 old command history never guesses an installation path', () => {
   assert.equal(shellLabel({}), 'PowerShell（历史记录）');
 });
+
+test('workspace shell writes ordinary files, protects metadata and denies project escape', {
+  skip: !live,
+}, async (t) => {
+  const root = projectTemp('cw-workspace-shell-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'project');
+  for (const name of ['.git', '.codex', '.agents', 'private']) {
+    mkdirSync(join(project, name), { recursive: true });
+    writeFileSync(join(project, name, 'data'), 'original');
+  }
+  writeFileSync(join(project, 'source'), 'before');
+  const files = new ProjectFiles(
+    localFolders.bind(project, false, []),
+    join(project, 'private', 'db'),
+  );
+  const chain = windowsToolchain(project, true);
+  assert.ok(chain.launcher);
+  const command = `echo after > source && echo new > result || exit 2
+if mkdir .aws; then echo unsafe;exit 4;fi
+for dir in .git .codex .agents .aws private ..; do
+  if echo altered > "$dir/data"; then echo "unsafe $dir"; exit 3; fi
+done
+echo done`;
+  let changes,
+    output = '';
+  const opts = {
+    signal: AbortSignal.timeout(20000),
+    onData: (s) => {
+      output += s;
+    },
+    onChanges: (c) => {
+      changes = c;
+    },
+  };
+  const result = await prepareWindowsCommand(files, { command }, chain, { writable: true }).run(
+    opts,
+  );
+  assert.equal(result.exitCode, 0, output);
+  assert.deepEqual(changes.files.map((f) => f.path).sort(), ['result', 'source']);
+  assert.equal(
+    (await prepareWindowsCommand(files, { command: 'echo nope > source' }, chain).run(opts))
+      .exitCode,
+    1,
+  );
+});

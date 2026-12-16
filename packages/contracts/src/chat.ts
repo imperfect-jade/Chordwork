@@ -55,6 +55,8 @@ export const commandDecisionSchema = z.strictObject({
 const commandSchema = z.object({
   id,
   command: z.string(),
+  execution: z.enum(['read-only', 'workspace-write', 'escalated', 'full']).optional(),
+  justification: z.string().optional(),
   approval: z.enum(['user', 'policy', 'reviewer', 'full']).optional(),
   review: z
     .object({

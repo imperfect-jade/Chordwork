@@ -36,6 +36,7 @@ import {
   requireWritablePath,
   type SearchTarget,
   type TextFile,
+  workspaceMetadata,
 } from '@chordwork/core';
 import { searchProject } from '../pi/search.js';
 import { containsSecret } from '../sensitive.js';
@@ -138,46 +139,17 @@ export class ProjectFiles {
     return !!this.privateRoot && contains(this.privateRoot, full);
   }
 
-  commandScope(output?: string) {
+  commandScope() {
     const cwd = this.checkAvailable();
-    if (output === undefined)
-      return {
-        cwd,
-        deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal),
-        verify: () => this.checkAvailable(),
-      };
-    const parts = output.split('/');
-    for (const part of parts) {
-      validate(part);
-      requireWritablePath(part);
-    }
-    const parent = this.locate(parts.slice(0, -1).join('/'), 'directory');
-    const target = join(cwd, ...parts);
-    if (this.protectedPath(target) || (this.privateRoot && contains(target, this.privateRoot)))
-      throw new ChatError(403, '输出目录不能包含应用数据');
-    const parentIdentity = identity(lstatSync(parent, { bigint: true }));
-    const initial = lstatSync(target, { bigint: true, throwIfNoEntry: false });
-    if (initial) this.locate(output, 'directory');
     return {
       cwd,
-      outputDirectory: target,
-      createsOutputDirectory: !initial,
-      deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal, target),
-      verify: () => {
-        const currentParent = this.locate(parts.slice(0, -1).join('/'), 'directory');
-        const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
-        if (
-          parentIdentity !== identity(lstatSync(currentParent, { bigint: true })) ||
-          (initial ? !current || identity(initial) !== identity(current) : current)
-        )
-          throw new ChatError(409, '输出目录在审批期间发生变化');
-        if (!current) mkdirSync(this.locate(output, 'new'));
-        this.locate(output, 'directory');
-      },
+      metadata: workspaceMetadata.map((name) => join(cwd, name)),
+      deniedPaths: (signal: AbortSignal) => this.sandboxDeniedPaths(cwd, signal),
+      verify: () => this.checkAvailable(),
     };
   }
 
-  private async sandboxDeniedPaths(cwd: string, signal: AbortSignal, output?: string) {
+  private async sandboxDeniedPaths(cwd: string, signal: AbortSignal) {
     this.locate('', 'directory');
     const denied = this.privateRoot ? [this.privateRoot] : [];
     const directories = [cwd];
@@ -186,7 +158,7 @@ export class ProjectFiles {
         signal.throwIfAborted();
         const directory = directories.pop();
         if (!directory || !(await lstat(directory)).isDirectory()) continue;
-        const writable = !!output && contains(output, directory);
+
         const entries = await readdir(directory);
         // Bound pending filesystem calls even for very large directories.
         for (let i = 0; i < entries.length; i += 32) {
@@ -195,10 +167,8 @@ export class ProjectFiles {
             entries.slice(i, i + 32).map(async (name) => {
               const child = join(directory, name);
               if (this.protectedPath(child)) return;
-              if (writable) requireWritablePath(name);
+
               const stat = await lstat(child);
-              if (writable && !stat.isDirectory() && !stat.isFile())
-                throw new ChatError(403, '输出目录含目录联接、符号链接或特殊文件');
               if (restrictedEntry(stat) || name.startsWith(temporaryPrefix)) denied.push(child);
               else if (stat.isDirectory()) directories.push(child);
             }),
@@ -716,6 +686,7 @@ export class ProjectFiles {
     const directories = new Map<string, string>();
     const entries = new Map<string, TextFile | null>();
     const pending = [output];
+    const incomplete = new Set<string>();
     const budget = { remaining: 8 * maxBytes };
     let remaining = 512;
     while (pending.length) {
@@ -725,10 +696,24 @@ export class ProjectFiles {
       const dir = opendirSync(directory);
       try {
         for (let item = dir.readSync(); item; item = dir.readSync()) {
-          if (--remaining < 0) return;
-          const name = `${path}/${item.name}`;
+          if (--remaining < 0) {
+            if (output) return;
+            incomplete.add(path);
+            for (const rest of pending) incomplete.add(rest);
+            pending.length = 0;
+            break;
+          }
+          const name = path ? `${path}/${item.name}` : item.name;
+          if (
+            !output &&
+            (isWorkspaceMetadata(name) ||
+              this.protectedPath(join(directory, item.name)) ||
+              item.name.startsWith(temporaryPrefix))
+          )
+            continue;
           if (item.isDirectory() && !item.isSymbolicLink()) {
-            pending.push(name);
+            if (!output && item.name === 'node_modules') pending.unshift(name);
+            else pending.push(name);
             continue;
           }
           let text: TextFile | null = null;
@@ -749,7 +734,7 @@ export class ProjectFiles {
     for (const [path, expected] of directories) {
       if (this.directoryVersion(path) !== expected) return;
     }
-    return { directories, entries };
+    return { directories, entries, incomplete };
   }
 
   searchTarget(path: string, allowFile: boolean): SearchTarget {

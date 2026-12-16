@@ -14,6 +14,7 @@ import {
   commandFileStatus,
   fileApprovalDetail,
   fullWarning,
+  runsOnHost,
   shellLabel,
 } from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
@@ -65,14 +66,14 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
     ...(command.toolchain
       ? [
           ...command.toolchain.map((tool) => `开发工具 ${tool.path}`),
-          command.approval === 'full'
+          runsOnHost(command)
             ? '命令可访问当前账户的文件和网络'
             : command.toolchain.length
               ? '工具只读，可列出安装目录。项目脚本在同一沙箱运行。'
               : '未检测到支持的开发工具',
         ]
       : []),
-    command.approval === 'full'
+    runsOnHost(command)
       ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${command.timeout} 秒`
       : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
@@ -350,6 +351,7 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log(
       'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
     );
+    console.log('离线沙箱内直接运行，可写时脚本能修改或删除项目文件。提权仅对当次宿主命令生效。');
     console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');

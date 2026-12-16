@@ -4,6 +4,7 @@ import {
   commandFileStatus,
   fileApprovalDetail,
   gitLabel,
+  runsOnHost,
   shellLabel,
   type Turn,
 } from '@chordwork/client';
@@ -35,10 +36,10 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
         </span>
         <span>{commandApproval(c)}</span>
         <span>
-          {c.approval !== 'full' && '禁用网络 · '}
+          {!runsOnHost(c) && '禁用网络 · '}
           {c.timeout} 秒
         </span>
-        {c.approval === 'full' ? (
+        {runsOnHost(c) ? (
           <b>
             宿主执行 · {c.cwd}
             {c.outputDirectory && ` · 追踪 ${c.outputDirectory}`}
@@ -63,7 +64,7 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
           {c.toolchain?.map((tool) => (
             <div key={tool.name}>{tool.path}</div>
           ))}
-          {c.approval !== 'full' && !!c.toolchain?.length && (
+          {!runsOnHost(c) && !!c.toolchain?.length && (
             <div>工具只读，可列出安装目录。项目脚本在同一沙箱运行。</div>
           )}
         </details>
@@ -140,7 +141,8 @@ export function ApprovalCard({
             <div className="approvalTitle">
               <strong role="status">
                 <Terminal size={17} />
-                允许运行这条 {shellLabel(command)} 命令吗？
+                {command.execution === 'escalated' ? '允许这一次在沙箱外运行' : '允许运行这条'}{' '}
+                {shellLabel(command)} 命令吗？
               </strong>
               <button type="button" onClick={() => preview.current?.showModal()}>
                 查看全文

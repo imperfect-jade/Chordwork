@@ -18,39 +18,26 @@ export function foregroundTool(
   shell: NonNullable<TaskWorkspace['shell']>,
   tools?: string[],
   mode: TaskWorkspace['approvalMode'] = 'ask',
+  sandboxRequired = false,
 ): ToolDefinition {
   const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
   const definition = create(cwd, { exposeSessionEnvironment: false });
-  return defineTool({
-    ...definition,
-    executionMode: 'sequential',
-    description:
-      mode === 'full'
-        ? `Run ${shell} on the host with full file and network access. Never include credentials. Track generated files using outputDirectory. Do not use commands to bypass file confirmations.`
-        : (shell === 'bash'
-            ? 'Run Git Bash without profiles. ' +
-              (tools?.includes('npm')
-                ? 'Use npm for offline scripts. '
-                : tools?.includes('npm.cmd')
-                  ? 'Only npm.cmd is installed. '
-                  : 'npm is unavailable. ')
-            : 'Run Windows PowerShell 5.1. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. ') +
-          'Batches containing this tool run sequentially, under the current approval policy. Project read-only except an approved output directory. Isolated temporary storage is writable for this command only. No network. Never include credentials.' +
-          (tools
-            ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Check script outputs before selecting an output directory. Report actual exit codes.`
-            : ''),
-    promptSnippet:
-      mode === 'full'
-        ? `Run ${shell} on the host with full access.`
-        : `Run approved ${shell} commands in the project with network blocked.`,
-    parameters: Type.Object({
+  const parameters = Type.Object(
+    {
       command: Type.String({ minLength: 1, maxLength: 8000 }),
-      outputDirectory: Type.Optional(
+
+      sandbox_permissions: Type.Optional(
+        Type.Union([Type.Literal('use_default'), Type.Literal('require_escalated')], {
+          description:
+            'Default is sandboxed. Only request require_escalated when this exact command needs host access.',
+        }),
+      ),
+      justification: Type.Optional(
         Type.String({
           minLength: 1,
-          maxLength: 4096,
+          maxLength: 500,
           description:
-            'Optional writable project-relative directory for generated files. Use / separators. Its parent must exist.',
+            'For escalation, explain in one line why host access is necessary, what will change and which network destinations are involved.',
         }),
       ),
       timeout: Type.Optional(
@@ -60,7 +47,35 @@ export function foregroundTool(
           description: 'Execution timeout in seconds. Default is 30.',
         }),
       ),
-    }),
+    },
+    { additionalProperties: false },
+  );
+  return defineTool({
+    ...definition,
+    executionMode: 'sequential',
+    description:
+      mode === 'full'
+        ? `Run ${shell} on the host with full file and network access. Never include credentials. Do not use commands to bypass file confirmations.`
+        : (shell === 'bash'
+            ? 'Run Git Bash without profiles. ' +
+              (tools?.includes('npm')
+                ? 'Use npm for offline scripts. '
+                : tools?.includes('npm.cmd')
+                  ? 'Only npm.cmd is installed. '
+                  : 'npm is unavailable. ')
+            : 'Run Windows PowerShell 5.1. Get-Content, Set-Content, Add-Content and Out-File default to UTF-8. Use explicit encoding for other formats. ') +
+          'Batches containing this tool run sequentially, under the current approval policy. Default execution uses the current workspace permissions and isolated temporary storage without network. Never include credentials.' +
+          (tools
+            ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Report actual exit codes.`
+            : ''),
+    promptSnippet:
+      mode === 'full'
+        ? `Run ${shell} on the host with full access.`
+        : `Run approved ${shell} commands in the project with network blocked.`,
+    parameters:
+      sandboxRequired || mode === 'full'
+        ? Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
+        : parameters,
     async execute(id, args, signal, onUpdate, ctx) {
       if (!signal || !active()) throw new Error('Inactive tool');
       const tool = create(cwd, {
@@ -68,7 +83,8 @@ export function foregroundTool(
         operations: {
           async exec(command, _cwd, options) {
             await safeText(command);
-            if (args.outputDirectory) await safeText(args.outputDirectory);
+            if ('justification' in args && typeof args.justification === 'string')
+              await safeText(args.justification);
             signal.throwIfAborted();
             let output = '';
             let omitted = false;

@@ -51,6 +51,7 @@ test('T183 only inactivity times out, and waiting for approval suspends the cloc
         prepareCommand: () => ({
           shell: { kind: 'bash', path: '/bin/bash' },
           cwd: '/test',
+          host: true,
           run: async () => ({ state: 'exited', exitCode: 0 }),
         }),
       }),
@@ -62,8 +63,19 @@ test('T183 only inactivity times out, and waiting for approval suspends the cloc
   emit({ type: 'thinking', start: true, delta: 'progress' });
   t.mock.timers.tick(110000);
   assert.equal(cancelled, 0);
+  await assert.rejects(
+    workspace.command(
+      { command: 'echo test', sandbox_permissions: 'require_escalated' },
+      { signal: new AbortController().signal, onData() {} },
+    ),
+    { status: 400 },
+  );
   const pending = workspace.command(
-    { command: 'Get-Location' },
+    {
+      command: 'Get-Location',
+      sandbox_permissions: 'require_escalated',
+      justification: '需要访问宿主',
+    },
     { signal: new AbortController().signal, onData() {} },
   );
   t.mock.timers.tick(600000);

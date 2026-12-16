@@ -107,8 +107,11 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
             kind,
             commandTools,
             ...(failures.length && { notice: `${failures.join('；')}。本轮使用 ${name}` }),
-            prepareCommand: (request: CommandRequest) =>
-              prepareWindowsCommand(files, request, chain, host),
+            prepareCommand: (request, execution) =>
+              prepareWindowsCommand(files, request, chain, {
+                host: execution === 'full' || execution === 'escalated',
+                writable: execution === 'workspace-write',
+              }),
           };
         } catch (error) {
           signal.throwIfAborted();
@@ -127,7 +130,7 @@ export function prepareWindowsCommand(
   files: ProjectFiles,
   input: CommandRequest,
   toolchain = windowsToolchain(files.checkAvailable()),
-  host = false,
+  { host = false, writable = false }: { host?: boolean; writable?: boolean } = {},
 ): PreparedCommand {
   const systemRoot = process.env.SYSTEMROOT;
   if (!windowsForegroundAvailable() || !systemRoot)
@@ -139,8 +142,9 @@ export function prepareWindowsCommand(
   if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 60)
     throw new ChatError(400, '前台命令时限需在 1 到 60 秒之间');
 
-  const scope = files.commandScope(input.outputDirectory);
-  for (const text of [command, scope.cwd, scope.outputDirectory ?? '']) {
+  const scope = files.commandScope();
+  const outputDirectory = host || writable ? scope.cwd : undefined;
+  for (const text of [command, scope.cwd]) {
     const visible = text.replaceAll('\r\n', '\n').replaceAll(/[\n\t]/g, '');
     if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(visible))
       throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
@@ -151,20 +155,20 @@ export function prepareWindowsCommand(
     throw new ShellUnavailable(503, '缺少容器启动所需的 Node');
   return {
     host,
-    createsOutputDirectory: scope.createsOutputDirectory,
+
     shell: toolchain.launcher
       ? { kind: 'bash', path: toolchain.launcher }
       : { kind: 'powershell', path: powershell },
     cwd: scope.cwd,
     toolchain: toolchain.tools,
-    outputDirectory: scope.outputDirectory,
+    outputDirectory,
     async run({ signal, onData, onChanges }) {
       signal.throwIfAborted();
       // Two commands may inspect a project, but writes through the same project serialize.
       const key = scope.cwd.toLowerCase();
-      if (scope.outputDirectory && writing.has(key))
-        throw new ChatError(409, '此项目已有命令正在写入构建产物');
-      if (scope.outputDirectory) writing.add(key);
+      if (outputDirectory && writing.has(key))
+        throw new ChatError(409, '此项目已有可写命令正在运行');
+      if (outputDirectory) writing.add(key);
       try {
         const base = await realpath(tmpdir());
         if (contains(scope.cwd, base))
@@ -176,13 +180,7 @@ export function prepareWindowsCommand(
             function verify() {
               toolchain.verify();
               scope.verify();
-              if (onChanges && input.outputDirectory && scope.outputDirectory)
-                tracker = trackOutput(
-                  files,
-                  input.outputDirectory,
-                  scope.outputDirectory,
-                  scope.createsOutputDirectory,
-                );
+              if (onChanges && outputDirectory) tracker = trackOutput(files, '', outputDirectory);
             }
             let result: CommandResult;
             if (host) {
@@ -207,11 +205,11 @@ export function prepareWindowsCommand(
                 launch.line,
                 scope.cwd,
                 {
-                  readonlyPaths: [scope.cwd, ...toolchain.readonlyPaths],
-                  readwritePaths: [
-                    scratch,
-                    ...(scope.outputDirectory ? [scope.outputDirectory] : []),
+                  readonlyPaths: [
+                    ...(writable ? scope.metadata : [scope.cwd]),
+                    ...toolchain.readonlyPaths,
                   ],
+                  readwritePaths: [scratch, ...(outputDirectory ? [outputDirectory] : [])],
                   deniedPaths,
                 },
                 {
@@ -239,7 +237,7 @@ export function prepareWindowsCommand(
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }
       } finally {
-        if (scope.outputDirectory) writing.delete(key);
+        if (outputDirectory) writing.delete(key);
       }
     },
   };

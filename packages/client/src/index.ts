@@ -142,6 +142,9 @@ export function shellLabel(command: CommandRecord) {
 export const approvalNames = { ask: '询问我', review: '帮我批准', full: '完全访问' };
 export const fullWarning =
   '完全访问允许宿主命令直接联网、读写、覆盖或删除当前账户可访问的文件，项目外修改可能无法撤销。仅对可信项目开启。';
+export function runsOnHost(command: CommandRecord) {
+  return command.execution === 'escalated' || command.approval === 'full';
+}
 export function commandApproval(command: CommandRecord) {
   const review = command.review;
   const source =
@@ -154,11 +157,15 @@ export function commandApproval(command: CommandRecord) {
           : command.state === 'reviewing'
             ? '审查中'
             : '本人审批';
-  if (!review) return source;
+  const scope =
+    command.execution === 'escalated'
+      ? `单次提权 · ${command.justification ?? ''} · ${source}`
+      : source;
+  if (!review) return scope;
   const model = review.model;
   const usage = review.usage;
   return [
-    source,
+    scope,
     review.reason,
     model && `${model.label ?? model.endpoint} / ${model.name}`,
     usage && `审查输入 ${usage.input} · 输出 ${usage.output} · 费用未知`,
@@ -169,13 +176,15 @@ export function commandApproval(command: CommandRecord) {
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
+  if (command.execution === 'escalated' && command.state === 'waiting')
+    return '仅此一次离开沙箱。该命令及子进程可读写、删除账户可访问的文件并联网。项目外修改无法撤销。';
   if (command.state === 'reviewing') return '审查结果只对本次命令生效。';
   if (command.state === 'waiting')
     return '可覆盖或删除目录内的已有文件。通过检查的文本变更将随会话保存在本机。敏感、二进制或超限内容等可能无法撤销。';
-  if (command.state === 'running') return '正在跟踪输出目录，请避免同时编辑。';
+  if (command.state === 'running') return '正在跟踪命令变更，请避免同时编辑。';
   const tracking = command.tracking;
   if (!tracking || tracking.state === 'unavailable')
-    return '没有可靠的命令文件记录，请手动核对输出目录。';
+    return '没有可靠的命令文件记录，请手动核对工作区。';
   const summary = `执行期间记录了 ${tracking.files} 个文件${tracking.directories ? `、${tracking.directories} 个目录` : ''}的变化。`;
   return tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary;
 }

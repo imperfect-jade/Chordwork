@@ -1,5 +1,7 @@
 # Windows 前台命令重构指南 · Git Bash 优先
 
+> 本文记录 Shell 选择重构时的接口。后续已移除命令参数 `outputDirectory`。当前沙箱按会话读写权限执行，单次提权见[命令审批](modules/policy.md)。
+
 [开发规格](03-开发规格.md) · [Shell 调研](08-Shell命令执行与终端管理调研.md) · [MXC 实测](19-Git-Bash与MXC兼容性实测.md) · [验收用例](modules/acceptance.md)
 
 2026-12-16 · 以 `4e43a7a`、Pi 1.10.0、MXC SDK 1.2.0 为基线。**已确认 Windows 优先使用 Git Bash，保留 PowerShell 选项。** 已接入单 Agent 前台命令。下文保留重构依据，实际验证范围见文末。

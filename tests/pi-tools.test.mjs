@@ -84,7 +84,11 @@ test('T150 Pi refuses inline credentials before requesting a command approval', 
       { tool: 'powershell', args: { command: "Write-Output 'API_KEY=fixture-inline-only'" } },
       {
         tool: 'powershell',
-        args: { command: 'Get-Location', outputDirectory: 'token=fixture-inline-only' },
+        args: {
+          command: 'Get-Location',
+          sandbox_permissions: 'require_escalated',
+          justification: 'token=fixture-inline-only',
+        },
       },
       { tool: 'powershell', args: { command: 'Get-Location' } },
       { parts: ['done'] },

@@ -62,7 +62,7 @@ interface Reviewer {
       command: string;
       shell: string;
       cwd: string;
-      outputDirectory: string;
+      justification: string;
       timeout: number;
       denied: string[];
     },
@@ -74,6 +74,7 @@ interface Reviewer {
 interface Job {
   budget: RequestBudget;
   reviewStop?: AbortController;
+  sandboxRequired?: boolean | undefined;
   probe?: AbortController;
   prepareShell?(): Promise<void>;
   chat: Chat;
@@ -350,6 +351,8 @@ export class Conversations {
           }
           const prepare = selected.prepareCommand;
           if (prepare && selected.kind) {
+            job.sandboxRequired = !!project.sandboxRequired;
+            workspace.sandboxRequired = job.sandboxRequired;
             workspace.approvalMode = effective;
             workspace.shell = selected.kind;
             workspace.commandTools = selected.commandTools ?? [];
@@ -452,83 +455,70 @@ export class Conversations {
     signal: AbortSignal,
   ) {
     const mode = job.turn.approvalMode ?? 'ask';
-    if (Boolean(prepared.host) !== (mode === 'full'))
-      throw new ChatError(409, '命令执行环境与审批模式不一致');
-    if (mode === 'full') {
-      entry.approval = 'full';
+    if (entry.execution !== 'escalated') {
+      entry.approval = entry.execution === 'full' ? 'full' : 'policy';
       return true;
     }
-    if (mode === 'review') {
-      if (!prepared.outputDirectory) {
-        entry.approval = 'policy';
-        return true;
-      }
-      if (prepared.createsOutputDirectory) {
-        const denied = (job.turn.commands ?? [])
-          .filter((c) => c.state === 'denied')
-          .map((c) => c.command);
-        const reviewer = this.reviewer?.(job.chat.model);
-        const review: NonNullable<CommandRecord['review']> = {
-          model: reviewer?.model,
-          usage: null,
-          decision: 'pending',
-          reason: '独立审查中',
-        };
-        entry.review = review;
-        if (denied.includes(entry.command)) {
-          review.decision = 'deny';
-          review.reason = '本轮已拒绝此命令';
-        } else if (!reviewer || job.budget.remaining === 0) {
+    if (mode === 'review' && job.turn.permission === 'workspace-write') {
+      const denied = (job.turn.commands ?? [])
+        .filter((c) => c.state === 'denied')
+        .map((c) => c.command);
+      const reviewer = this.reviewer?.(job.chat.model);
+      const review: NonNullable<CommandRecord['review']> = {
+        model: reviewer?.model,
+        usage: null,
+        decision: 'pending',
+        reason: '独立审查中',
+      };
+      entry.review = review;
+      if (denied.includes(entry.command)) {
+        review.decision = 'deny';
+        review.reason = '本轮已拒绝此命令';
+      } else if (!reviewer || job.budget.remaining === 0) {
+        review.decision = 'ask';
+        review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
+      } else {
+        entry.state = 'reviewing';
+        this.publish(job);
+        const stop = new AbortController();
+        job.reviewStop = stop;
+        const timeout = AbortSignal.timeout(30000);
+        const combined = AbortSignal.any([signal, stop.signal, timeout]);
+        try {
+          const result = await reviewer.run(
+            {
+              goal: job.turn.input,
+              command: entry.command,
+              shell: prepared.shell.kind,
+              cwd: entry.cwd,
+              justification: entry.justification ?? '',
+              timeout: entry.timeout,
+              denied,
+            },
+            job.budget,
+            combined,
+            (event) => {
+              if (event.type === 'request') job.turn.requests = (job.turn.requests ?? 0) + 1;
+              if (event.type === 'usage') {
+                review.usage = addUsage(event, review.usage);
+                job.turn.usage = addUsage(event, job.turn.usage);
+              }
+            },
+          );
+          combined.throwIfAborted();
+          Object.assign(review, result);
+        } catch {
           review.decision = 'ask';
-          review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
-        } else {
-          entry.state = 'reviewing';
-          this.publish(job);
-          const stop = new AbortController();
-          job.reviewStop = stop;
-          const timeout = AbortSignal.timeout(30000);
-          const combined = AbortSignal.any([signal, stop.signal, timeout]);
-          try {
-            const result = await reviewer.run(
-              {
-                goal: job.turn.input,
-                command: entry.command,
-                shell: prepared.shell.kind,
-                cwd: entry.cwd,
-                outputDirectory: prepared.outputDirectory,
-                timeout: entry.timeout,
-                denied,
-              },
-              job.budget,
-              combined,
-              (event) => {
-                if (event.type === 'request') job.turn.requests = (job.turn.requests ?? 0) + 1;
-                if (event.type === 'usage') {
-                  review.usage = addUsage(event, review.usage);
-                  job.turn.usage = addUsage(event, job.turn.usage);
-                }
-              },
-            );
-            combined.throwIfAborted();
-            Object.assign(review, result);
-          } catch {
-            review.decision = 'ask';
-            review.reason = timeout.aborted ? '独立审查超时' : '独立审查中断或服务不可用';
-          } finally {
-            delete job.reviewStop;
-          }
-          if (signal.aborted || job.stopped) return false;
+          review.reason = timeout.aborted ? '独立审查超时' : '独立审查中断或服务不可用';
+        } finally {
+          delete job.reviewStop;
         }
-        if (review.decision !== 'ask') {
-          entry.approval = 'reviewer';
-          return review.decision === 'allow';
-        }
-      } else
-        entry.review = {
-          decision: 'ask',
-          reason: '输出目录已存在，可能删除或覆盖文件，需要本人确认',
-          usage: null,
-        };
+        if (signal.aborted || job.stopped) return false;
+      }
+      if (review.decision !== 'ask') {
+        entry.approval = 'reviewer';
+        return review.decision === 'allow';
+      }
     }
     entry.state = 'waiting';
     entry.approval = 'user';
@@ -537,7 +527,10 @@ export class Conversations {
 
   private async runCommand(
     job: Job,
-    prepareCommand: (request: CommandRequest) => PreparedCommand,
+    prepareCommand: (
+      request: CommandRequest,
+      execution: NonNullable<CommandRecord['execution']>,
+    ) => PreparedCommand,
     recordCommand: ReturnType<typeof prepareFiles>['recordCommand'],
     request: CommandRequest,
     options: CommandOptions,
@@ -545,10 +538,32 @@ export class Conversations {
     if (job.commandActive || job.approval || job.stopped)
       throw new ChatError(409, '当前无法发起另一条前台命令');
     options.signal.throwIfAborted();
-    const prepared = prepareCommand(request);
+    const escalate = request.sandbox_permissions === 'require_escalated';
+    if (escalate && job.sandboxRequired) throw new ChatError(403, '项目强制使用离线沙箱，禁止提权');
+    const justification = request.justification?.trim();
+    if (
+      escalate &&
+      (!justification ||
+        justification.length > 500 ||
+        /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(justification))
+    )
+      throw new ChatError(400, '提权请求需要明确的单行理由');
+    const execution =
+      job.turn.approvalMode === 'full'
+        ? 'full'
+        : escalate
+          ? 'escalated'
+          : job.turn.permission === 'workspace-write'
+            ? 'workspace-write'
+            : 'read-only';
+    const prepared = prepareCommand(request, execution);
+    if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
+      throw new ChatError(409, '命令执行环境与审批范围不一致');
     const entry: CommandRecord = {
       id: crypto.randomUUID(),
       command: request.command,
+      execution,
+      justification: escalate ? justification : undefined,
       cwd: prepared.cwd,
       shell: prepared.shell,
       toolchain: prepared.toolchain,

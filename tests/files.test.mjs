@@ -129,7 +129,7 @@ test('T162 file tools, search and commands share project boundaries and reserved
   const meta = await web.readFile(id, '.git/config');
   assert.equal(meta.readOnly, true);
   await assert.rejects(cli.saveFile(id, '.git/config', 'changed', meta.version), { status: 403 });
-  assert.throws(() => files.commandScope('.git'), { status: 403 });
+  assert.ok(files.commandScope().metadata.some((path) => path.endsWith('.git')));
   await assert.rejects(files.prepareDeletion('.git/config'), { status: 403 });
   await assert.rejects(files.prepareDeletion('src'), { status: 400 });
   const target = files.searchTarget('', false);
@@ -345,7 +345,7 @@ test('T163 rebinding invalidates file, search and command handles even if the ol
   writeFileSync(join(root, 'old.txt'), 'old');
   const target = old.searchTarget('', false);
   const search = await target.prepare(AbortSignal.timeout(5000));
-  const command = old.commandScope('build');
+  const command = old.commandScope();
   const replacement = join(home, 'replacement');
   mkdirSync(replacement);
   const request = { projectId: id, root: replacement, bindingVersion: 0 };

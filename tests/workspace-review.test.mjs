@@ -35,20 +35,13 @@ function disk(t, shutdown) {
   };
 }
 
-for (const change of ['parent', 'target']) {
-  test(`command approval rejects a changed ${change} for a planned output directory`, (t) => {
-    const { files, root } = disk(t);
-    const parent = join(root, 'build');
-    mkdirSync(parent);
-    const scope = files.commandScope('build/report');
-    if (change === 'parent') {
-      renameSync(parent, join(root, 'previous'));
-      mkdirSync(parent);
-    } else mkdirSync(scope.outputDirectory);
-    assert.throws(() => scope.verify(), { status: 409 });
-    assert.deepEqual(readdirSync(parent), change === 'parent' ? [] : ['report']);
-  });
-}
+test('command rejects a replaced workspace', (t) => {
+  const { files, root } = disk(t);
+  const scope = files.commandScope();
+  renameSync(root, `${root}-old`);
+  mkdirSync(root);
+  assert.throws(() => scope.verify(), { status: 409 });
+});
 
 test('two file services saving the same baseline leave exactly the winning bytes on disk', async (t) => {
   const { root, files } = disk(t);
@@ -154,7 +147,11 @@ test('cancelling while waiting invalidates the command decision without creating
 }, async (t) => {
   const { root, cli, web, run, requests } = await session(t, () => ({
     tool: 'powershell',
-    args: { command: 'Get-Location', outputDirectory: 'report' },
+    args: {
+      command: 'Get-Location',
+      sandbox_permissions: 'require_escalated',
+      justification: '需要访问宿主',
+    },
   }));
   let decision;
   const turn = await run(0, 'workspace-write', async (d) => {

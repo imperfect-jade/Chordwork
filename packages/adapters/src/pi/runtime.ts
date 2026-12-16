@@ -73,6 +73,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         options.workspace.shell,
         options.workspace.commandTools,
         options.workspace.approvalMode,
+        options.workspace.sandboxRequired,
       ),
     );
   const sessionManager = SessionManager.inMemory(cwd);

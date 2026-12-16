@@ -466,10 +466,17 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               </label>
               {c.approval === 'full' ? (
                 <strong role="alert">{fullWarning}</strong>
-              ) : c.approval === 'review' ? (
-                <small>只读命令直接运行，代审计入请求额度。</small>
               ) : (
-                <small>沙箱内逐条询问</small>
+                <small>
+                  {c.permission === 'workspace-write'
+                    ? '沙箱内直接运行，脚本可修改或删除项目文件。'
+                    : '只读沙箱内直接运行。'}
+                  {project.sandboxRequired
+                    ? '禁止提权。'
+                    : c.approval === 'review' && c.permission === 'workspace-write'
+                      ? '提权时独立审查，高风险询问我。'
+                      : '提权时询问我。'}
+                </small>
               )}
             </div>
           )}

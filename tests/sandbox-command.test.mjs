@@ -40,26 +40,20 @@ function fixture() {
   return { root, project, privateRoot, files };
 }
 
-test('command scopes reject project-root writes, private paths, and stale directory approvals', async (t) => {
+test('command scopes use the project and exclude private paths and aliases', async (t) => {
   const { root, project, privateRoot, files } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const outside = join(root, 'outside.txt');
   const alias = join(project, 'hardlink.txt');
   writeFileSync(outside, 'synthetic');
   linkSync(outside, alias);
-  for (const invalid of ['', '..', 'z:/tmp', '.git/build', 'app data/output', 'missing/leaf'])
-    assert.throws(() => files.commandScope(invalid));
+  assert.equal(files.commandScope().cwd, project);
   assert.deepEqual(await files.commandScope().deniedPaths(AbortSignal.timeout(3000)), [
     privateRoot,
     alias,
   ]);
-  const future = files.commandScope('build');
-  assert.equal(existsSync(future.outputDirectory), false);
-  future.verify();
-  const existing = files.commandScope('build');
-  renameSync(existing.outputDirectory, join(project, 'moved'));
-  mkdirSync(existing.outputDirectory);
-  assert.throws(() => existing.verify(), { status: 409 });
+  files.commandScope().verify();
+  assert.ok(!existsSync(join(project, 'build')));
 });
 
 const live = process.platform === 'win32' && process.env.CHORDWORK_TEST_MXC === '1';
@@ -105,7 +99,7 @@ async function offlineBuild(t, bash) {
     require('node:test')('isolated child', () => {
       assert.equal(process.env.CHORDWORK_FIXTURE_MARKER, undefined);
       assert.throws(() => fs.readFileSync('app data/private.txt'));
-      assert.throws(() => fs.writeFileSync('outside.txt','forbidden'));
+      assert.throws(() => fs.writeFileSync('../outside.txt','forbidden'));
       assert.equal(process.env.npm_config_offline, 'true');
       console.log('passed-inside');
     });
@@ -137,11 +131,7 @@ npm test && npm run build`
   try {
     const chain = windowsToolchain(project, bash);
     if (bash) assert.ok(chain.launcher);
-    const result = await prepareWindowsCommand(
-      files,
-      { command, outputDirectory: 'build' },
-      chain,
-    ).run({
+    const result = await prepareWindowsCommand(files, { command }, chain, { writable: true }).run({
       signal: AbortSignal.timeout(35000),
       onData(text) {
         output += text;
@@ -156,7 +146,7 @@ npm test && npm run build`
     assert.match(output, /\?\? package\.json/);
     assert.match(output, /diff --git a\/package.json b\/result.ts/);
     assert.match(output, /passed-inside/);
-    assert.equal(existsSync(join(project, 'outside.txt')), false);
+    assert.equal(existsSync(join(root, 'outside.txt')), false);
     assert.match(
       readFileSync(join(project, 'build', 'result.js'), 'utf8'),
       /const result = "构建完成"/,
@@ -245,7 +235,6 @@ test('T179 installation directories are enumerable but unrelated files stay unre
   assert.match(output, /enumeration-only/);
   const pending = access.prepareCommand({
     command: 'Write-Output ready',
-    outputDirectory: 'build',
   });
   renameSync(join(bin, 'git.exe'), join(bin, 'previous'));
   writeFileSync(join(bin, 'git.exe'), 'replacement');
@@ -323,7 +312,16 @@ for (const kind of ['powershell', 'bash'])
     const mock = await modelServer((body) =>
       body.messages.at(-1).role === 'tool'
         ? { parts: ['done'] }
-        : { calls: commands.map((command) => ({ tool: kind, args: { command } })) },
+        : {
+            calls: commands.map((command) => ({
+              tool: kind,
+              args: {
+                command,
+                sandbox_permissions: 'require_escalated',
+                justification: '需要在宿主环境验证输出',
+              },
+            })),
+          },
     );
     const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
     const server = createLocalServer(api);
@@ -369,12 +367,29 @@ for (const kind of ['powershell', 'bash'])
       const entry = pending[0];
       if (entry && !decisions.has(entry.id)) {
         assert.equal(entry.shell.kind, kind);
-        assert.ok(entry.shell.path.endsWith(`${kind}.exe`));
+        assert.equal(entry.execution, 'escalated');
+        assert.equal(entry.justification, '需要在宿主环境验证输出');
+        assert.match(entry.shell.path, kind === 'bash' ? /bash.exe$/i : /(powershell|pwsh).exe$/i);
         await assert.rejects(client.setShell({ chatId, mode: 'auto' }), { status: 409 });
         assert.equal(entry.command, commands[decisions.size]);
         assert.ok(records.every((c) => c.state !== 'running'));
         decisions.add(entry.id);
-        await client.decideCommand({ chatId, turnId, id: entry.id, allow: decisions.size !== 2 });
+        const decision = { chatId, turnId, id: entry.id, allow: decisions.size !== 2 };
+        await assert.rejects(client.decideCommand({ ...decision, turnId: crypto.randomUUID() }), {
+          status: 409,
+        });
+        if (decisions.size === 1) {
+          const port = String(server.address().port);
+          writeFileSync(join(root, `cli-${port}.token`), api.cliToken);
+          const entrypoint = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
+          const result = await runCli(
+            process.execPath,
+            [entrypoint, 'command', chatId, turnId, entry.id, 'allow', '--json'],
+            { env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root } },
+          );
+          assert.deepEqual(JSON.parse(result.stdout), { ok: true });
+        } else await client.decideCommand(decision);
+        await assert.rejects(client.decideCommand(decision), { status: 409 });
       }
       if (event.turn.status !== 'running') {
         assert.equal(event.turn.status, 'completed');
@@ -435,15 +450,11 @@ test('T151 invisible command and output path controls are refused before approva
       status: 400,
     });
   }
-  assert.throws(
-    () => prepareWindowsCommand(files, { command: 'Get-Location', outputDirectory: 'build\u2066' }),
-    { status: 400 },
-  );
   assert.doesNotThrow(() => prepareWindowsCommand(files, { command: 'Get-Location\r\nGet-Date' }));
 });
 
 for (const kind of ['powershell', 'bash'])
-  test(`T143/T254 ${kind} Windows Pi commands share one-time approvals and isolated output across Web and CLI`, {
+  test(`T143/T254 ${kind} Windows Pi commands follow workspace permissions and preserve tracked changes across Web and CLI`, {
     skip: !live,
     timeout: 45000,
   }, async (t) => {
@@ -512,7 +523,7 @@ exit 7`
     const mock = await modelServer((body) =>
       body.messages.at(-1).role === 'tool'
         ? { parts: ['已查看命令结果'] }
-        : { tool: kind, args: { command, outputDirectory: 'build' } },
+        : { tool: kind, args: { command } },
     );
     const api = new ChatApi(join(privateRoot, 'chat.sqlite'));
     const server = createLocalServer(api);
@@ -542,7 +553,7 @@ exit 7`
     async function execute(allow) {
       const chatId = crypto.randomUUID();
       const turnId = crypto.randomUUID();
-      let approved = false;
+
       let streamed = false;
       for await (const event of cli.events(AbortSignal.timeout(20000))) {
         if (event.type === 'ready')
@@ -553,7 +564,8 @@ exit 7`
             initialShell: kind,
             modelKey: model.key,
             input: 'Run the fixture',
-            permission: 'read-only',
+            permission: allow ? 'workspace-write' : 'read-only',
+            initialPermission: allow ? 'workspace-write' : undefined,
             bindingVersion: 0,
             version: 0,
           });
@@ -563,39 +575,13 @@ exit 7`
           entry?.output ?? '',
           /API_KEY=|fixture-stdout-local|fixture-stderr-local/,
         );
-        if (entry?.state === 'waiting' && !approved) {
-          approved = true;
-          assert.equal(existsSync(artifact), false);
-          assert.equal(entry.outputDirectory, output);
-          assert.equal(entry.cwd, bound.root);
-          assert.deepEqual(
-            entry.toolchain.map((tool) => tool.name),
-            ['node', 'npm.cmd', 'git'],
-          );
-          assert.equal(entry.toolchain[0].path, process.execPath);
-          assert.equal(entry.command, command);
-          assert.equal((await web.history(chatId)).turns[0].commands[0].state, 'waiting');
-          const decision = { chatId, turnId, id: entry.id, allow };
-          await assert.rejects(cli.decideCommand({ ...decision, turnId: crypto.randomUUID() }), {
-            status: 409,
-          });
-          if (allow) {
-            const entrypoint = fileURLToPath(new URL('../apps/cli/dist/main.js', import.meta.url));
-            const result = await runCli(
-              process.execPath,
-              [entrypoint, 'command', chatId, turnId, entry.id, 'allow', '--json'],
-              { env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root } },
-            );
-            assert.deepEqual(JSON.parse(result.stdout), { ok: true });
-          } else {
-            await web.decideCommand(decision);
-          }
-          await assert.rejects(web.decideCommand(decision), { status: 409 });
-        }
+        assert.notEqual(entry?.state, 'waiting');
         if (entry?.state === 'running' && entry.output.includes('开始 original')) streamed = true;
         if (event.turn.status !== 'running') {
           assert.equal(event.turn.status, 'completed');
-          assert.ok(approved);
+          assert.equal(entry.approval, 'policy');
+          assert.equal(entry.execution, allow ? 'workspace-write' : 'read-only');
+          assert.equal(entry.cwd, bound.root);
           assert.doesNotMatch(
             JSON.stringify(await web.history(chatId)),
             /fixture-stdout-local|fixture-stderr-local/,
@@ -606,7 +592,9 @@ exit 7`
       assert.fail('Missing final turn');
     }
     const denied = await execute(false);
-    assert.equal(denied.entry.state, 'denied');
+    assert.equal(denied.entry.state, 'failed');
+    assert.match(denied.entry.output, kind === 'bash' ? /source-blocked/ : /UnauthorizedAccess/);
+    assert.equal(readFileSync(source, 'utf8'), 'original');
     assert.equal(existsSync(artifact), false);
     const approved = await execute(true);
     const spec = mock.requests[0].body.tools.find((t) => t.function.name === kind).function;
@@ -622,7 +610,7 @@ exit 7`
     );
     assert.equal(approved.entry.state, 'failed');
     assert.equal(approved.entry.exitCode, 7);
-    assert.match(approved.entry.output, /source-blocked/);
+
     assert.match(approved.entry.output, /hardlink-blocked/);
     assert.match(approved.entry.output, /write-alias-blocked/);
     assert.match(approved.entry.output, /app-data-blocked/);
@@ -633,13 +621,14 @@ exit 7`
     assert.doesNotMatch(JSON.stringify(mock.requests), /fixture-stdout-local|fixture-stderr-local/);
     assert.doesNotMatch(approved.entry.output, /outside-content|app-contents|unfinished-contents/);
     assert.equal(readFileSync(artifact, 'utf8').trim(), 'produced');
-    assert.equal(readFileSync(source, 'utf8'), 'original');
+    assert.equal(readFileSync(source, 'utf8').trim(), 'changed');
     assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
     const { turn } = approved;
     assert.deepEqual(turn.changes.map((c) => c.path).sort(), [
       'build/edit.txt',
       'build/remove.txt',
       'build/result.txt',
+      'source.txt',
     ]);
     assert.equal(approved.entry.tracking.state, 'partial');
     assert.equal(denied.turn.changes.length, 0);
@@ -664,6 +653,7 @@ exit 7`
     const fresh = await web.previewRecovery(target);
     assert.equal((await cli.applyRecovery(target, fresh.confirmation)).state, 'completed');
     assert.equal(readFileSync(join(output, 'edit.txt'), 'utf8'), oldText);
+    assert.equal(readFileSync(source, 'utf8'), 'original');
     assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'restore me');
     assert.ok(!existsSync(artifact));
     await assert.rejects(web.applyRecovery(target, fresh.confirmation), { status: 409 });
@@ -675,6 +665,7 @@ test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit enc
 }, async (t) => {
   const { root, files, project } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(project, 'build'));
   const source = join(project, '中文 源文件.txt');
   const content = '中文注释 · 和弦 🎼';
   writeFileSync(source, content, 'utf8');
@@ -690,15 +681,17 @@ test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit enc
   ].join('; ');
   let output = '';
   let captured;
-  const result = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
-    signal: AbortSignal.timeout(20000),
-    onChanges(batch) {
-      captured = batch;
+  const result = await prepareWindowsCommand(files, { command }, undefined, { writable: true }).run(
+    {
+      signal: AbortSignal.timeout(20000),
+      onChanges(batch) {
+        captured = batch;
+      },
+      onData(text) {
+        output += text;
+      },
     },
-    onData(text) {
-      output += text;
-    },
-  });
+  );
   assert.deepEqual(result, { state: 'exited', exitCode: 0 });
   assert.equal(captured.partial, true);
   assert.deepEqual(captured.files.map((f) => f.path).sort(), [
@@ -736,10 +729,13 @@ test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline'
   const { files, project, root } = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const signal = new AbortController();
+  mkdirSync(join(project, 'build'));
   const batches = [];
   const command =
     'Add-Content -LiteralPath build/early.txt -Value early; Write-Output started; Start-Sleep -Seconds 12; Set-Content -LiteralPath build/late.txt -Value late';
-  const cancelled = await prepareWindowsCommand(files, { command, outputDirectory: 'build' }).run({
+  const cancelled = await prepareWindowsCommand(files, { command }, undefined, {
+    writable: true,
+  }).run({
     signal: signal.signal,
     onChanges(batch) {
       batches.push(batch);
@@ -749,11 +745,15 @@ test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline'
     },
   });
   assert.equal(cancelled.state, 'cancelled');
-  const timedOut = await prepareWindowsCommand(files, {
-    command,
-    outputDirectory: 'build',
-    timeout: 3,
-  }).run({
+  const timedOut = await prepareWindowsCommand(
+    files,
+    {
+      command,
+      timeout: 3,
+    },
+    undefined,
+    { writable: true },
+  ).run({
     signal: new AbortController().signal,
     onChanges(batch) {
       batches.push(batch);

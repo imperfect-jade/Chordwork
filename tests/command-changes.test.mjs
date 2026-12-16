@@ -192,12 +192,31 @@ test('T205 command directory deltas restore nested text and empty directories af
   assert.ok(!existsSync(join(output, 'new')));
 });
 
-test('T195 records the approved output root only on first creation', async (t) => {
+test('T269 a partial workspace snapshot never invents changes as the entry limit shifts', async (t) => {
+  const { files } = fixture(t);
+  const cwd = files.checkAvailable();
+  const deps = join(cwd, 'node_modules');
+  mkdirSync(deps);
+  for (let i = 0; i < 515; i++) writeFileSync(join(deps, String(i)), 'old');
+  writeFileSync(join(cwd, 'source'), 'before');
+  const tracker = trackOutput(files, '', cwd);
+  try {
+    writeFileSync(join(cwd, 'source'), 'after');
+    writeFileSync(join(cwd, 'new'), 'created');
+    const batch = await tracker.finish();
+    assert.equal(batch.partial, true);
+    assert.deepEqual(batch.files.map((f) => f.path).sort(), ['new', 'source']);
+  } finally {
+    tracker.close();
+  }
+});
+
+test('T195 records a new workspace directory only on first creation', async (t) => {
   const { files } = fixture(t);
   for (const expected of [true, false]) {
-    const scope = files.commandScope('_out');
-    scope.verify();
-    const tracker = trackOutput(files, '_out', scope.outputDirectory, scope.createsOutputDirectory);
+    const cwd = files.checkAvailable();
+    const tracker = trackOutput(files, '', cwd);
+    if (expected) mkdirSync(join(cwd, '_out'));
     try {
       assert.deepEqual(await tracker.finish(), {
         partial: false,

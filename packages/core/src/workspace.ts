@@ -22,8 +22,9 @@ export function workspacePermissions(permission: Turn['permission']) {
 }
 
 // Relative to the registered project.
+export const workspaceMetadata = Object.freeze(['.git', '.agents', '.codex', '.aws']);
 export function isWorkspaceMetadata(path: string) {
-  return /^\.(git|agents|codex|aws)(\/|$)/i.test(path);
+  return workspaceMetadata.includes(path.split('/', 1)[0]?.toLowerCase() ?? '');
 }
 
 export function requireWritablePath(path: string) {
@@ -100,7 +101,10 @@ export interface ProjectAccess {
     notice?: string;
     kind?: 'bash' | 'powershell';
     commandTools?: string[];
-    prepareCommand?: (request: CommandRequest) => PreparedCommand;
+    prepareCommand?: (
+      request: CommandRequest,
+      execution: NonNullable<CommandRecord['execution']>,
+    ) => PreparedCommand;
   }>;
   editGitIndex?(edit: GitIndexEdit, signal: AbortSignal): Promise<void>;
   prepareGitOperation?(
@@ -168,6 +172,7 @@ export interface FileReview {
 
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   shell?: 'bash' | 'powershell';
+  sandboxRequired?: boolean;
   approvalMode?: 'ask' | 'review' | 'full';
   transfer?(
     operation: 'move' | 'copy',
@@ -196,7 +201,8 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
 
 export interface CommandRequest {
   command: string;
-  outputDirectory?: string | undefined;
+  sandbox_permissions?: 'use_default' | 'require_escalated' | undefined;
+  justification?: string | undefined;
   timeout?: number | undefined;
 }
 
@@ -221,7 +227,6 @@ export interface CommandChanges {
 }
 
 export interface PreparedCommand {
-  createsOutputDirectory?: boolean | undefined;
   host?: boolean;
   shell: NonNullable<CommandRecord['shell']>;
   cwd: string;
