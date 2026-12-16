@@ -1,21 +1,15 @@
-import {
-  approvalNames,
-  ChatClient,
-  fullWarning,
-  type Project,
-  type RecoveryTarget,
-} from '@chordwork/client';
+import { approvalNames, ChatClient, fullWarning, type RecoveryTarget } from '@chordwork/client';
 import {
   Activity,
   ArrowUp,
   ChevronDown,
   CodeXml,
   Ellipsis,
+  ExternalLink,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
-  FolderTree,
   Laptop,
   Lightbulb,
   PanelLeft,
@@ -46,7 +40,6 @@ const Debug = lazy(() => import('./Debug.js'));
 const Services = lazy(() => import('./Services.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
-const Files = lazy(() => import('./Files.js'));
 const ChangePanel = lazy(() => import('./ChangePanel.js'));
 const RecoveryDialog = lazy(() => import('./RecoveryDialog.js'));
 const initial = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
@@ -107,7 +100,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     if (innerWidth <= 760) setNav(false);
   };
   const [action, setAction] = useState<ProjectAction>();
-  const [fileView, viewFiles] = useState<{ project: Project; path?: string }>();
   const { project } = c;
   const discussion = c.chat?.workflow;
   const [settings, setSettings] = useState<'pick' | 'api'>();
@@ -120,9 +112,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   );
   const [projectSettings, setProjectSettings] = useState(false);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
-  const [moveNotice, setMoveNotice] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const [moving, setMoving] = useState(false);
   const moveInFlight = useRef(false);
+  async function openInCode(path = '') {
+    if (!project) return;
+    setActionNotice('');
+    try {
+      const link = document.createElement('a');
+      link.href = await client.editorUri(project.id, project.bindingVersion, path);
+      link.click();
+    } catch (error) {
+      setActionNotice(`无法用 VS Code 打开。${explain(error)}`);
+    }
+  }
   const pendingCommand = c.running?.commands?.find((cmd) => cmd.state === 'waiting');
   const latestTurn = c.turns.at(-1);
   const latestRestorable = c.turns.findLastIndex(
@@ -151,8 +154,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
     setProjectSettings(false);
-    viewFiles(undefined);
-    setMoveNotice('');
+    setActionNotice('');
   };
   const inputReady = c.online && !c.loading && !c.sending && !c.setting;
   const drag = useConversationDrag(
@@ -160,7 +162,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     async (chatId, target) => {
       const chat = c.index.chats.find((entry) => entry.id === chatId);
       if (!chat || chat.projectId || moveInFlight.current) return false;
-      setMoveNotice('');
+      setActionNotice('');
       if (!target) {
         setAction({ kind: 'move', chat, create: true });
         return false;
@@ -171,7 +173,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
         await client.transfer(chatId, target);
         return true;
       } catch (error) {
-        setMoveNotice(explain(error));
+        setActionNotice(explain(error));
         c.reload();
         return false;
       } finally {
@@ -258,7 +260,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               discuss={(p) => setAction({ kind: 'discuss', project: p })}
               drag={drag}
               openMove={(chat) => {
-                setMoveNotice('');
+                setActionNotice('');
                 setAction({ kind: 'move', chat });
               }}
             />
@@ -327,13 +329,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <button
                 type="button"
                 className="transfer"
-                aria-label="项目文件"
-                title="项目文件"
+                aria-label="在 VS Code 中打开项目"
+                title="在本机 VS Code 中打开项目"
                 disabled={project.status !== 'ready' || !inputReady}
-                onClick={() => viewFiles({ project })}
+                onClick={() => void openInCode()}
               >
-                <FolderTree />
-                <span>项目文件</span>
+                <ExternalLink />
+                <span>在 VS Code 中打开</span>
               </button>
               <button
                 type="button"
@@ -445,9 +447,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               {c.notice}
             </p>
           )}
-          {moveNotice && (
+          {actionNotice && (
             <p role="alert" className="error">
-              {moveNotice}
+              {actionNotice}
             </p>
           )}
           {c.id && !c.connected && c.online && !c.loading && (
@@ -474,9 +476,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   </span>
                   <button
                     type="button"
-                    title={project.root}
+                    title={`在 VS Code 中打开 ${project.root}`}
                     disabled={project.status !== 'ready' || !inputReady}
-                    onClick={() => viewFiles({ project })}
+                    onClick={() => void openInCode()}
                   >
                     <Folder />
                     <span>{project.name}</span>
@@ -672,7 +674,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 selected={typeof details === 'object' ? details : undefined}
                 review={reviewFile}
                 canUndo={c.online && !c.running && project.status === 'ready'}
-                openFile={(path) => viewFiles({ project, path })}
+                openFile={openInCode}
                 close={() => setDetails(false)}
               />
             </Suspense>
@@ -715,16 +717,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           changeDefault={(value) => void c.changePermission('project', value)}
           setLimit={c.setLimit}
         />
-      )}
-      {project?.id === fileView?.project.id && fileView && (
-        <Suspense fallback={<span role="status">正在打开文件…</span>}>
-          <Files
-            client={client}
-            project={fileView.project}
-            initialPath={fileView.path}
-            close={() => viewFiles(undefined)}
-          />
-        </Suspense>
       )}
       {action && (
         <Suspense fallback={null}>

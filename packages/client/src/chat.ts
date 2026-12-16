@@ -11,6 +11,7 @@ import {
   debugPageSchema,
   debugSettingsSchema,
   discoveredSchema,
+  editorUriSchema,
   eventSchema,
   type FileChange,
   type FileRequest,
@@ -269,6 +270,11 @@ export class ChatClient {
   }
   private async files(request: FileRequest, signal?: AbortSignal) {
     return (await this.request('files', request, signal)).json();
+  }
+  async editorUri(projectId: string, bindingVersion: number, path = '') {
+    return editorUriSchema.parse(
+      await this.files({ action: 'editor', projectId, bindingVersion, path }),
+    );
   }
   async listFiles(projectId: string, path = '', bindingVersion?: number) {
     return listingSchema.parse(

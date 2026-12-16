@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { ProjectFiles, recordedPatch, windowsForegroundAvailable } from '@chordwork/adapters';
 import { ChatClient, fileApprovalDetail } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
@@ -91,6 +92,33 @@ async function setup(t) {
   }
   return { web, cli, guest, id, root, dir, home, command, api };
 }
+test('T274 editor links bind to an existing local project and encode filenames without reading contents', async (t) => {
+  const { web, guest, id, root, dir, home } = await setup(t);
+  const name = '示例 #1% &+.bin';
+  const path = `src/${name}`;
+  writeFileSync(join(dir, name), Buffer.alloc(1024 * 1024 + 1));
+  const folder = await web.editorUri(id, 0);
+  assert.equal(folder, `vscode://file${pathToFileURL(root).pathname}/`);
+  const uri = await web.editorUri(id, 0, path);
+  assert.equal(uri, `vscode://file${pathToFileURL(join(dir, name)).pathname}`);
+  assert.ok(uri.includes('%23') && uri.includes('%25'));
+  await assert.rejects(guest.editorUri(id, 0, path), { status: 401 });
+  await assert.rejects(web.editorUri(id, 1, path), { status: 409 });
+  await assert.rejects(web.editorUri(id, 0, 'src/missing.txt'), { status: 404 });
+  writeFileSync(join(home, 'outside.txt'), 'fixture');
+  linkSync(join(home, 'outside.txt'), join(dir, 'alias'));
+  for (const unsafe of [
+    '../outside.txt',
+    'src/alias',
+    'private/chat.sqlite',
+    'src',
+    join(dir, name),
+    'vscode://file/x',
+  ]) {
+    await assert.rejects(web.editorUri(id, 0, unsafe), (e) => [400, 403].includes(e.status));
+  }
+});
+
 test('T225 Git client and CLI share read-only status and reject missing pairing, unsafe inputs or stale binding', {
   skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
 }, async (t) => {

@@ -105,6 +105,12 @@ export const toolRecordSchema = z.object({
 export type FileChange = z.infer<typeof fileChangeSchema>;
 const kind = z.enum(['path', 'text']);
 export const fileRequestSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('editor'),
+    projectId,
+    bindingVersion: bindingVersionSchema,
+    path: z.string().max(4096),
+  }),
   z.strictObject({ action: z.literal('list'), ...projectBinding, path: z.string().max(4096) }),
   z.strictObject({
     action: z.literal('search'),
@@ -122,6 +128,7 @@ export const fileRequestSchema = z.discriminatedUnion('action', [
     version: fileVersion.nullable(),
   }),
 ]);
+export const editorUriSchema = z.string().regex(/^vscode:\/\/file\/(?!\/)[^?#\s]+$/);
 export const fileEntrySchema = z.object({ path, directory: z.boolean() });
 export const listingSchema = z.object({
   readOnly: z.boolean().optional(),

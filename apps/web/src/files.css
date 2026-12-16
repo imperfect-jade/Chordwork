@@ -1,14 +1,3 @@
-.sheet.fileDialog {
-  width: min(1100px, 95vw);
-  height: min(748px, 92dvh);
-  max-width: none;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 18px;
-}
-.fileDialog[open],
-.directories,
-.fileEditor,
 .fileCompare > div {
   display: flex;
   flex-direction: column;
@@ -16,16 +5,12 @@
   min-height: 0;
 }
 .comparePath small,
-.fileDialog small,
 .fileTrace {
   color: var(--muted);
   font-size: 12px;
 }
 .fileTop,
-.fileBar,
-.fileBottom,
-.fileSearch,
-.createFile {
+.fileBottom {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -41,10 +26,7 @@
   width: 20px;
   height: 20px;
 }
-.fileTop h2,
-.fileBar strong,
-.fileList span,
-.fileCount {
+.fileTop h2 {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
@@ -55,105 +37,7 @@
   font-weight: 400;
   font-size: 14px;
 }
-.fileDialog .error {
-  padding: 4px 18px;
-  overflow-wrap: anywhere;
-}
-.fileBody,
-.fileCompare {
-  display: grid;
-  flex: 1;
-  min-height: 0;
-  grid-template-columns: clamp(252px, 28%, 310px) minmax(0, 1fr);
-}
-.directories {
-  background: #fafafd;
-  border-right: 1px solid var(--line);
-}
-.fileSearch,
-.createFile {
-  padding: 12px;
-  gap: 4px;
-}
-.fileDialog input {
-  margin: 0;
-  padding: 6px 9px;
-  background: white;
-  min-width: 0;
-}
-.fileDialog select {
-  font: inherit;
-  color: inherit;
-  border: 1px solid #dedee8;
-  border-radius: 8px;
-  padding: 6px 3px;
-  background: white;
-}
-.fileBar {
-  padding: 8px 14px;
-  min-height: 48px;
-}
-.directories .fileBar {
-  gap: 3px;
-  font-size: 13px;
-  padding: 6px 10px;
-}
-.fileBar button:where(:not(.solid)),
-.createFile button {
-  padding: 6px;
-  color: #656878;
-}
-.fileBar .solid {
-  padding: 6px 12px;
-}
-.fileList {
-  padding: 6px 8px;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
-.fileList button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 7px 9px;
-  font-size: 13px;
-}
-.fileList button:where([aria-pressed="true"]) {
-  background: var(--pale);
-  color: var(--accent);
-}
-.fileList svg {
-  color: #817ac0;
-  width: 16px;
-  height: 16px;
-}
-.fileList small {
-  display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.fileList p {
-  text-align: center;
-}
-.fileCount {
-  flex: none;
-  padding: 9px 16px;
-  border-top: 1px solid var(--line);
-}
-.fileEmpty {
-  margin: auto;
-  text-align: center;
-  padding: 24px;
-}
-.fileEmpty svg {
-  color: #9f97d8;
-  width: 35px;
-  height: 35px;
-  margin-bottom: 10px;
-}
-.fileReview textarea,
-.fileDialog textarea {
+.fileReview textarea {
   resize: none;
   flex: 1;
   min-height: 0;
@@ -166,8 +50,7 @@
   padding: 16px 19px;
   outline-offset: -2px;
 }
-.fileReview textarea:focus-visible,
-.fileDialog textarea:focus-visible {
+.fileReview textarea:focus-visible {
   outline: 2px solid #d6d1f4;
 }
 .fileBottom {
@@ -194,6 +77,9 @@
   padding: 11px 18px;
 }
 .fileCompare {
+  display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: repeat(2, minmax(0, 1fr));
 }
@@ -360,38 +246,11 @@
   padding: 2px 12px;
 }
 @media (max-width: 760px) {
-  .sheet.fileDialog {
-    width: 100vw;
-    height: 100dvh;
-    max-height: none;
-    border-radius: 0;
-  }
   .fileTop {
     padding: 8px 12px;
   }
-  .fileBody {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(195px, 37%) minmax(0, 1fr);
-  }
-  .directories {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .fileCount {
-    display: none;
-  }
-  .fileSearch,
-  .createFile,
   .fileBottom {
     padding: 7px 10px;
-  }
-  .fileBar,
-  .directories .fileBar {
-    min-height: 36px;
-    padding: 4px 10px;
-  }
-  .fileDialog textarea {
-    padding: 10px;
   }
   .fileBottom small {
     width: 100%;
@@ -399,15 +258,8 @@
   .fileBottom button {
     flex: 1;
   }
-  .fileEmpty {
-    padding: 12px;
-  }
 }
 @media (max-height: 540px) {
-  .sheet.fileDialog {
-    overflow: auto;
-  }
-  .fileBody,
   .fileCompare {
     min-height: 420px;
   }

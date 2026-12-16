@@ -236,8 +236,22 @@
 .diffRow {
   border-bottom: 1px solid var(--line);
 }
+.diffHeading {
+  display: flex;
+  align-items: center;
+}
+.openInCode {
+  color: var(--muted);
+  margin-right: 5px;
+  padding: 7px;
+}
+.openInCode:hover {
+  background: var(--pale);
+  color: var(--accent);
+}
 .diffToggle {
-  width: 100%;
+  min-width: 0;
+  flex: 1;
   padding: 10px 13px;
   gap: 7px;
   min-height: 42px;

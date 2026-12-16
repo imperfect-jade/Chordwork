@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { entryLabel, FileCounts, LineCounts, PathLabel } from './Changes.js';
 import { PatchLines } from './FileReview.js';
 import { GitAction } from './GitAction.js';
-import { PathIcon, ReviewTree } from './ReviewTree.js';
+import { OpenInCode, PathIcon, ReviewTree } from './ReviewTree.js';
 import { explain } from './useChat.js';
 import './git-review.css';
 
@@ -452,27 +452,32 @@ function GitPage(
               const path = e.path;
               return (
                 <div className="diffRow" key={path}>
-                  <button
-                    type="button"
-                    className="diffToggle"
-                    aria-expanded={open}
-                    title={`${entryLabel(e)} · ${path}`}
-                    ref={(el) => {
-                      if (el) rows.current.set(path, el);
-                      else rows.current.delete(path);
-                    }}
-                    onClick={() => {
-                      if (!open) return reveal(path);
-                      const next = new Set(expanded);
-                      next.delete(path);
-                      setExpanded(next);
-                    }}
-                  >
-                    <PathIcon path={path} />
-                    <PathLabel path={path} />
-                    {open ? <ChevronDown /> : <ChevronRight />}
-                    <FileCounts change={e} />
-                  </button>
+                  <div className="diffHeading">
+                    <button
+                      type="button"
+                      className="diffToggle"
+                      aria-expanded={open}
+                      title={`${entryLabel(e)} · ${path}`}
+                      ref={(el) => {
+                        if (el) rows.current.set(path, el);
+                        else rows.current.delete(path);
+                      }}
+                      onClick={() => {
+                        if (!open) return reveal(path);
+                        const next = new Set(expanded);
+                        next.delete(path);
+                        setExpanded(next);
+                      }}
+                    >
+                      <PathIcon path={path} />
+                      <PathLabel path={path} />
+                      {open ? <ChevronDown /> : <ChevronRight />}
+                      <FileCounts change={e} />
+                    </button>
+                    {project.status === 'ready' && e.status !== 'D' && (
+                      <OpenInCode path={path} openFile={props.openFile} />
+                    )}
+                  </div>
                   {open && (
                     <>
                       {e.from && <p className="gitOrigin">来自 {e.from}</p>}

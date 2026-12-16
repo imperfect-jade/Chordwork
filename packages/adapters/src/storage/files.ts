@@ -24,6 +24,7 @@ import {
 } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   ChatError,
   type DirectoryChange,
@@ -779,6 +780,13 @@ export class ProjectFiles {
   async execute(input: FileRequest, signal: AbortSignal) {
     try {
       switch (input.action) {
+        case 'editor': {
+          const target = pathToFileURL(this.locate(input.path, input.path ? 'file' : 'directory'));
+          if (target.host || target.pathname.startsWith('//'))
+            throw new ChatError(400, '仅支持本机项目路径');
+          if (!input.path && !target.pathname.endsWith('/')) target.pathname += '/';
+          return `vscode://file${target.pathname}`;
+        }
         case 'list':
           return await this.list(input.path);
         case 'read':

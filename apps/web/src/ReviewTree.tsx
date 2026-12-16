@@ -1,5 +1,13 @@
 import type { ChatClient, Listing, Project } from '@chordwork/client';
-import { ChevronRight, FileCode2, FileText, Folder, RefreshCw, Search } from 'lucide-react';
+import {
+  ChevronRight,
+  ExternalLink,
+  FileCode2,
+  FileText,
+  Folder,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { entryLabel, FileCounts, PathLabel, type ReviewEntry } from './Changes.js';
 import { explain } from './useChat.js';
@@ -75,6 +83,21 @@ function ChangedBranch({ branch, active, reveal }: Selection & { branch: Branch 
   );
 }
 
+export function OpenInCode({ path, openFile }: { path: string; openFile: (path: string) => void }) {
+  const label = `在 VS Code 中打开当前文件 ${path}`;
+  return (
+    <button
+      type="button"
+      className="openInCode"
+      aria-label={label}
+      title={label}
+      onClick={() => openFile(path)}
+    >
+      <ExternalLink />
+    </button>
+  );
+}
+
 type BrowserProps = { client: ChatClient; project: Project; openFile: (path: string) => void };
 
 function CurrentFolder({ path, client, project, openFile }: BrowserProps & { path: string }) {
@@ -110,7 +133,7 @@ function CurrentFolder({ path, client, project, openFile }: BrowserProps & { pat
           <button
             type="button"
             key={entry.path}
-            title={entry.path}
+            title={`用 VS Code 打开 ${entry.path}`}
             onClick={() => openFile(entry.path)}
           >
             <PathIcon path={entry.path} />
@@ -169,7 +192,12 @@ function MatchingFiles({ client, project, query, openFile }: BrowserProps & { qu
   return (
     <>
       {paths.map((path) => (
-        <button type="button" key={path} onClick={() => openFile(path)}>
+        <button
+          type="button"
+          key={path}
+          title={`用 VS Code 打开 ${path}`}
+          onClick={() => openFile(path)}
+        >
           <PathIcon path={path} />
           <PathLabel path={path} />
         </button>

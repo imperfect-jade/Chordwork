@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FileCounts, PathLabel, quantity, type Review, Totals } from './Changes.js';
 import { Diff, LegacyFileReview } from './FileReview.js';
 import { GitReview, type GitView, gitViews } from './GitReview.js';
-import { PathIcon, ReviewTree } from './ReviewTree.js';
+import { OpenInCode, PathIcon, ReviewTree } from './ReviewTree.js';
 
 interface Props {
   client: ChatClient;
@@ -221,29 +221,38 @@ export default function ChangePanel({
                 const open = expanded.has(path);
                 return (
                   <div key={`${turn.id}:${path}`} className="diffRow">
-                    <button
-                      type="button"
-                      className="diffToggle"
-                      title={`${changeLabel(change)} · ${path}`}
-                      aria-expanded={open}
-                      ref={(el) => {
-                        if (el) rows.current.set(path, el);
-                        else rows.current.delete(path);
-                      }}
-                      onClick={() => {
-                        if (!open) return review(turn.id, path);
-                        setExpanded((current) => {
-                          const next = new Set(current);
-                          next.delete(path);
-                          return next;
-                        });
-                      }}
-                    >
-                      <PathIcon path={path} directory={applied?.directory} />
-                      <PathLabel path={path} />
-                      {open ? <ChevronDown /> : <ChevronRight />}
-                      <FileCounts change={change} />
-                    </button>
+                    <div className="diffHeading">
+                      <button
+                        type="button"
+                        className="diffToggle"
+                        title={`${changeLabel(change)} · ${path}`}
+                        aria-expanded={open}
+                        ref={(el) => {
+                          if (el) rows.current.set(path, el);
+                          else rows.current.delete(path);
+                        }}
+                        onClick={() => {
+                          if (!open) return review(turn.id, path);
+                          setExpanded((current) => {
+                            const next = new Set(current);
+                            next.delete(path);
+                            return next;
+                          });
+                        }}
+                      >
+                        <PathIcon path={path} directory={applied?.directory} />
+                        <PathLabel path={path} />
+                        {open ? <ChevronDown /> : <ChevronRight />}
+                        <FileCounts change={change} />
+                      </button>
+                      {!historical &&
+                        project.status === 'ready' &&
+                        applied &&
+                        !applied.directory &&
+                        (applied.undone ? change.version : applied.version) !== null && (
+                          <OpenInCode path={path} openFile={openFile} />
+                        )}
+                    </div>
                     {open && applied && (
                       <Diff
                         key={applied.version}
