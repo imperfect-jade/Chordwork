@@ -70,7 +70,10 @@ export interface AgentRuntime {
 /** Count network attempts, even if a response is lost. This is not a monetary limit. */
 export class RequestBudget {
   #remaining: number;
-  constructor(limit: number | null) {
+  constructor(
+    limit: number | null,
+    private readonly parent?: RequestBudget,
+  ) {
     if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0))
       throw new RangeError('Invalid request limit');
     this.#remaining = limit ?? Number.POSITIVE_INFINITY;
@@ -81,7 +84,7 @@ export class RequestBudget {
   }
 
   reserve(): boolean {
-    if (this.#remaining === 0) return false;
+    if (this.#remaining === 0 || (this.parent && !this.parent.reserve())) return false;
     this.#remaining--;
     return true;
   }
