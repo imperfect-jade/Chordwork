@@ -6,7 +6,7 @@ import {
   inspectHost,
   localFolders,
   ProjectFiles,
-  prepareGitInit,
+  prepareGitOperation,
   projectAccess,
   queryGit,
   recordedPatch,
@@ -28,6 +28,7 @@ import {
   editRefSchema,
   fileRequestSchema,
   folderSelectionSchema,
+  type GitReceipt,
   gitApplyRequest,
   gitIndexRequest,
   gitPreviewRequest,
@@ -93,7 +94,7 @@ export class ChatApi {
       projectId: string;
       bindingVersion: number;
       expires: number;
-      apply: (signal: AbortSignal) => Promise<void>;
+      apply: (signal: AbortSignal) => Promise<GitReceipt>;
     }
   >();
   private tokens = new Set<string>();
@@ -222,7 +223,11 @@ export class ChatApi {
         if (path === '/v1/git/preview') {
           const input = parse(gitPreviewRequest, data);
           const { projectId, bindingVersion } = input;
-          const prepared = await prepareGitInit(this.files(projectId, input), controller.signal);
+          const prepared = await prepareGitOperation(
+            this.files(projectId, input),
+            input.edit,
+            controller.signal,
+          );
           const confirmation = randomUUID();
           if (this.gitPlans.size >= 64) throw new ChatError(429, '待确认操作过多，请稍后重新预览');
           this.gitPlans.set(confirmation, {
@@ -242,8 +247,7 @@ export class ChatApi {
         )
           throw new ChatError(409, 'Git 预览已失效或项目不匹配');
         this.gitPlans.delete(input.confirmation);
-        await item.apply(controller.signal);
-        return reply(res, { ok: true });
+        return reply(res, await item.apply(controller.signal));
       }
       if (path === '/v1/git') {
         const input = parse(gitRequestSchema, await body(req));

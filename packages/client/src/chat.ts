@@ -19,7 +19,9 @@ import {
   type GitIndexEdit,
   type GitQuery,
   type GitResult,
+  type GitReviewed,
   gitPreviewSchema,
+  gitReceiptSchema,
   gitResultSchema,
   historySchema,
   hostSchema,
@@ -67,7 +69,9 @@ export type {
   GitPlan,
   GitPreview,
   GitQuery,
+  GitReceipt,
   GitResult,
+  GitReviewed,
   History,
   HostInfo,
   Listing,
@@ -208,7 +212,7 @@ export class ChatClient {
   async previewGit(
     projectId: string,
     bindingVersion: number,
-    edit: { action: 'init' },
+    edit: GitReviewed,
     signal?: AbortSignal,
   ) {
     return gitPreviewSchema.parse(
@@ -222,10 +226,14 @@ export class ChatClient {
     );
   }
   async applyGit(projectId: string, bindingVersion: number, confirmation: string) {
-    await this.request(
-      'git/apply',
-      { projectId, bindingVersion, confirmation },
-      AbortSignal.timeout(35000),
+    return gitReceiptSchema.parse(
+      await (
+        await this.request(
+          'git/apply',
+          { projectId, bindingVersion, confirmation },
+          AbortSignal.timeout(150000),
+        )
+      ).json(),
     );
   }
   private readonly gitRequests = new Map<string, Promise<GitResult>>();

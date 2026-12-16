@@ -5,7 +5,9 @@ import type {
   GitIndexEdit,
   GitPlan,
   GitQuery,
+  GitReceipt,
   GitResult,
+  GitReviewed,
   Listing,
   TextFile,
   Turn,
@@ -91,9 +93,10 @@ export interface ProjectSource {
 export interface ProjectAccess {
   files: ProjectSource;
   editGitIndex?(edit: GitIndexEdit, signal: AbortSignal): Promise<void>;
-  prepareGitInit?(
+  prepareGitOperation?(
+    edit: GitReviewed,
     signal: AbortSignal,
-  ): Promise<{ plan: GitPlan; apply(signal: AbortSignal): Promise<void> }>;
+  ): Promise<{ plan: GitPlan; apply(signal: AbortSignal): Promise<GitReceipt> }>;
   git?(query: GitQuery, signal: AbortSignal): Promise<GitResult>;
   commandTools?: string[];
   prepareCommand?: ((request: CommandRequest) => PreparedCommand) | undefined;
@@ -167,7 +170,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   fileHistory?: RevertedChange[];
   review?: FileReview;
   recordedChange?(path: string): FileChange | undefined;
-  editGit?(edit: GitEdit, signal: AbortSignal): Promise<void>;
+  editGit?(edit: GitEdit, signal: AbortSignal): Promise<GitReceipt | undefined>;
   git?: ProjectAccess['git'];
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;

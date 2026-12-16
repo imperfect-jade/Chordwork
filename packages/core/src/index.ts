@@ -7,13 +7,21 @@ export type {
   GitIndexEdit,
   GitPlan,
   GitQuery,
+  GitReceipt,
   GitResult,
+  GitReviewed,
+  GitVersion,
   HostInfo,
   Listing,
   SearchResult,
   TextFile,
 } from '@chordwork/contracts';
-export { gitEditSchema, gitIndexEditSchema, gitQuerySchema } from '@chordwork/contracts';
+export {
+  gitEditSchema,
+  gitIndexEditSchema,
+  gitQuerySchema,
+  gitVersionSchema,
+} from '@chordwork/contracts';
 export * from './chat.js';
 export * from './error.js';
 export * from './projects.js';

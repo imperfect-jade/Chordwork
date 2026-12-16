@@ -198,7 +198,7 @@ export class Conversations {
     let task: FileTask | undefined;
     if (useFiles) {
       if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, prepareCommand, commandTools, git, prepareGitInit, editGitIndex } =
+      const { files, prepareCommand, commandTools, git, prepareGitOperation, editGitIndex } =
         this.access(project);
       turn.changes = [];
       const confirm: NonNullable<Parameters<typeof prepareFiles>[4]> = async (request, signal) => {
@@ -233,10 +233,28 @@ export class Conversations {
       );
       workspace.review = review;
       if (git) workspace.git = git;
-      if (editable && prepareGitInit && editGitIndex)
+      if (editable && prepareGitOperation && editGitIndex)
         workspace.editGit = async (edit, signal) => {
-          if (edit.action !== 'init') return editGitIndex(edit, signal);
-          const { plan, apply } = await prepareGitInit(signal);
+          if ('path' in edit) {
+            await editGitIndex(edit, signal);
+            return undefined;
+          }
+          const { plan, apply } = await prepareGitOperation(edit, signal);
+          if (edit.action === 'commit' && plan.entries) {
+            const touched = new Set(
+              turn.changes
+                ?.filter((change) => change.applied && !change.applied.undone)
+                .map((change) => change.path),
+            );
+            const outside = plan.entries.filter(
+              (e) => !touched.has(e.path) || (e.from && !touched.has(e.from)),
+            );
+            const extra = outside.length
+              ? `其中 ${outside.length} 项涉及本轮未记录的路径，详见清单。`
+              : '';
+            plan.warning = `${extra}同一文件也可能混有本轮之前的修改。${plan.warning}`;
+            plan.outside = outside.map((e) => e.path);
+          }
           await confirm(
             {
               action: 'git',
@@ -247,7 +265,7 @@ export class Conversations {
             },
             signal,
           );
-          await apply(signal);
+          return apply(signal);
         };
       // Only reversals enter context automatically. Other records require a tool call.
       workspace.fileHistory = [];

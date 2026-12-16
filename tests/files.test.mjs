@@ -157,6 +157,126 @@ test('T162 file tools, search and commands share project boundaries and reserved
   );
 });
 
+test('T244 a preview cannot survive service restart or publish changes without approval', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const home = projectTemp('cw-git-restart-');
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  const root = join(home, 'repo');
+  mkdirSync(root);
+  mkdirSync(join(home, 'private'));
+  const git = initGit(root);
+  writeFileSync(join(root, 'a'), 'base');
+  git('add', 'a');
+  git('commit', '-qm', 'base');
+  const database = join(home, 'private', 'state.sqlite');
+  async function open() {
+    const api = new ChatApi(database);
+    const server = createLocalServer(api);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+    return {
+      client,
+      close: async () => {
+        server.close();
+        server.closeAllConnections();
+        await api.close();
+      },
+    };
+  }
+  const first = await open();
+  let id, confirmation;
+  try {
+    id = (
+      await first.client.createProject({
+        id: crypto.randomUUID(),
+        name: 'restart',
+        root,
+        createFolder: false,
+      })
+    ).id;
+    confirmation = (await first.client.previewGit(id, 0, { action: 'create', branch: 'pending' }))
+      .confirmation;
+  } finally {
+    await first.close();
+  }
+  const second = await open();
+  try {
+    await assert.rejects(second.client.applyGit(id, 0, confirmation), { status: 409 });
+    assert.equal((await second.client.git(id, 0, { action: 'status' })).branch, 'main');
+    assert.equal(git('branch', '--list', 'pending'), '');
+  } finally {
+    await second.close();
+  }
+});
+
+test('T243 Web, CLI and Pi share one-time local Git approvals, disclose other staged paths, retain turn history', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+}, async (t) => {
+  const path = 'src/change.txt';
+  const steps = [
+    { tool: 'write', args: { path, content: 'agent\n' } },
+    { tool: 'git', args: { action: 'stage', path } },
+    { tool: 'git', args: { action: 'commit', message: '合并两项已暂存改动' } },
+    { tool: 'git', args: { action: 'create', branch: 'rejected' } },
+    { parts: ['done'] },
+  ];
+  const { web, cli, guest, command, root, id, input, requests, home } = await directoryTurn(
+    t,
+    (_, n) => steps[n - 1],
+    true,
+  );
+  const git = initGit(root);
+  git('config', 'user.name', 'Local Fixture');
+  git('config', 'user.email', 'private-fixture@example.invalid');
+  git('config', 'core.hooksPath', '.git/hooks');
+  git('config', 'commit.gpgSign', 'false');
+  for (const [name, value] of Object.entries({
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(home, 'empty'),
+  })) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (old === undefined) delete process.env[name];
+      else process.env[name] = old;
+    });
+  }
+  writeFileSync(join(root, '.gitignore'), 'private/\n');
+  writeFileSync(join(root, 'prior'), 'user\n');
+  git('add', 'prior');
+  const confirmed = [];
+  const turn = await runTurn(web, input, (request) => {
+    const plan = request.git;
+    confirmed.push(plan.edit.action);
+    if (plan.edit.action !== 'commit') return false;
+    assert.deepEqual(plan.outside, ['prior']);
+    assert.equal(plan.entries.length, 2);
+    assert.match(fileApprovalDetail(request).rows.join('\n'), /本轮未记录.*prior/);
+    return true;
+  });
+  assert.deepEqual(confirmed, ['commit', 'create']);
+  assert.deepEqual(
+    turn.tools.map((e) => e.state),
+    ['completed', 'completed', 'completed', 'denied'],
+  );
+  assert.equal(git('show', 'HEAD:prior'), 'user\n');
+  assert.equal(git('show', 'HEAD:src/change.txt'), 'agent\n');
+  assert.equal(git('branch', '--show-current').trim(), 'main');
+  assert.equal((await web.history(turn.chatId)).turns[0].changes[0].path, path);
+  assert.doesNotMatch(JSON.stringify(requests), /private-fixture|Local Fixture/);
+  assert.ok(requests[3].body.messages.at(-1).content.includes(git('rev-parse', 'HEAD').trim()));
+  const edit = { action: 'create', branch: 'feature/checked' };
+  await assert.rejects(guest.previewGit(id, 0, edit), { status: 401 });
+  const plan = await web.previewGit(id, 0, edit);
+  await assert.rejects(cli.applyGit(id, 1, plan.confirmation), { status: 409 });
+  assert.equal((await command(['git', 'apply', id, plan.confirmation])).branch, edit.branch);
+  await assert.rejects(web.applyGit(id, 0, plan.confirmation), { status: 409 });
+  const back = await command(['git', 'switch', id, 'main']);
+  assert.equal((await web.applyGit(id, 0, back.confirmation)).branch, 'main');
+});
+
 test('T233 Web, CLI and writable Pi directly stage and unstage, only init needs approval', {
   skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
 }, async (t) => {
@@ -215,7 +335,7 @@ test('T233 Web, CLI and writable Pi directly stage and unstage, only init needs 
   await web.setPermission({ chatId: input.chatId, mode: 'read-only' });
   await runTurn(cli, { ...input, version: 1, id: crypto.randomUUID(), permission: 'read-only' });
   const spec = requests.at(-1).body.tools.find((t) => t.function.name === 'git').function;
-  for (const action of ['init', 'stage', 'unstage'])
+  for (const action of ['init', 'stage', 'unstage', 'commit', 'create', 'switch'])
     assert.ok(!spec.parameters.properties.action.enum.includes(action));
 });
 

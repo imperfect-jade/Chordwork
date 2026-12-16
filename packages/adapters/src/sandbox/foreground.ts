@@ -12,7 +12,8 @@ import { trackOutput } from '../storage/command-changes.js';
 import type { ProjectFiles } from '../storage/files.js';
 import { contains } from '../storage/paths.js';
 import { queryGit } from './git.js';
-import { editGitIndex, prepareGitInit } from './git-edit.js';
+import { editGitIndex } from './git-edit.js';
+import { prepareGitOperation } from './git-version.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
 import { runMxc } from './process.js';
 import { windowsToolchain } from './toolchain.js';
@@ -67,7 +68,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
   const toolchain = windowsToolchain(files.checkAvailable());
   return {
     files,
-    prepareGitInit: (signal) => prepareGitInit(files, signal),
+    prepareGitOperation: (edit, signal) => prepareGitOperation(files, edit, signal),
     editGitIndex: (edit, signal) => editGitIndex(files, edit, signal),
     git: (query, signal) => queryGit(files, query, signal),
     commandTools: toolchain.tools.map((tool) => tool.name),

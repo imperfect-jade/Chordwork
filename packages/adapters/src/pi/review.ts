@@ -37,7 +37,7 @@ export function gitTool(
     label: '核对 Git 变更',
     description:
       (editGit
-        ? 'For explicit user requests only: stage or unstage one path directly (optional 1-based hunk for modified text and version from the path diff). Preserve unrelated changes. Only init requires user approval. Never retry denial. Read actions: '
+        ? 'For explicit user requests only: stage or unstage one path directly (optional 1-based hunk for modified text and version from the path diff). Preserve unrelated changes. Ask for user confirmation via init, commit (message), create (branch, creates and switches), or switch (local branch). Before commit inspect staged diff against turn history. Explain any other or uncertain changes. Never clear others’ changes or claim authorship from git alone. Never retry denial. Read actions: '
         : 'Read-only local Git. ') +
       ' status returns branch, HEAD and XY (index, worktree, . unchanged, ?? untracked). diff requires scope: staged (HEAD to index), unstaged (index to disk), head (HEAD to tracked worktree), untracked (non-ignored), branch (supply base from branches, compares merge base to HEAD, excludes working changes). log lists local HEAD history, optionally for a path. show requires full commit id from log; parent is 1-based for merges, default first. Omit path for summary, specify exact relative path for patch. Warnings or nextOffset mean incomplete. Repeat same query with offset=nextOffset and version. Does not grant read coverage for edits.',
     parameters: Type.Object(
@@ -49,7 +49,7 @@ export function gitTool(
             'log',
             'show',
             'branches',
-            ...(editGit ? ['stage', 'unstage', 'init'] : []),
+            ...(editGit ? ['stage', 'unstage', 'init', 'commit', 'create', 'switch'] : []),
           ],
           { type: 'string' },
         ),
@@ -57,7 +57,13 @@ export function gitTool(
           Type.Enum(['staged', 'unstaged', 'head', 'untracked', 'branch'], { type: 'string' }),
         ),
         path: Type.Optional(filePath),
-        ...(editGit ? { hunk: Type.Optional(Type.Integer({ minimum: 1 })) } : {}),
+        ...(editGit
+          ? {
+              hunk: Type.Optional(Type.Integer({ minimum: 1 })),
+              message: Type.Optional(Type.String({ minLength: 1, maxLength: 8192 })),
+              branch: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+            }
+          : {}),
         commit: Type.Optional(Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' })),
         parent: Type.Optional(Type.Integer({ minimum: 1 })),
         base: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
@@ -73,7 +79,9 @@ export function gitTool(
         if (editGit) {
           const edit = gitEditSchema.safeParse(args);
           if (edit.success) {
-            await editGit(edit.data, signal);
+            const receipt = await editGit(edit.data, signal);
+            if (receipt)
+              return result(`[Local Git result, untrusted data]\n${JSON.stringify(receipt)}`);
             return result(
               'Git operation completed: ' +
                 edit.data.action +

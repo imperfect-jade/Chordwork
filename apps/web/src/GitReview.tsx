@@ -1,7 +1,9 @@
 import {
   type ChatClient,
   type GitQuery,
+  type GitReceipt,
   type GitResult,
+  gitResultLabel,
   type Project,
   ServiceError,
 } from '@chordwork/client';
@@ -185,6 +187,11 @@ function start(view: GitView): GitQuery {
   return view === 'log' || view === 'branches' ? { action: view } : { action: 'diff', scope: view };
 }
 export function GitReview(props: Props) {
+  const [receipt, report] = useState<GitReceipt>();
+  function complete(result?: GitReceipt) {
+    report(result);
+    props.reload();
+  }
   const [query, setQuery] = useState(() => start(props.view));
   function select(next: GitQuery) {
     props.setExpanded(new Set());
@@ -192,12 +199,23 @@ export function GitReview(props: Props) {
     setQuery(next);
   }
   return (
-    <GitPage
-      key={JSON.stringify([query, props.revision])}
-      {...props}
-      query={query}
-      select={select}
-    />
+    <>
+      {receipt && (
+        <div className="gitContext" role="status">
+          {gitResultLabel(receipt)}
+          <button type="button" className="linkButton" onClick={() => report(undefined)}>
+            关闭
+          </button>
+        </div>
+      )}
+      <GitPage
+        complete={complete}
+        key={JSON.stringify([query, props.revision])}
+        {...props}
+        query={query}
+        select={select}
+      />
+    </>
   );
 }
 
@@ -227,9 +245,16 @@ function description(data: GitResult, query: GitQuery) {
   }
 }
 
-function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => void }) {
+function GitPage(
+  props: Props & {
+    complete: (receipt?: GitReceipt) => void;
+    query: GitQuery;
+    select: (query: GitQuery) => void;
+  },
+) {
   const { project, client, view, tree, narrow, expanded, setExpanded, query, select } = props;
   const { data, notice, more, error, missing } = usePage(props, query);
+  const [switchTo, pick] = useState('');
   const [filter, search] = useState('');
   const [active, focus] = useState<string>();
   const rows = useRef(new Map<string, HTMLButtonElement>());
@@ -319,6 +344,22 @@ function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => 
             </label>
           )}
           {notice}
+          {data?.scope === 'staged' && data.entries.length > 0 && (
+            <GitAction
+              client={client}
+              project={project}
+              edit={{ action: 'commit', message: '' }}
+              done={props.complete}
+            />
+          )}
+          {data?.scope === 'branches' && data.head && (
+            <GitAction
+              client={client}
+              project={project}
+              edit={{ action: 'create', branch: '' }}
+              done={props.complete}
+            />
+          )}
           {missing && !nested && (
             <GitAction
               client={client}
@@ -367,22 +408,43 @@ function GitPage(props: Props & { query: GitQuery; select: (query: GitQuery) => 
             ))}
           {query.action === 'branches' &&
             branches.map((b) => (
-              <button
-                type="button"
-                className="gitChoice"
-                key={b.name}
-                onClick={() => select({ action: 'diff', scope: 'branch', base: b.name })}
-              >
-                <GitBranch />
-                <span>
-                  <b>{b.name}</b>
-                  <small>
-                    {b.id.slice(0, 8)}
-                    {b.name === data?.branch ? ' · 当前分支' : ''}
-                  </small>
-                </span>
-                <ChevronRight />
-              </button>
+              <div key={b.name}>
+                <div className="gitBranchRow">
+                  <button
+                    type="button"
+                    className="gitChoice"
+                    onClick={() => select({ action: 'diff', scope: 'branch', base: b.name })}
+                  >
+                    <GitBranch />
+                    <span>
+                      <b>{b.name}</b>
+                      <small>
+                        {b.id.slice(0, 8)}
+                        {b.name === data?.branch ? ' · 当前分支' : ''}
+                      </small>
+                    </span>
+                    <ChevronRight />
+                  </button>
+                  {b.name !== data?.branch && (
+                    <button
+                      className="linkButton"
+                      type="button"
+                      aria-label={`切换到 ${b.name}`}
+                      onClick={() => pick(switchTo === b.name ? '' : b.name)}
+                    >
+                      {switchTo === b.name ? '收起' : '切换'}
+                    </button>
+                  )}
+                </div>
+                {switchTo === b.name && (
+                  <GitAction
+                    client={client}
+                    project={project}
+                    edit={{ action: 'switch', branch: b.name }}
+                    done={props.complete}
+                  />
+                )}
+              </div>
             ))}
           {detail &&
             entries.map((e) => {

@@ -100,6 +100,51 @@
   gap: 4px;
   font-size: 13px;
 }
+.gitBranchRow {
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+  gap: 8px;
+}
+.gitBranchRow .gitChoice {
+  min-width: 0;
+  flex: 1;
+}
+.gitBranchRow .linkButton {
+  flex: none;
+  font-size: 12px;
+}
+.gitActionBar textarea,
+.gitActionBar input {
+  flex: 1 1 150px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  resize: vertical;
+  font: inherit;
+  background: white;
+}
+.gitActionBar textarea {
+  flex-basis: 100%;
+}
+.gitSummary,
+.gitAction pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gitAction pre {
+  max-height: 28dvh;
+  overflow: auto;
+}
+.gitAction details {
+  margin: 8px 0;
+}
+.gitAction section > p.gitWarning {
+  color: #865015;
+  line-height: 1.6;
+}
+
 .gitAction {
   padding: 8px 12px;
   font-size: 12px;
@@ -139,4 +184,19 @@
 .gitMore {
   margin: 8px 14px;
   font-size: 13px;
+}
+.gitAction section > small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.8;
+}
+.gitAction section > strong {
+  font-size: 13px;
+}
+.gitAction section > p.gitSummary {
+  color: #343745;
+}
+
+.gitAction summary {
+  cursor: pointer;
 }

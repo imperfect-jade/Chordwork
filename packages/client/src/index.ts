@@ -3,6 +3,9 @@ export * from './chat.js';
 import {
   type CommandRecord,
   type FileChange,
+  type GitEdit,
+  type GitPlan,
+  type GitReceipt,
   HEALTH_PATH,
   parseServiceHealth,
   type RecoveryPreview,
@@ -17,17 +20,58 @@ export {
   type ServiceHealth,
 } from '@chordwork/contracts';
 
-export function gitLabel(action: 'init' | 'stage' | 'unstage') {
-  return { init: '初始化仓库', stage: '暂存', unstage: '取消暂存' }[action];
+export function gitSummary(plan: GitPlan) {
+  const { edit, head, branch, target } = plan;
+  const base = `${branch ?? '分离 HEAD'} · ${head?.slice(0, 8) ?? '尚无提交'}`;
+  return [
+    base,
+    ...('branch' in edit ? [`→ ${edit.branch} · ${target?.slice(0, 8)}`] : []),
+    ...(edit.action === 'commit' ? ['使用本机 Git 身份和签名设置', edit.message] : []),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+export function gitRows(plan: GitPlan) {
+  const outside = new Set(plan.outside);
+  return plan.entries?.map((e) =>
+    [
+      outside.has(e.path) ? '本轮未记录' : '',
+      e.status,
+      e.from ? `${e.from} → ${e.path}` : e.path,
+      e.lines ? `+${e.lines.added} -${e.lines.removed}` : e.lines === null ? '二进制' : '',
+    ]
+      .filter(Boolean)
+      .join('  '),
+  );
+}
+export function gitResultLabel(result: GitReceipt) {
+  return [
+    result.branch ?? '分离 HEAD',
+    result.head ?? '尚无提交',
+    result.signed ? '含签名' : '',
+    result.warning,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+export function gitLabel(action: GitEdit['action']) {
+  return {
+    commit: '提交',
+    create: '新建并切换分支',
+    switch: '切换分支',
+    init: '初始化仓库',
+    stage: '暂存',
+    unstage: '取消暂存',
+  }[action];
 }
 export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   if (file.git) {
-    const { edit, head, branch, warning } = file.git;
+    const { edit, warning } = file.git;
     return {
       title: `确认${gitLabel(edit.action)}？`,
-      summary: `${branch ?? '分离 HEAD'} · ${head?.slice(0, 8) ?? '尚无提交'}`,
+      summary: gitSummary(file.git),
       warning,
-      rows: undefined,
+      rows: gitRows(file.git),
       unavailable: [],
     };
   }

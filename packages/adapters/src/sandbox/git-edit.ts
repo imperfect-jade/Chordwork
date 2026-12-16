@@ -129,12 +129,12 @@ async function initialize(files: ProjectFiles, signal: AbortSignal, expected?: s
   );
 }
 
-async function writeGit(files: ProjectFiles, task: () => Promise<void>) {
+export async function writeGit<T>(files: ProjectFiles, task: () => Promise<T>) {
   const root = files.checkAvailable();
   if (writing.has(root)) throw busy();
   writing.add(root);
   try {
-    await task();
+    return await task();
   } finally {
     writing.delete(root);
   }
@@ -245,6 +245,17 @@ export async function editGitIndex(files: ProjectFiles, input: GitIndexEdit, sig
 
 export async function prepareGitInit(files: ProjectFiles, signal: AbortSignal) {
   const { token, plan } = await initialize(files, signal);
+  return pendingGit(files, plan, async (signal) => {
+    await initialize(files, signal, token);
+    return { branch: 'main', head: null };
+  });
+}
+
+export function pendingGit<T>(
+  files: ProjectFiles,
+  plan: GitPlan,
+  execute: (signal: AbortSignal) => Promise<T>,
+) {
   const expires = Date.now() + 300000;
   let used = false;
   return {
@@ -252,9 +263,8 @@ export async function prepareGitInit(files: ProjectFiles, signal: AbortSignal) {
     async apply(signal: AbortSignal) {
       if (used || Date.now() > expires) throw new ChatError(409, 'Git 预览已失效，请重新预览');
       used = true;
-      await writeGit(files, async () => {
-        await initialize(files, signal, token);
-      });
+      signal.throwIfAborted();
+      return writeGit(files, () => execute(signal));
     },
   };
 }

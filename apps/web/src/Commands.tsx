@@ -99,7 +99,7 @@ export function ApprovalCard({
               {file.source && `来源 · ${file.source}\n目标 · `}
               {file.path}
             </pre>
-            <span className="commandScope">
+            <span className={file.git ? 'commandScope gitSummary' : 'commandScope'}>
               {detail.summary ?? `原文件 ${file.bytes.toLocaleString()} 字节`}
               {file.newBytes !== undefined && ` → ${file.newBytes.toLocaleString()} 字节`}
             </span>
@@ -109,7 +109,7 @@ export function ApprovalCard({
             )}
             {detail.rows && (
               <details>
-                <summary>查看删除清单</summary>
+                <summary>{file.git ? `涉及 ${detail.rows.length} 个文件` : '查看删除清单'}</summary>
                 <pre className="commandSource" dir="ltr">
                   {detail.rows.join('\n')}
                 </pre>
