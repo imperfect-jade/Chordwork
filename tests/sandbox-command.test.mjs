@@ -191,6 +191,29 @@ npm test && npm run build`
 }
 
 for (const bash of [true, false]) {
+  test(`T284 MXC ${bash ? 'Bash' : 'PowerShell'} reads an empty global Git config and project attributes without warnings`, {
+    skip: !live,
+    timeout: 30000,
+  }, async (t) => {
+    const { root, project, files } = fixture();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    initGit(project);
+    writeFileSync(join(project, '.gitattributes'), '*.txt text eol=lf\n');
+    const chain = windowsToolchain(project, bash);
+    if (bash) assert.ok(chain.launcher);
+    const command = bash
+      ? 'git check-attr eol -- sample.txt && git config --global --list --name-only'
+      : 'git check-attr eol -- sample.txt; if ($LASTEXITCODE) {exit $LASTEXITCODE}; git config --global --list --name-only';
+    let output = '';
+    const result = await prepareWindowsCommand(files, { command }, chain).run({
+      signal: AbortSignal.timeout(20000),
+      onData(text) {
+        output += text;
+      },
+    });
+    assert.equal(result.exitCode, 0, output);
+    assert.equal(output.trim(), 'sample.txt: eol: lf');
+  });
   test(`T280 MXC ${bash ? 'Bash' : 'PowerShell'} protects the actual in-project Git directory`, {
     skip: !live,
     timeout: 30000,

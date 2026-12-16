@@ -189,6 +189,7 @@ export async function withGit<T>(
   const deadline = AbortSignal.timeout(30000);
   const stop = AbortSignal.any([signal, deadline]);
   try {
+    const environment = chain.prepareEnvironment(system, scratch);
     const writable = mode !== 'read';
     const meta = mode === 'init' ? undefined : await metadata(files, scratch, branches, stop);
     const index = join(scope.cwd, '.git', 'index');
@@ -235,7 +236,7 @@ export async function withGit<T>(
           LOCALAPPDATA: scratch,
           TEMP: scratch,
           TMP: scratch,
-          ...chain.environment(system, scratch),
+          ...environment,
           GIT_DIR: mode === 'init' ? join(local, '.git') : scratch,
           GIT_WORK_TREE: mode === 'init' ? local : scope.cwd,
           ...(meta && {
@@ -245,7 +246,6 @@ export async function withGit<T>(
               GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(meta.objects.replaceAll('\\', '/')),
             }),
           }),
-          GIT_ATTR_NOSYSTEM: '1',
           LC_ALL: 'C',
         },
       );

@@ -46,4 +46,4 @@
 
 Codex 本地 [ShellEnvironmentPolicy](https://github.com/openai/codex/blob/main/codex-rs/config/src/shell_environment_policy.rs) 的环境继承基线默认为 all，可由配置调整。是否能读到 Git 配置还取决于环境、运行平台和沙箱授权。[Git 身份](https://git-scm.com/docs/git-config) 由 Git 有效配置和环境决定。未核实 Codex 桌面应用每个内部 Git 操作的实现。
 
-Chordwork 的 [普通工具链](../packages/adapters/src/sandbox/toolchain.ts) 使用临时 HOME 和隔离的全局配置路径。[专用查询](../packages/adapters/src/sandbox/git-runner.ts) 另行禁用系统属性文件，[批准后的提交](../packages/adapters/src/sandbox/git-host.ts) 使用宿主 Git 并检查身份。建议让普通离线命令也创建空配置文件并统一系统属性策略，保留项目 .gitattributes。用临时身份验证正式提交，避免把真实凭据、全局配置和钩子暴露给沙箱。此项仅为建议。
+Chordwork 的 [普通工具链](../packages/adapters/src/sandbox/toolchain.ts) 使用临时 HOME 和隔离的全局配置路径。[专用查询](../packages/adapters/src/sandbox/git-runner.ts) 另行禁用系统属性文件，[批准后的提交](../packages/adapters/src/sandbox/git-host.ts) 使用宿主 Git 并检查身份。建议让普通离线命令也创建空配置文件并统一系统属性策略，保留项目 .gitattributes。用临时身份验证正式提交，避免把真实凭据、全局配置和钩子暴露给沙箱。后续已在共享工具链中落实隔离配置，见 T284。

@@ -220,7 +220,7 @@ export function prepareWindowsCommand(
                   LOCALAPPDATA: scratch,
                   TEMP: scratch,
                   TMP: scratch,
-                  ...toolchain.environment(systemRoot, scratch),
+                  ...toolchain.prepareEnvironment(systemRoot, scratch),
                   TMPDIR: scratch,
                   ...launch.env,
                 },

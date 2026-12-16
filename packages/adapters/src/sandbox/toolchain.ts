@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { ChatError, type PreparedCommand } from '@chordwork/core';
 import { contains } from '../storage/paths.js';
@@ -152,7 +152,10 @@ export function windowsToolchain(project: string, bash = false) {
           throw new ChatError(409, '开发工具已变化，请重新申请命令');
       }
     },
-    environment(systemRoot: string, scratch: string) {
+    // Once per private scratch directory, shared by all Git invocations in this operation.
+    prepareEnvironment(systemRoot: string, scratch: string) {
+      const globalConfig = join(scratch, 'gitconfig');
+      writeFileSync(globalConfig, '', { flag: 'wx', mode: 0o600 });
       const system = join(systemRoot, 'System32');
       return {
         PATH: [system, ...bins].join(delimiter),
@@ -162,7 +165,8 @@ export function windowsToolchain(project: string, bash = false) {
         USERPROFILE: scratch,
         APPDATA: scratch,
         GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: join(scratch, 'gitconfig'),
+        GIT_CONFIG_GLOBAL: globalConfig,
+        GIT_ATTR_NOSYSTEM: '1',
         GIT_TERMINAL_PROMPT: '0',
         GIT_OPTIONAL_LOCKS: '0',
         npm_config_cache: join(scratch, 'npm-cache'),
