@@ -21,6 +21,7 @@ const usage = `Chordwork
   projects move <独立对话 ID> <项目 ID>
   projects rebind <项目 ID> <工作文件夹绝对路径> [--confirm 预览确认码]
   projects discuss <项目 ID> <工作流名称> [--model 连接ID]
+  services login <openai|google-ai-ultra>
   services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test <服务 ID> <模型 ID> --live   可能计费

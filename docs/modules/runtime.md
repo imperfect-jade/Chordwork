@@ -6,7 +6,7 @@
 
 ### M0 实现进度
 
-已固定 Pi Coding Agent SDK 1.10.0。运行 `npm run typecheck` 后执行 `node --test tests/pi.test.mjs` 可单独复现。测试使用真实 SDK 和回环 HTTP 服务，模拟 Chat Completions 的流式响应，仅验证这一条协议路径。未连接用户账号或外部厂商。
+已固定 Pi Coding Agent SDK 1.10.0。运行 `npm run typecheck` 后执行 `node --test tests/pi.test.mjs` 可单独复现。测试使用真实 SDK 和回环 HTTP 服务，模拟 Chat Completions 的流式响应，另外通过 tests/services.test.mjs 模拟 Responses、Anthropic Messages、Gemini 流式接口和两种订阅账户回调。未连接用户账号或外部厂商。
 
 - `createPiRuntime` 显式接收端点、模型、API 密钥、上下文窗口与最大输出。每次 `open` 新建内存配置、模型运行时和会话。普通项目在文件授权有效时向模型提供经校验的真实工作目录。SQLite 保存 Pi 生成的摘要和已完成的文本轮次。[Pi 本地资源](plugin-center.md)按约定目录自动发现。仅用户选中的 Skill 正文进入本轮请求。项目指令和第三方扩展不自动执行。
 - `run` 输出文本增量、压缩状态和已报告的用量。活跃时可用 `followUp` 排队，`cancel` 中止当前回合，`close` 释放会话。错误经归类后返回。测试覆盖连续对话、并发隔离、取消和重新创建会话，属于 T26、T96 的内置部分。

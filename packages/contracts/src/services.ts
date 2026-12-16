@@ -54,10 +54,12 @@ export const reportSchema = z.object({
   usage: z.boolean(),
   detail: z.string(),
 });
+export const accountProvider = z.enum(['openai', 'google-ai-ultra']);
 export const serviceSchema = profileRef.extend({
   ...fields,
   enabled: z.boolean(),
-  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy']),
+  accountProvider: accountProvider.optional(),
+  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy', 'oauth']),
   checks: z.array(reportSchema),
 });
 export const serviceViewSchema = serviceSchema.extend({ hasKey: z.boolean() });
@@ -85,3 +87,9 @@ export const hostSchema = z.object({
   ),
 });
 export type HostInfo = z.infer<typeof hostSchema>;
+
+export type AccountProvider = z.infer<typeof accountProvider>;
+export const loginSchema = z.strictObject({ provider: accountProvider });
+export const loginTicket = z.strictObject({ id: z.uuid(), url: z.url({ protocol: /^https$/ }) });
+export const loginQuery = z.strictObject({ id: z.uuid(), cancel: z.boolean() });
+export const loginResult = z.enum(['pending', 'connected', 'cancelled']);

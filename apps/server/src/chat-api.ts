@@ -40,6 +40,8 @@ import {
   gitPreviewRequest,
   gitRequestSchema,
   gitResultSchema,
+  loginQuery,
+  loginSchema,
   pairingSchema,
   permissionChangeSchema,
   profileRef,
@@ -472,6 +474,13 @@ export class ChatApi {
         return reply(res, { ...(await this.host), folderPicker: this.picker.available });
       }
       if (path === '/v1/pairing-code' && cli) return reply(res, { code: this.issueCode() });
+      if (path === '/v1/services/login')
+        return reply(res, await this.services.login(parse(loginSchema, data).provider));
+      if (path === '/v1/services/login/status') {
+        const result = this.services.poll(parse(loginQuery, data));
+        if (result === 'connected') this.broadcast({ type: 'models' });
+        return reply(res, result);
+      }
       if (path === '/v1/services/catalog')
         return reply(res, await this.services.catalog(parse(catalogSchema, data)));
       if (path === '/v1/services/discover')
@@ -566,6 +575,7 @@ export class ChatApi {
 
   async close() {
     this.folderSelection?.abort();
+    this.services.close();
     await this.engine.close();
     for (const stream of this.streams) stream.end();
     this.store.close();

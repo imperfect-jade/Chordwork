@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Accounts } from './Accounts.js';
 import {
   billing,
   type Preset,
@@ -51,11 +52,13 @@ function state(s: ServiceView) {
 }
 
 function Resources({
+  children,
   host,
   accounts,
   refresh,
   busy,
 }: {
+  children: React.ReactNode;
   host: HostInfo;
   accounts: boolean;
   refresh: () => void;
@@ -71,6 +74,7 @@ function Resources({
   };
   return (
     <section className="resources">
+      {children}
       <div className="row">
         <div>
           <h2>{host.host}</h2>
@@ -86,7 +90,7 @@ function Resources({
       </div>
       <p>
         {accounts
-          ? '账户仅供对应工具使用。登录状态无法证明订阅有效，套餐和剩余额度未知。'
+          ? '以下账户仅供对应工具使用。登录状态无法证明订阅有效，套餐和剩余额度未知。'
           : '刷新仅执行已检测工具的版本和受支持的登录状态命令。外部工具暂未接入任务执行。'}
       </p>
       {host.harnesses
@@ -175,7 +179,7 @@ function Details({
       <div className="facts">
         <span>
           <small>计费来源</small>
-          {billing[s.billing]}
+          {s.source === 'oauth' ? '订阅账户' : billing[s.billing]}
         </span>
         <span>
           <small>凭据来源</small>
@@ -183,7 +187,11 @@ function Details({
         </span>
         <span>
           <small>接口协议</small>
-          {protocols[s.protocol ?? 'chat-completions']}
+          {s.source === 'oauth'
+            ? s.accountProvider === 'openai'
+              ? 'OpenAI Responses'
+              : 'Google Interactions'
+            : protocols[s.protocol ?? 'chat-completions']}
         </span>
       </div>
       {editable && (
@@ -562,7 +570,11 @@ export default function Services({
                         {s.label}
                         <small>
                           {s.models.length} 个模型 ·{' '}
-                          {s.enabled && s.hasKey ? billing[s.billing] : state(s)}
+                          {s.enabled && s.hasKey
+                            ? s.source === 'oauth'
+                              ? '订阅账户'
+                              : billing[s.billing]
+                            : state(s)}
                         </small>
                       </span>
                     </button>
@@ -607,7 +619,9 @@ export default function Services({
                 accounts={page === 'accounts'}
                 refresh={() => void reload(true)}
                 busy={busy}
-              />
+              >
+                {page === 'accounts' && <Accounts client={client} list={list} update={setList} />}
+              </Resources>
             )
           )}
         </>

@@ -57,6 +57,7 @@ export const protocols = {
 };
 export const billing = { metered: '按量 API', plan: '专用套餐 Key', local: '本地服务' };
 export const sources = {
+  oauth: '订阅登录',
   session: '仅本次启动',
   keyring: '系统凭据库',
   demo: '本机演示',
@@ -252,7 +253,7 @@ export function ServiceForm({
           </label>
         </div>
         <label>
-          接口根地址 · Chat Completions
+          接口根地址 · {protocols[protocol]}
           <input
             required
             name="url"
@@ -262,7 +263,7 @@ export function ServiceForm({
             onChange={(e) => changeAddress(e.target.value)}
           />
         </label>
-        <small>请求会追加 /chat/completions。请核对服务商、地域和地址。</small>
+        <small>请核对服务商、地域和地址。</small>
         <label>
           API 密钥
           <input

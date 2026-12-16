@@ -252,7 +252,7 @@ test('T91 only explicit inspection runs fixed commands and reports no private lo
 });
 
 for (const protocol of ['responses', 'anthropic', 'gemini']) {
-  test('Pi native streaming and catalog ' + protocol, async (t) => {
+  test(`Pi native streaming and catalog ${protocol}`, async (t) => {
     const seen = [];
     const output = {
       type: 'message',
@@ -309,10 +309,7 @@ for (const protocol of ['responses', 'anthropic', 'gemini']) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const event of events[protocol])
         res.write(
-          (event.type ? 'event: ' + event.type + '\n' : '') +
-            'data: ' +
-            JSON.stringify(event) +
-            '\n\n',
+          `${event.type ? `event: ${event.type}\n` : ''}data: ${JSON.stringify(event)}\n\n`,
         );
       res.end();
     });
@@ -325,7 +322,7 @@ for (const protocol of ['responses', 'anthropic', 'gemini']) {
       await app.close();
     });
     const { client } = app;
-    const data = { ...profile('http://127.0.0.1:' + server.address().port), protocol };
+    const data = { ...profile(`http://127.0.0.1:${server.address().port}`), protocol };
     const [s] = await client.saveService(data);
     assert.equal(s.protocol, protocol);
     await assert.rejects(
@@ -340,7 +337,7 @@ for (const protocol of ['responses', 'anthropic', 'gemini']) {
     assert.deepEqual(await client.discover(ref(s)), ['alpha']);
     const report = await client.testService({ ...ref(s), model: 'alpha', confirm: true });
     const auth = [
-      protocol === 'responses' ? 'Bearer ' + data.apiKey : undefined,
+      protocol === 'responses' ? `Bearer ${data.apiKey}` : undefined,
       protocol === 'anthropic' ? data.apiKey : undefined,
       protocol === 'gemini' ? data.apiKey : undefined,
     ];
@@ -358,3 +355,124 @@ for (const protocol of ['responses', 'anthropic', 'gemini']) {
     assert.equal(report.ok, true, report.detail);
   });
 }
+
+test('Pi OAuth isolates login, refreshes before use and removes the session on logout', async (t) => {
+  const app = await serve();
+  t.after(() => app.close());
+  const { client } = app;
+  await assert.rejects(client.login('anthropic'), { status: 400 });
+  const google = await client.login('google-ai-ultra');
+  assert.equal(new URL(google.url).origin, 'https://accounts.google.com');
+  await assert.rejects(client.login('openai'), { status: 409 });
+  assert.equal(await client.loginStatus(google.id, true), 'cancelled');
+  assert.deepEqual(await client.services(), []);
+  const realFetch = globalThis.fetch;
+  let tokens = 0;
+  const started = Promise.withResolvers();
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input.url ?? input);
+    if (url.hostname === '127.0.0.1') return realFetch(input, init);
+    if (url.href === 'https://auth.openai.com/api/accounts/oauth/token') {
+      tokens++;
+      return Response.json({
+        id_token: 'test-id',
+        scope: 'chatgpt.tokens.use.direct',
+        access_token: `test-access-${tokens}`,
+        refresh_token: 'test-refresh',
+        expires_in: tokens === 1 ? 60 : 7200,
+      });
+    }
+    requests.push([url.href, new Headers(init.headers).get('authorization')]);
+    if (requests.length === 2) {
+      started.resolve(init.signal);
+      return new Promise((_, reject) =>
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }),
+      );
+    }
+    return new Response('denied', { status: 403 });
+  });
+  const ticket = await client.login('openai');
+  const login = new URL(ticket.url);
+  assert.equal(login.origin, 'https://auth.openai.com');
+  const callback = new URL(login.searchParams.get('redirect_uri'));
+  callback.search = new URLSearchParams({
+    state: login.searchParams.get('state'),
+    client_id: 'test-app',
+    code: 'test-code',
+  });
+  assert.equal((await fetch(callback)).status, 200);
+  let status;
+  for (let i = 0; i < 40; i++) {
+    status = await client.loginStatus(ticket.id);
+    if (status !== 'pending') break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(status, 'connected');
+  const [s] = await client.services();
+  assert.equal(s.source, 'oauth');
+  assert.doesNotMatch(JSON.stringify(s), /test-access|test-refresh/);
+  await assert.rejects(client.saveService({ ...profile(s.baseUrl), previous: ref(s) }), {
+    status: 403,
+  });
+  await assert.rejects(client.discover(ref(s)), { status: 409 });
+  const check = { ...ref(s), model: s.models[0], confirm: true };
+  const result = await client.testService(check);
+  assert.equal(result.ok, false);
+  assert.deepEqual(requests, [['https://api.openai.com/v1/responses', 'Bearer test-access-2']]);
+  const interrupted = assert.rejects(client.testService(check), { status: 404 });
+  const signal = await Promise.race([started.promise, interrupted]);
+  assert.equal(signal.aborted, false);
+  assert.deepEqual(await client.serviceAction({ ...ref(s), action: 'remove' }), []);
+  assert.equal(signal.aborted, true);
+  await interrupted;
+  await assert.rejects(client.testService(check), { status: 404 });
+});
+
+test('Google Ultra uses Pi Interactions with the subscription header', async (t) => {
+  const app = await serve();
+  t.after(() => app.close());
+  const { client } = app;
+  const ticket = await client.login('google-ai-ultra');
+  const params = new URL(ticket.url).searchParams;
+  const callback = new URL(params.get('redirect_uri'));
+  callback.search = new URLSearchParams({ state: params.get('state'), code: 'test-code' });
+  const claims = Buffer.from(
+    JSON.stringify({
+      nonce: params.get('nonce'),
+      aud: params.get('client_id'),
+      exp: Date.now() / 1000 + 600,
+      iss: 'accounts.google.com',
+    }),
+  ).toString('base64url');
+  const real = globalThis.fetch;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input.url ?? input);
+    if (url.hostname === '127.0.0.1') return real(input, init);
+    if (url.href === 'https://oauth2.googleapis.com/token')
+      return Response.json({
+        scope: 'https://www.googleapis.com/auth/generative-language.peruserquota',
+        access_token: 'ultra-test',
+        refresh_token: 'refresh',
+        id_token: `x.${claims}.y`,
+        expires_in: 7200,
+      });
+    requests.push([url.href, new Headers(init.headers).get('authorization')]);
+    return new Response('denied', { status: 403 });
+  });
+  assert.equal((await fetch(callback)).status, 200);
+  for (let i = 0; i < 40; i++) {
+    if ((await client.loginStatus(ticket.id)) === 'connected') break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const [s] = await client.services();
+  const result = await client.testService({ ...ref(s), model: s.models[0], confirm: true });
+  assert.equal(result.ok, false);
+  assert.deepEqual(requests, [
+    [
+      'https://generativelanguage.googleapis.com/v1beta/interactions:createPerUserQuota',
+      'Bearer ultra-test',
+    ],
+  ]);
+});

@@ -6,12 +6,15 @@ import {
 } from '@earendil-works/pi-ai';
 import { streamSimple as anthropic } from '@earendil-works/pi-ai/api/anthropic-messages';
 import { streamSimple as gemini } from '@earendil-works/pi-ai/api/google-generative-ai';
+import { streamSimple as interactions } from '@earendil-works/pi-ai/api/google-interactions';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { endpoints, type PiAccount } from './account.js';
 import type { PiTrace } from './trace.js';
 export interface PiConnection {
-  protocol?: import('@chordwork/contracts').SaveService['protocol'];
+  account?: PiAccount;
+  protocol?: 'chat-completions' | 'responses' | 'anthropic' | 'gemini' | undefined;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -101,10 +104,18 @@ export async function connect(
   reportCache?: (usage: { input: number; read: number }) => void,
 ) {
   const { baseUrl, model: id, contextWindow, maxTokens, apiKey } = config;
-  const protocol = config.protocol ?? 'chat-completions';
+  const { account } = config;
+  if (account && (baseUrl !== endpoints[account.provider] || !account.models.includes(id)))
+    throw new Error('Invalid account endpoint');
+  const protocol = account
+    ? account.provider === 'openai'
+      ? 'responses'
+      : 'interactions'
+    : (config.protocol ?? 'chat-completions');
   const [api, path] = (
     {
       'chat-completions': ['openai-completions', '/chat/completions'],
+      interactions: ['google-interactions', '/interactions:createPerUserQuota'],
       responses: ['openai-responses', '/responses'],
       anthropic: ['anthropic-messages', '/v1/messages?beta=true'],
       gemini: ['google-generative-ai', `/models/${id}:streamGenerateContent?alt=sse`],
@@ -128,22 +139,26 @@ export async function connect(
       }
       request.signal.throwIfAborted();
       if (!grant()) throw new Error('No request grant');
+      const authorization = account ? await account.authorize() : undefined;
       const response = await fetch(request, {
+        signal: account ? AbortSignal.any([request.signal, account.signal]) : request.signal,
         redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          ...(protocol === 'anthropic'
-            ? {
-                'x-api-key': apiKey,
-                'anthropic-version': '2023-06-01',
-                ...(request.headers.has('anthropic-beta')
-                  ? { 'anthropic-beta': request.headers.get('anthropic-beta') ?? '' }
-                  : {}),
-              }
-            : protocol === 'gemini'
-              ? { 'x-goog-api-key': apiKey }
-              : { Authorization: `Bearer ${apiKey}` }),
+          ...(authorization
+            ? { Authorization: authorization }
+            : protocol === 'anthropic'
+              ? {
+                  'x-api-key': apiKey,
+                  'anthropic-version': '2023-06-01',
+                  ...(request.headers.has('anthropic-beta')
+                    ? { 'anthropic-beta': request.headers.get('anthropic-beta') ?? '' }
+                    : {}),
+                }
+              : protocol === 'gemini'
+                ? { 'x-goog-api-key': apiKey }
+                : { Authorization: `Bearer ${apiKey}` }),
         },
       });
       config.onResponseStatus?.(response.status);
@@ -172,6 +187,7 @@ export async function connect(
       let cacheReported: boolean | undefined;
       const opts: SimpleStreamOptions = {
         ...options,
+        ...(api === 'google-interactions' ? { headers: { Authorization: 'Bearer managed' } } : {}),
         apiKey,
         fetch: send(() => {
           const allowed = turn?.reserve() ?? false;
@@ -201,26 +217,28 @@ export async function connect(
       };
       const { compat: _compat, ...base } = model;
       const stream =
-        api === 'openai-responses'
-          ? responses({ ...base, api }, context, opts)
-          : api === 'anthropic-messages'
-            ? anthropic({ ...base, api }, context, opts)
-            : api === 'google-generative-ai'
-              ? gemini({ ...base, api }, context, opts)
-              : streamSimple(
-                  {
-                    ...model,
-                    api: 'openai-completions',
-                    compat: {
-                      supportsStore: false,
-                      ...(config.tokenField && config.tokenField !== 'auto'
-                        ? { maxTokensField: config.tokenField }
-                        : {}),
+        api === 'google-interactions'
+          ? interactions({ ...base, api }, context, opts)
+          : api === 'openai-responses'
+            ? responses({ ...base, api }, context, opts)
+            : api === 'anthropic-messages'
+              ? anthropic({ ...base, api }, context, opts)
+              : api === 'google-generative-ai'
+                ? gemini({ ...base, api }, context, opts)
+                : streamSimple(
+                    {
+                      ...model,
+                      api: 'openai-completions',
+                      compat: {
+                        supportsStore: false,
+                        ...(config.tokenField && config.tokenField !== 'auto'
+                          ? { maxTokensField: config.tokenField }
+                          : {}),
+                      },
                     },
-                  },
-                  context,
-                  opts,
-                );
+                    context,
+                    opts,
+                  );
       void stream.result().then((message) => {
         const { usage } = message;
         if (row) trace?.finish(row, message, cacheReported);

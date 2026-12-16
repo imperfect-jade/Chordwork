@@ -1,5 +1,6 @@
 export { inspectHost } from './harnesses/inspect.js';
 export { recordedPatch } from './patch.js';
+export { loginAccount, type PiAccount } from './pi/account.js';
 export { reviewCommand } from './pi/approval.js';
 export { discoverPiResources, previewMcp, resolvePiSkill } from './pi/discovery.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';

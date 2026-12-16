@@ -4,14 +4,15 @@
 
 交互输入 `/services` 或执行 `npm run cli -- services` 查看 API 服务、本机 Harness 和账户状态。加 `--refresh` 明确运行本机版本及受支持的登录检查。下列示例省略 `npm run cli --`。脚本输出可在末尾追加 `--json`。
 
-| 命令                                                | 行为                                                                                                                                     |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `services add --stdin`                              | 从管道读 JSON，必填 label、baseUrl、models（模型 ID 数组）与 apiKey。remember 默认 false。请从安全的密钥来源构造输入，不在命令行粘贴密钥 |
-| `services edit 服务ID --stdin`                      | 用完整配置更新服务，同地址可省略 apiKey。与新增相同，未传的可选项使用默认值                                                              |
-| `services enable 服务ID`、`services disable 服务ID` | 启用或停用指定服务                                                                                                                       |
-| `services discover 服务ID`                          | 请求模型清单，不自动导入                                                                                                                 |
-| `services test 服务ID 模型ID --live`                | 明确同意一次可能计费的文本调用。未通过返回非零退出码                                                                                     |
-| `services remove 服务ID --yes`                      | 删除服务和保存的对应凭据，保留历史记录                                                                                                   |
+| 命令                                                        | 行为                                                                                                                                                                                                           |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services login openai` 或 `services login google-ai-ultra` | 在运行服务的本机打开授权链接。凭据仅本次启动有效，通过 services remove 服务ID --yes 退出                                                                                                                       |
+| `services add --stdin`                                      | 从管道读 JSON，必填 label、baseUrl、models（模型 ID 数组）与 apiKey。protocol 可选 chat-completions（默认）、responses、anthropic、gemini。remember 默认 false。请从安全的密钥来源构造输入，不在命令行粘贴密钥 |
+| `services edit 服务ID --stdin`                              | 用完整配置更新服务，协议和地址都未变时可省略 apiKey。与新增相同，未传的可选项使用默认值                                                                                                                        |
+| `services enable 服务ID`、`services disable 服务ID`         | 启用或停用指定服务                                                                                                                                                                                             |
+| `services discover 服务ID`                                  | 请求模型清单，不自动导入                                                                                                                                                                                       |
+| `services test 服务ID 模型ID --live`                        | 明确同意一次可能计费的文本调用。未通过返回非零退出码                                                                                                                                                           |
+| `services remove 服务ID --yes`                              | 删除服务和保存的对应凭据，保留历史记录                                                                                                                                                                         |
 
 服务 ID 用于管理。发送消息时使用 `models` 输出的模型连接 ID。
 

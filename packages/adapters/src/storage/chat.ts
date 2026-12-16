@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
@@ -322,6 +323,14 @@ export class ChatStore implements ConversationStore, ProjectStore {
         else write.run(turn.id, edit.path, edit.before, edit.after);
       }
     });
+  }
+
+  deviceId() {
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1),device TEXT NOT NULL)',
+    );
+    this.db.prepare('INSERT OR IGNORE INTO installation VALUES(1,?)').run(randomUUID());
+    return String(this.db.prepare('SELECT device FROM installation WHERE id=1').get()?.device);
   }
 
   loadServices(): unknown[] {

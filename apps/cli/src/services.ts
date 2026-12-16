@@ -17,7 +17,7 @@ function showServices(list: ServiceView[]) {
     const state = !s.enabled ? '已停用' : s.hasKey ? '已配置' : '缺少密钥';
     console.log(
       clean(
-        `  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.billing} · ${s.protocol ?? 'chat-completions'} · ${s.baseUrl}`,
+        `  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.source === 'oauth' ? '订阅登录' : `${s.billing} · ${s.protocol ?? 'chat-completions'}`} · ${s.baseUrl}`,
       ),
     );
     for (const model of s.models) {
@@ -82,6 +82,33 @@ export async function manage(client: ChatClient, args: string[], json: boolean) 
     return showResources(client, !!action, json);
   const display = (services: ServiceView[]) =>
     json ? console.log(JSON.stringify(services)) : showServices(services);
+  if (action === 'login' && (id === 'openai' || id === 'google-ai-ultra') && args.length === 2) {
+    if (id === 'google-ai-ultra')
+      console.error(
+        'Google 可能记录并人工审阅提示词与回复，请勿发送敏感数据。https://ai.google.dev/gemini-api/terms#unpaid-services',
+      );
+    const ticket = await client.login(id);
+    console.error(
+      `请在运行服务的本机浏览器打开链接，三分钟内完成授权。仅本次启动有效。\n${ticket.url}`,
+    );
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    process.once('SIGINT', cancel);
+    try {
+      while (!cancelled) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (cancelled) break;
+        if ((await client.loginStatus(ticket.id)) === 'connected')
+          return display(await client.services());
+      }
+    } finally {
+      process.off('SIGINT', cancel);
+      if (cancelled) await client.loginStatus(ticket.id, true).catch(() => {});
+    }
+    return;
+  }
   if (action === 'add' && id === '--stdin' && args.length === 2)
     return display(await client.saveService(await readProfile()));
   const s = (await client.services()).find((s) => s.id === id);

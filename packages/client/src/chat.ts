@@ -1,4 +1,5 @@
 import {
+  type AccountProvider,
   type ApprovalChange,
   type ChatEvent,
   type CommandDecision,
@@ -29,6 +30,8 @@ import {
   hostSchema,
   indexSchema,
   listingSchema,
+  loginResult,
+  loginTicket,
   mcpPreviewSchema,
   modelSchema,
   type PermissionChange,
@@ -208,6 +211,14 @@ export class ChatClient {
     );
   }
 
+  async login(provider: AccountProvider) {
+    return loginTicket.parse(await (await this.request('services/login', { provider })).json());
+  }
+  async loginStatus(id: string, cancel = false) {
+    return loginResult.parse(
+      await (await this.request('services/login/status', { id, cancel })).json(),
+    );
+  }
   async services() {
     return servicesSchema.parse(await (await this.request('services')).json());
   }

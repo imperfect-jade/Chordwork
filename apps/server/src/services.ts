@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   type ChatStore,
   createPiRuntime,
+  loginAccount,
+  type PiAccount,
   type PiConnection,
   systemCredentials,
 } from '@chordwork/adapters';
 import {
+  type AccountProvider,
   type ConnectionInput,
   type ModelInfo,
   type SaveService,
@@ -54,7 +57,7 @@ function modelInfo(s: ServiceRecord, name: string): ModelInfo {
   const identity =
     s.source === 'demo'
       ? 'chordwork:local-demo'
-      : editable(s)
+      : editable(s) || s.source === 'oauth'
         ? JSON.stringify([s.id, ...protocolKey(s), s.baseUrl, name])
         : JSON.stringify([s.baseUrl, name]);
   return {
@@ -79,6 +82,102 @@ function connection(s: ServiceRecord, model: string, key: string): PiConnection 
 }
 
 export class Services {
+  private accounts = new Map<string, { account: PiAccount; stop: AbortController }>();
+  private pending?:
+    | {
+        id: string;
+        stop: AbortController;
+        timer: NodeJS.Timeout;
+        account?: PiAccount;
+        failed?: boolean;
+      }
+    | undefined;
+
+  async login(provider: AccountProvider) {
+    if (this.pending) throw new ChatError(409, '已有登录正在进行，请取消或等待超时');
+    if ([...this.accounts.values()].some((a) => a.account.provider === provider))
+      throw new ChatError(409, '请先退出该账户');
+    const id = randomUUID();
+    const stop = new AbortController();
+    const attempt: NonNullable<Services['pending']> = {
+      id,
+      stop,
+      timer: setTimeout(() => this.cancel(), 180000),
+    };
+    this.pending = attempt;
+    const ticket = new Promise<{ id: string; url: string }>((resolve, reject) => {
+      stop.signal.addEventListener('abort', () => reject(new ChatError(409, '登录已取消或超时')), {
+        once: true,
+      });
+      void loginAccount(
+        provider,
+        () => this.store.deviceId(),
+        stop.signal,
+        (url) => resolve({ id, url }),
+      ).then(
+        (account) => {
+          attempt.account = account;
+        },
+        () => {
+          attempt.failed = true;
+          reject(new ChatError(502, '无法启动登录，请检查本机回调端口是否被占用'));
+        },
+      );
+    });
+    try {
+      return await ticket;
+    } catch (e) {
+      if (this.pending === attempt) this.cancel();
+      throw e;
+    }
+  }
+
+  private cancel() {
+    const attempt = this.pending;
+    if (!attempt) return;
+    this.pending = undefined;
+    clearTimeout(attempt.timer);
+    attempt.stop.abort();
+  }
+  poll({ id, cancel }: { id: string; cancel: boolean }) {
+    const attempt = this.pending;
+    if (!attempt || attempt.id !== id) throw new ChatError(404, '登录已结束或超时');
+    if (cancel) {
+      this.cancel();
+      return 'cancelled';
+    }
+    if (attempt.failed) {
+      this.cancel();
+      throw new ChatError(502, '授权未完成，请核对账户资格与网络后重新登录');
+    }
+    const { account, stop } = attempt;
+    if (!account) return 'pending';
+    clearTimeout(attempt.timer);
+    this.pending = undefined;
+    this.accounts.set(id, { account, stop });
+    this.records.set(id, {
+      id,
+      label: account.provider === 'openai' ? 'ChatGPT' : 'Google AI Ultra',
+      revision: 1,
+      source: 'oauth',
+      accountProvider: account.provider,
+      billing: 'plan',
+      baseUrl: account.baseUrl,
+      models: account.models,
+      enabled: true,
+      checks: [],
+      contextWindow: 32768,
+      maxTokens: 4096,
+      tokenField: 'auto',
+    });
+    return 'connected';
+  }
+  close() {
+    this.cancel();
+    for (const { stop } of this.accounts.values()) stop.abort();
+    this.accounts.clear();
+  }
+
   private records = new Map<string, ServiceRecord>();
   private keys = new Map<string, string>();
   private testing = new Set<string>();
@@ -106,7 +205,11 @@ export class Services {
   attach(input: ConnectionInput, source: 'legacy' | 'environment' | 'demo') {
     const baseUrl = normalize(input.baseUrl);
     const existing = [...this.records.values()].find(
-      (s) => !editable(s) && s.baseUrl === baseUrl && s.models.includes(input.model),
+      (s) =>
+        s.source !== 'oauth' &&
+        !editable(s) &&
+        s.baseUrl === baseUrl &&
+        s.models.includes(input.model),
     );
     if (existing && source !== existing.source) throw new ChatError(409, '启动连接不能被覆盖');
     const s: ServiceRecord = {
@@ -129,7 +232,10 @@ export class Services {
   }
 
   list(): ServiceView[] {
-    return [...this.records.values()].map((s) => ({ ...s, hasKey: this.keys.has(s.id) }));
+    return [...this.records.values()].map((s) => ({
+      ...s,
+      hasKey: this.keys.has(s.id) || this.accounts.has(s.id),
+    }));
   }
 
   available() {
@@ -143,6 +249,12 @@ export class Services {
     if (!info?.service) return;
     const service = this.records.get(info.service);
     const secret = this.keys.get(info.service);
+    const session = this.accounts.get(info.service);
+    if (service && session)
+      return {
+        info,
+        config: { ...connection(service, info.name, 'managed'), account: session.account },
+      };
     if (service && secret) return { info, config: connection(service, info.name, secret) };
   }
 
@@ -227,6 +339,12 @@ export class Services {
 
   action(input: ServiceAction) {
     const old = this.current(input);
+    if (old.source === 'oauth' && input.action === 'remove') {
+      this.accounts.get(old.id)?.stop.abort();
+      this.accounts.delete(old.id);
+      this.records.delete(old.id);
+      return this.list();
+    }
     if (!editable(old)) throw new ChatError(403, '此连接由启动环境管理');
     return this.commit(
       old,
@@ -250,14 +368,14 @@ export class Services {
 
   async check(input: ServiceCheck) {
     const s = this.current(input);
-    const secret = this.keys.get(s.id);
-    if (!s.enabled || !secret || !s.models.includes(input.model) || input.confirm !== true)
+    const config = this.resolve(modelInfo(s, input.model).key)?.config;
+    if (!config || !s.models.includes(input.model) || input.confirm !== true)
       throw new ChatError(409, '请先启用服务并配置对应模型和密钥');
     const key = modelInfo(s, input.model).key;
     if (this.testing.has(key)) throw new ChatError(409, '该模型正在测试');
     this.testing.add(key);
     try {
-      const report = await testConnection(connection(s, input.model, secret));
+      const report = await testConnection(config);
       const latest = this.current(input);
       const updated = {
         ...latest,

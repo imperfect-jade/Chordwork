@@ -4,6 +4,20 @@
 
 首版在同一个界面管理订阅账户、API 和本机 Harness。各节点配置独立，使用原生登录或服务商提供的兼容端点。本地协议转换服务留到后续。以下列出已实现的范围和后续设计。
 
+## Chordwork 独立订阅登录
+
+在「设置 → 订阅账户」点击登录，在本机浏览器打开官方授权页。三分钟内完成授权并保持设置页打开。Web 和 CLI 共用本地服务的登录状态。Pi 1.10.0 负责 PKCE、回环回调、凭据交换与刷新。只允许一个待完成的登录，每个提供方同时保留一个账户。当前只使用本机回调，不收集粘贴的令牌。
+
+| 账户 | Pi 接入与限制 |
+| --- | --- |
+| ChatGPT | openai 的 Responses 路径。Pi 要求稳定的设备 UUID，首次登录在应用数据库生成。回调占用本机 1455 端口。此方式不使用 Codex CLI 的凭据 |
+| Google AI Ultra | google-ai-ultra 的 Interactions 订阅端点。Google 可能记录并审阅提示词和回复，见[未付费服务条款](https://ai.google.dev/gemini-api/terms#unpaid-services) |
+| Claude | 使用 Anthropic Messages API 密钥。禁止转用 Claude Code 订阅凭据，见[官方使用说明](https://code.claude.com/docs/en/legal-and-compliance) |
+
+登录后在对话选择器中手动选择模型。模型来自 Pi 内置目录，不能证明实际套餐、可用范围和剩余额度。服务端只在内存中持有独立凭据，模型请求仍校验端点、权限与预算。退出中止连接，重启或重新登录不会将旧会话交给新的账户。退出仅清除本机授权，服务商侧撤销需在账户设置中处理。关闭此能力时，API 连接、权限和历史保持独立。
+
+已配对客户端通过 POST /v1/services/login 传入 provider，获得短期 id 与授权 URL。POST /v1/services/login/status 传入 id 和 cancel 轮询、确认接入或取消。退出使用现有 /v1/services/actions 的 remove。服务清单只显示连接信息，不能编辑订阅目标地址。外部 Harness 的状态查询独立运行。
+
 ## 已实现的 API 服务管理
 
 每个服务可以填写多个模型 ID。服务、协议、接口地址和模型 ID 共同决定对话绑定。同一个模型可以分别配置在个人与团队账户下。变更协议或接口地址必须重新填写密钥。移除服务、模型或更换地址后，历史仍可阅读，不能自动转移给其他连接。停用只阻止后续请求，进行中的请求继续使用原配置。配置版本冲突返回 409。
