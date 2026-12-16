@@ -25,6 +25,7 @@ import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { windowsToolchain } from '../packages/adapters/dist/sandbox/toolchain.js';
+import { initGit } from './support/git.mjs';
 import { modelServer } from './support/model.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -163,6 +164,87 @@ npm test && npm run build`
     else process.env.CHORDWORK_FIXTURE_MARKER = previous;
   }
 }
+
+for (const bash of [true, false]) {
+  for (const existing of [true, false]) {
+    test(`T277 MXC ${bash ? 'Bash' : 'PowerShell'} protects ${existing ? 'existing' : 'absent'} root Git metadata`, {
+      skip: !live,
+      timeout: 30000,
+    }, async (t) => {
+      const { root, project, files } = fixture();
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const gitDir = join(project, '.git');
+      if (existing) {
+        const git = initGit(project);
+        assert.equal(git('branch', '--show-current').trim(), 'main');
+        const snapshot = files.outputSnapshot('');
+        assert.equal(snapshot.directories.has('.git'), false);
+        assert.equal(snapshot.entries.has('.git/HEAD'), false);
+      }
+      const head = join(gitDir, 'HEAD');
+      const before = existing ? readFileSync(head) : undefined;
+      writeFileSync(
+        join(project, 'check.cjs'),
+        `
+        const fs = require('node:fs');
+        fs.writeFileSync('ordinary.txt','tracked');
+        const attempt = fn => { try {fn(); console.log('allowed')} catch(e){console.log(e.code)} };
+        if (fs.existsSync('.git')) {
+          attempt(()=>fs.appendFileSync('.git/HEAD','fixture'));
+          attempt(()=>fs.writeFileSync('.git/fixture','fixture'));
+        } else attempt(()=>fs.mkdirSync('.git'));
+      `,
+      );
+      let output = '',
+        changes;
+      const chain = windowsToolchain(project, bash);
+      if (bash) assert.ok(chain.launcher);
+      const result = await prepareWindowsCommand(files, { command: 'node check.cjs' }, chain, {
+        writable: true,
+      }).run({
+        signal: AbortSignal.timeout(20000),
+        onData(text) {
+          output += text;
+        },
+        onChanges(batch) {
+          changes = batch;
+        },
+      });
+      assert.equal(result.exitCode, 0, output);
+      assert.equal(existsSync(gitDir), existing, output);
+      if (existing) {
+        assert.deepEqual(readFileSync(head), before, output);
+        assert.equal(existsSync(join(gitDir, 'fixture')), false, output);
+      }
+      assert.match(output, /EACCES|EPERM/);
+      assert.deepEqual(
+        changes.files.map((f) => f.path),
+        ['ordinary.txt'],
+      );
+    });
+  }
+}
+test('T278 MXC Bash provides rmdir for empty workspace directories', {
+  skip: !live,
+  timeout: 30000,
+}, async (t) => {
+  const { root, project, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(project, 'empty-fixture'));
+  const chain = windowsToolchain(project, true);
+  assert.ok(chain.launcher);
+  let output = '';
+  const result = await prepareWindowsCommand(files, { command: 'rmdir empty-fixture' }, chain, {
+    writable: true,
+  }).run({
+    signal: AbortSignal.timeout(20000),
+    onData(text) {
+      output += text;
+    },
+  });
+  assert.equal(result.exitCode, 0, output);
+  assert.equal(existsSync(join(project, 'empty-fixture')), false);
+});
 
 function fakeGit(root, layout = 'mingw64') {
   const cmd = join(root, 'cmd');

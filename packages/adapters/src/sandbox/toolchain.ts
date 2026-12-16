@@ -101,7 +101,7 @@ export function windowsToolchain(project: string, bash = false) {
           .filter(
             (name) =>
               /^msys-[\w+.-]+\.dll$/i.test(name) ||
-              /^(sh|env|cat|sed|grep|sort|head|tail|wc|tr|mkdir|rm|cp|mv|ls|pwd|dirname|basename|cygpath|mktemp|sleep|touch|find|xargs|cut|awk|chmod|diff|uniq|tee|printf)\.exe$/i.test(
+              /^(sh|env|cat|sed|grep|sort|head|tail|wc|tr|mkdir|rmdir|rm|cp|mv|ls|pwd|dirname|basename|cygpath|mktemp|sleep|touch|find|xargs|cut|awk|chmod|diff|uniq|tee|printf)\.exe$/i.test(
                 name,
               ),
           )
