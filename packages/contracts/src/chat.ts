@@ -153,6 +153,24 @@ export const taskChangeSchema = z.strictObject({
   reviewed: z.boolean(),
 });
 export type TaskChange = z.infer<typeof taskChangeSchema>;
+
+const source = z.object({ text: z.string(), turn: count });
+const managedTask = z.object({
+  id: count,
+  revision: count,
+  goal: source,
+  constraints: z.array(source),
+  acceptance: z.array(source),
+  state: z.enum(['active', 'paused', 'ended']),
+  steps: z.array(
+    z.object({
+      text: z.string(),
+      state: z.enum(['pending', 'running', 'blocked', 'unverified', 'cancelled', 'done']),
+      operation: z.string().optional(),
+    }),
+  ),
+});
+export type ManagedTask = z.infer<typeof managedTask>;
 export const chatSchema = z.object({
   id,
   projectId: id.optional(),
@@ -225,6 +243,7 @@ export const turnSchema = z.object({
       newBytes: count.optional(),
     })
     .optional(),
+  taskUpdates: z.array(managedTask).optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),

@@ -40,11 +40,13 @@ const readOnlyTools = [
   'diff',
   'file_history',
   'find',
+  'get_task',
   ...(windowsForegroundAvailable() ? ['git'] : []),
   'grep',
   'ls',
   ...(liveShell ? ['powershell'] : []),
   'read',
+  'update_task',
 ];
 
 async function setup(t) {

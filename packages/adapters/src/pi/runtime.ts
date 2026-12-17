@@ -20,6 +20,7 @@ import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
 import { fileHistoryContext, resources } from './resources.js';
+import { taskDefinitions } from './tasks.js';
 import { workspaceTools } from './tools.js';
 
 import { PiTrace } from './trace.js';
@@ -68,6 +69,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
+  if (options.workspace?.tasks)
+    customTools.push(...taskDefinitions(options.workspace.tasks, active));
   if (options.workspace?.frameReport) {
     const { frameReportTool } = await import('./frame-report.js');
     const tool = frameReportTool(options.workspace.frameReport, active);

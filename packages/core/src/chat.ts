@@ -22,6 +22,7 @@ import type {
   TraceSink,
 } from './runtime.js';
 import { RequestBudget, type RuntimeEvent } from './runtime.js';
+import { taskTools } from './tasks.js';
 import {
   type CommandOptions,
   type CommandRequest,
@@ -345,12 +346,34 @@ export class Conversations {
       );
       if (rules) workspace.projectRules = rules;
       const reviews = pendingReviews(chat, saved?.turns ?? []);
-      if (chat.task || reviews.length)
-        workspace.taskContext = JSON.stringify({
-          pinnedByUser: chat.task,
-          unverified: reviews.slice(-5),
-          earlierUnverified: Math.max(0, reviews.length - 5),
-        });
+      const tasks = taskTools(
+        chat,
+        turn,
+        saved?.turns ?? [],
+        () => {
+          if (
+            job.stopped ||
+            this.jobs.get(chatId) !== job ||
+            this.store.findProject(project.id)?.bindingVersion !== project.bindingVersion
+          )
+            throw Error('Task access expired');
+        },
+        () => this.store.save(chat, turn),
+      );
+      workspace.tasks = tasks.tools;
+      workspace.taskContext = () =>
+        tasks.context() || reviews.length
+          ? JSON.stringify({
+              task: tasks.context(),
+              legacyNotes: (tasks.context() && chat.task?.verified) || undefined,
+              ...(reviews.length
+                ? {
+                    unverified: reviews.slice(-5),
+                    earlierUnverified: Math.max(0, reviews.length - 5),
+                  }
+                : {}),
+            })
+          : undefined;
       if (input.frameReport) {
         const path = input.frameReport;
         const { text, version } = files.read(path);
@@ -894,7 +917,10 @@ export class Conversations {
       this.jobs.delete(chat.id);
       try {
         const context =
-          compacted && !job.stopped && (turn.status === 'completed' || compacted.through < sequence)
+          compacted &&
+          !turn.taskUpdates?.length &&
+          !job.stopped &&
+          (turn.status === 'completed' || compacted.through < sequence)
             ? {
                 ...compacted,
                 contextStart: chat.contextStart ?? 0,

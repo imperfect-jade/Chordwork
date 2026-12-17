@@ -430,5 +430,56 @@ test('pinned project tasks survive restart and reject stale edits without leakin
   await cli.setTask({ ...change, revision: 1, version: 3, task: null, reviewed: true });
   await complete(cli, { ...first, id: uuid(), version: 3, input: 'next' });
   assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
-  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unverified/);
+  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body.messages), /unverified/);
+});
+
+test('T297 T298 task revisions survive interruptions, temporary work and goal switches', async (t) => {
+  let change;
+  const { web, project, message, mock, restart } = await setup(t, () => {
+    if (!change) return { parts: ['ok'] };
+    const args = change;
+    change = undefined;
+    return { tool: 'update_task', args };
+  });
+  const dir = projectTemp('cw-managed-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const p = await web.createProject({
+    ...project(),
+    root: dir,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  const first = { ...message(), projectId: p.id, permission: 'read-only', maxRequests: 3 };
+  let version = 0,
+    client = web;
+  async function send(input, patch) {
+    change = patch;
+    return complete(client, { ...first, id: uuid(), version: version++, input });
+  }
+  await send('hello');
+  assert.equal(mock.requests.length, 1);
+  await send('build renderer, keep API', {
+    action: 'create',
+    revision: 0,
+    goal: 'build renderer',
+    constraints: ['keep API'],
+  });
+  assert.equal((await web.history(first.chatId)).chat.taskRevision, 1);
+  await send('fix README only');
+  await send('keep ABI', {
+    action: 'amend',
+    revision: 1,
+    constraints: ['keep ABI'],
+    replace: 'keep API',
+  });
+  await send('continue', { action: 'amend', revision: 2, goal: 'made up' });
+  await send('new project', { action: 'create', revision: 1, goal: 'new project' });
+  assert.equal((await web.history(first.chatId)).chat.taskRevision, 2);
+  await send('switch to audio', { action: 'create', revision: 2, goal: 'audio' });
+  client = (await restart()).cli;
+  await send('restore renderer', { action: 'restore', revision: 3, taskId: 1 });
+  const last = (await client.history(first.chatId)).turns.at(-1).taskUpdates.at(-1);
+  assert.equal(last.goal.text, 'build renderer');
+  assert.deepEqual(last.constraints, [{ text: 'keep ABI', turn: 4 }]);
+  assert.equal(last.id, 1);
 });
