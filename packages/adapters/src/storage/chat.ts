@@ -13,6 +13,7 @@ import type {
   Turn,
 } from '@chordwork/core';
 import { recordedLines } from '../patch.js';
+import { knowledge, knowledgeTables } from './knowledge.js';
 import { TraceStore } from './trace.js';
 
 // Each row holds one application record. Context summaries are private to the runtime.
@@ -26,6 +27,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     try {
       this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
         BEGIN EXCLUSIVE;
+        ${knowledgeTables}
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
@@ -132,6 +134,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     this.transaction(() => {
       this.updateProject(project);
       if (!reset) return;
+      this.db.prepare('DELETE FROM project_knowledge WHERE project=?').run(project.id);
       for (const chat of this.list()) {
         if (chat.projectId === project.id) {
           this.updateChat({
@@ -338,6 +341,9 @@ export class ChatStore implements ConversationStore, ProjectStore {
     return String(this.db.prepare('SELECT device FROM installation WHERE id=1').get()?.device);
   }
 
+  knowledge(...args: Parameters<NonNullable<ConversationStore['knowledge']>>) {
+    return knowledge(this.db, ...args);
+  }
   loadServices(): unknown[] {
     return this.db
       .prepare('SELECT data FROM model_services ORDER BY rowid')

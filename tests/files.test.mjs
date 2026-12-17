@@ -40,12 +40,15 @@ const readOnlyTools = [
   'diff',
   'file_history',
   'find',
+  'get_knowledge',
   'get_task',
   ...(windowsForegroundAvailable() ? ['git'] : []),
   'grep',
   'ls',
   ...(liveShell ? ['powershell'] : []),
   'read',
+  'search_knowledge',
+  'update_knowledge',
   'update_task',
 ];
 

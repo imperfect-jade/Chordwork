@@ -23,6 +23,7 @@ import {
 import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
+import { knowledgeDefinitions } from './knowledge.js';
 import { fileHistoryContext, resources } from './resources.js';
 import { taskDefinitions } from './tasks.js';
 import { workspaceTools } from './tools.js';
@@ -57,7 +58,11 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
           trace: turn.trace,
           manifest: turn.compacting ? undefined : turn.manifest,
           compacting: turn.compacting,
-          reserve: () => current === turn && turn.reserve(budget, compactionBudget),
+          reserve: () => {
+            if (options.workspace?.knowledge && !options.workspace.knowledge.valid())
+              turn.failure = 'dependency';
+            return current === turn && turn.reserve(budget, compactionBudget);
+          },
           usage: turn.usage.bind(turn),
         }
       );
@@ -74,6 +79,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
+  if (options.workspace?.knowledge)
+    customTools.push(...knowledgeDefinitions(options.workspace.knowledge, active));
   if (options.workspace?.tasks)
     customTools.push(...taskDefinitions(options.workspace.tasks, active));
   if (options.workspace?.frameReport) {
@@ -213,6 +220,9 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       output: config.maxTokens,
       rules: options.workspace?.projectRules?.version,
       scope: options.workspace?.scopedRules,
+      missing: () => {
+        if (current) current.failure = 'dependency';
+      },
       unsafe: () => {
         if (current) current.failure = 'rules';
       },
@@ -313,7 +323,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   });
 
   async function preparePrompt(input: string, turn: Turn) {
-    const required = options.workspace?.taskContext?.().required;
+    let required: string | undefined;
+    try {
+      required = options.workspace?.taskContext?.().required;
+    } catch {
+      turn.failure = 'dependency';
+      return;
+    }
     if (
       sequence !== undefined &&
       (config.autoOutput !== undefined || rules || required || options.skillBody) &&

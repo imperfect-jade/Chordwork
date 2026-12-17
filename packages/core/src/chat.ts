@@ -43,6 +43,12 @@ export interface SavedContext extends ContextCheckpoint {
 }
 
 export interface ConversationStore {
+  knowledge?(
+    p: ProjectRecord,
+    files: import('./workspace.js').ProjectSource,
+    turn: Turn,
+    check: () => void,
+  ): import('./workspace.js').KnowledgeTools;
   webEnabled(): boolean;
   hasWebGrant(chat: string, project: string, binding: number): boolean;
   grantWeb(chat: string, project: string, binding: number): void;
@@ -136,6 +142,7 @@ function selectContext(
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
   budget: '已达到本轮请求上限',
+  dependency: '所需项目知识缺失、已更新或来源不可用，请核对版本后继续',
   rules: '目录 AGENTS.md 安全检查未通过，未发送本次请求',
   'provider-context': '服务商拒绝了超出上下文限制的请求，请核对模型和端点的实际窗口。未自动重试。',
   'compression-budget': '当前请求额度不足以压缩历史并继续，请增加本轮请求额度或缩小输入。',
@@ -353,30 +360,37 @@ export class Conversations {
       );
       workspace.scopedRules = scope;
       if (rules) workspace.projectRules = rules;
+      const check = () => {
+        if (
+          job.stopped ||
+          this.jobs.get(chatId) !== job ||
+          this.store.findProject(project.id)?.bindingVersion !== project.bindingVersion
+        )
+          throw Error('Access expired');
+      };
+      const knowledge = this.store.knowledge?.(project, files, turn, check);
+      if (knowledge) workspace.knowledge = knowledge;
       const tasks = taskTools(
         chat,
         turn,
         saved?.turns ?? [],
-        () => {
-          if (
-            job.stopped ||
-            this.jobs.get(chatId) !== job ||
-            this.store.findProject(project.id)?.bindingVersion !== project.bindingVersion
-          )
-            throw Error('Task access expired');
-        },
+        check,
         () => this.store.save(chat, turn),
         (path) => files.read(path).version,
       );
       workspace.tasks = tasks.tools;
       workspace.taskContext = () => {
+        const dependencies = [...turn.input.matchAll(/@knowledge:([a-f0-9-]{36})@(\d+)/gi)].map(
+          (m) => knowledge?.get(m[1] ?? '', Number(m[2])),
+        );
         const reviews = tasks.reviews();
         const task = tasks.context();
         const steps = task && 'steps' in task ? task.steps : [];
         const urgent = steps.filter((s) => ['running', 'blocked', 'unverified'].includes(s.state));
         const required =
-          task || reviews.length
+          task || reviews.length || dependencies.length
             ? JSON.stringify({
+                dependencies: dependencies.length ? dependencies : undefined,
                 task: task ? { ...task, steps: urgent } : undefined,
                 ...(reviews.length
                   ? {
@@ -391,6 +405,7 @@ export class Conversations {
         );
         if (task && 'id' in task && task.id === 0 && chat.task?.verified)
           optional.push({ ref: 'legacy-notes', text: chat.task.verified });
+        if (knowledge) optional.push(...knowledge.hints());
         return { required, revision: task?.revision, optional };
       };
       if (input.frameReport) {
@@ -945,6 +960,7 @@ export class Conversations {
       try {
         const context =
           compacted &&
+          !task?.workspace.knowledge?.used &&
           !task?.workspace.scopedRules?.dynamic &&
           !turn.taskUpdates?.length &&
           !job.stopped &&

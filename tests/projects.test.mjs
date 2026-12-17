@@ -538,3 +538,77 @@ test('T302 optional context deduplicates and can shrink to zero', async () => {
     assert.equal(report.omitted[1 - (limit ? 1 : 0)], '1:duplicate');
   }
 });
+
+test('T52 project knowledge uses user evidence, exact revisions and scoped Chinese search', async (t) => {
+  let call;
+  const { web, project, message, mock } = await setup(t, () => {
+    const reply = call;
+    call = null;
+    return reply ?? { parts: ['done'] };
+  });
+  const dir = projectTemp('cw-library-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const p = await web.createProject({
+    ...project(),
+    root: dir,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  async function send(input, tool, args) {
+    call = tool ? { tool, args } : null;
+    await complete(web, { ...message(input), projectId: p.id, permission: 'read-only' });
+    return mock.requests.at(-1).body.messages.at(-1).content;
+  }
+  const title = '贴图';
+  await send('先试试贴图 2048', 'update_knowledge', { title, text: '本项目默认采用贴图 2048' });
+  assert.deepEqual(JSON.parse(await send('查', 'search_knowledge', { query: title })).items, []);
+  const text = '本项目默认采用贴图 2048';
+  const { id, version } = JSON.parse(await send(text, 'update_knowledge', { title, text }));
+  assert.equal(version, 1);
+  const found = JSON.parse(await send('查', 'search_knowledge', { query: '贴图' }));
+  assert.equal(found.items[0].id, id);
+  assert.equal(JSON.parse(await send('详情', 'get_knowledge', { id, version })).text, text);
+  await send(`@knowledge:${id}@1`);
+  assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /2048/);
+  await send('撤销贴图', 'update_knowledge', { id, version, title, revoke: true });
+  assert.deepEqual(JSON.parse(await send('查', 'search_knowledge', { query: title })).items, []);
+  const n = mock.requests.length;
+  const input = { ...message(`@knowledge:${id}@1`), projectId: p.id, permission: 'read-only' };
+  for await (const event of web.events(AbortSignal.timeout(5000))) {
+    if (event.type === 'ready') await web.send(input);
+    if (event.type === 'turn' && event.turn.id === input.id && event.turn.status !== 'running') {
+      assert.match(event.turn.error, /项目知识/);
+      break;
+    }
+  }
+  assert.equal(mock.requests.length, n);
+});
+
+test('T54 knowledge references recheck file versions and project identity', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { knowledge, knowledgeTables } = await import(
+    '../packages/adapters/dist/storage/knowledge.js'
+  );
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(knowledgeTables);
+  let version = 'one';
+  const files = { read: () => ({ version, text: 'width=512' }) };
+  const scope = (id, identity) =>
+    knowledge(
+      db,
+      { id, identity },
+      files,
+      { id: 'turn', input: '发布贴图接口 spec.md 到项目知识' },
+      () => {},
+    );
+  const a = scope('a', 'original');
+  const receipt = await a.update({ title: '贴图接口', path: 'spec.md', text: 'width=512' });
+  assert.equal(a.get(receipt.id, 1).text, 'width=512');
+  assert.equal(scope('b', 'original').search('贴图').items.length, 0);
+  assert.equal(scope('a', 'replacement').search('贴图').items.length, 0);
+  version = 'two';
+  assert.equal(a.valid(), false);
+  assert.equal(a.search('贴图').items.length, 0);
+  assert.throws(() => a.get(receipt.id, 1));
+});

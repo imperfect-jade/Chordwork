@@ -179,6 +179,24 @@ export interface FrameReportGrant {
   readonly ref: string;
   read(ref: string, signal: AbortSignal): readonly number[];
 }
+export interface KnowledgeTools {
+  search(
+    query: string,
+    offset?: number,
+  ): { items: { id: string; version: number; title: string }[]; next: number | undefined };
+  get(id: string, version: number, field?: string): unknown;
+  update(input: {
+    title: string;
+    id?: string;
+    version?: number;
+    path?: string;
+    text?: string;
+    revoke?: boolean;
+  }): Promise<unknown>;
+  hints(): { ref: string; text: string }[];
+  valid(): boolean;
+  readonly used: boolean;
+}
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   frameReport?: FrameReportGrant;
   shell?: 'bash' | 'powershell';
@@ -200,6 +218,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   projectRules?: ProjectRules;
+  knowledge?: KnowledgeTools;
   scopedRules?: ReturnType<typeof import('./rules.js').ruleScope>;
   taskContext?: () => {
     required: string | undefined;

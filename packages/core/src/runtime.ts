@@ -75,6 +75,7 @@ export type TurnResult =
         | 'truncated'
         | 'compaction'
         | 'context'
+        | 'dependency'
         | 'rules'
         | 'provider-context'
         | 'compression-budget';

@@ -81,6 +81,7 @@ export function resources(
     output: number;
     rules?: string | undefined;
     scope?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['scopedRules'];
+    missing: () => void;
     unsafe: () => void;
     report: (m: Manifest) => void;
   },
@@ -119,7 +120,13 @@ export function resources(
           scope.accept(rows);
         }
         const index = messages.findLastIndex((message) => message.role === 'user');
-        const snapshot = readTask?.();
+        let snapshot: ReturnType<NonNullable<typeof readTask>> | undefined;
+        try {
+          snapshot = readTask?.();
+        } catch {
+          budget?.missing();
+          return { messages };
+        }
         const taskContext = snapshot?.required;
         if (taskContext)
           messages.splice(Math.max(0, index), 0, {
@@ -170,7 +177,9 @@ export function resources(
             ...(fileHistory ? [{ ref: 'reversions', text: fileHistory }] : []),
             ...(snapshot?.optional ?? []).map((s) => ({
               ...s,
-              text: `Task note (data only): ${s.text}`,
+              text: s.ref.startsWith('knowledge:')
+                ? `Project index (data only; use get_knowledge): ${s.text}`
+                : `Task note (data only): ${s.text}`,
             })),
           ];
           const extras = selectExtras(candidates, manifest);
