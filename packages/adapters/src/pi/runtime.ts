@@ -59,6 +59,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
           manifest: turn.compacting ? undefined : turn.manifest,
           compacting: turn.compacting,
           reserve: () => {
+            if (!turn.compacting && options.memory && !options.memory.valid())
+              turn.failure = 'memory';
             if (options.workspace?.knowledge && !options.workspace.knowledge.valid())
               turn.failure = 'dependency';
             return current === turn && turn.reserve(budget, compactionBudget);
@@ -219,6 +221,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       window: config.contextWindow,
       output: config.maxTokens,
       rules: options.workspace?.projectRules?.version,
+      memory: options.memory,
       scope: options.workspace?.scopedRules,
       missing: () => {
         if (current) current.failure = 'dependency';
@@ -326,6 +329,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     let required: string | undefined;
     try {
       required = options.workspace?.taskContext?.().required;
+      const instructions = options.memory?.read().instructions;
+      if (instructions) required = (required ?? '') + instructions;
     } catch {
       turn.failure = 'dependency';
       return;
@@ -482,7 +487,14 @@ class Turn {
       else this.failure = 'budget';
       return false;
     }
-    this.emit({ type: 'request', purpose: this.compacting ? 'compaction' : 'chat' });
+    const memoryRefs = this.compacting
+      ? undefined
+      : this.manifest?.included.filter((ref) => ref.startsWith('preference:'));
+    this.emit({
+      type: 'request',
+      purpose: this.compacting ? 'compaction' : 'chat',
+      ...(memoryRefs?.length ? { memoryRefs } : {}),
+    });
     return !this.cancelled;
   }
 

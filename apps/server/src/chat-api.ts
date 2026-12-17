@@ -43,6 +43,7 @@ import {
   limitQuery,
   loginQuery,
   loginSchema,
+  memoryAction,
   pairingSchema,
   permissionChangeSchema,
   profileRef,
@@ -223,6 +224,13 @@ export class ChatApi {
     const cli = auth === `Bearer ${this.cliToken}`;
     if (!cli && (!auth.startsWith('Bearer ') || !this.tokens.has(auth.slice(7))))
       throw new ChatError(401, '请重新配对本地服务');
+    if (path === '/v1/memory')
+      return reply(
+        res,
+        post
+          ? await this.store.memory.change(parse(memoryAction, await body(req)))
+          : this.store.memory.state(),
+      );
     if (path === '/v1/debug/settings' || (post && path === '/v1/debug')) {
       const traces = this.store.traces;
       if (!traces) throw new ChatError(503, '调试存储不可用');

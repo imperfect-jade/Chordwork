@@ -24,6 +24,7 @@ export {
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './error.js';
+export * from './memory.js';
 export * from './projects.js';
 export * from './runtime.js';
 export * from './workspace.js';

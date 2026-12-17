@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { ChatClient } from '@chordwork/client';
+import { createLocalServer } from '../apps/server/dist/server.js';
+import { projectApi } from './support/project-api.mjs';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+test('T304 T307 memory settings share state with CLI across desktop and mobile', async (t) => {
+  const api = projectApi(':memory:');
+  const server = createLocalServer(api);
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const cli = new ChatClient(origin, api.cliToken);
+  await cli.memory({ action: 'save', revision: 0, text: '演示记忆' });
+  const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.goto(`${origin}/#pair=${await cli.pairingCode()}`);
+  await button('设置').click();
+  await button('个性化与记忆').click();
+  const panel = page.locator('.memorySettings');
+  const use = panel.getByLabel('使用个人记忆', { exact: true });
+  assert.ok(await use.isChecked());
+  await use.click();
+  await panel.locator('input[type=checkbox]:not(:checked)').waitFor();
+  await panel.getByLabel('自定义指令').fill('请写简短摘要');
+  await button('保存指令').click();
+  await page.waitForFunction(() => document.querySelector('.memorySettings .solid')?.disabled);
+  assert.equal((await cli.memory()).instructions, '请写简短摘要');
+  assert.equal((await cli.memory()).use, false);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await panel.locator('summary').click();
+  await panel.getByLabel('更正记忆').fill('修改后');
+  await button('保存更正').click();
+  await panel.locator('summary').filter({ hasText: '修改后' }).click();
+  await panel.getByRole('button', { name: '删除', exact: true }).click();
+  await button('撤销删除').click();
+  await panel.locator('summary').waitFor();
+  assert.equal((await cli.memory()).items[0].text, '修改后');
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+});

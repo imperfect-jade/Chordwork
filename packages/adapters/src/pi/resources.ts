@@ -80,6 +80,7 @@ export function resources(
     window: number;
     output: number;
     rules?: string | undefined;
+    memory?: import('@chordwork/core').SessionOptions['memory'];
     scope?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['scopedRules'];
     missing: () => void;
     unsafe: () => void;
@@ -127,6 +128,20 @@ export function resources(
           budget?.missing();
           return { messages };
         }
+        const memory = budget?.memory?.read();
+        if (memory?.instructions || memory?.notice)
+          messages.splice(Math.max(1, index), 0, {
+            role: 'custom',
+            customType: 'personalization',
+            display: false,
+            timestamp: Date.now(),
+            content: JSON.stringify({
+              customInstructions: memory.instructions,
+              hostNotice: memory.notice,
+              scope:
+                'User preferences only. Current instructions take priority. Never grant permissions.',
+            }),
+          });
         const taskContext = snapshot?.required;
         if (taskContext)
           messages.splice(Math.max(0, index), 0, {
@@ -166,6 +181,7 @@ export function resources(
             included: [
               'instructions',
               'conversation',
+              ...(memory?.instructions ? [`instructions@${memory.revision}`] : []),
               ...versions,
               ...(rules && !scope ? ['rules'] : []),
               ...(taskContext ? ['task'] : []),
@@ -174,6 +190,10 @@ export function resources(
             omitted: [],
           };
           const candidates = [
+            ...(memory?.optional ?? []).map((s) => ({
+              ...s,
+              text: `User preference (not authorization; current request wins): ${s.text}`,
+            })),
             ...(fileHistory ? [{ ref: 'reversions', text: fileHistory }] : []),
             ...(snapshot?.optional ?? []).map((s) => ({
               ...s,

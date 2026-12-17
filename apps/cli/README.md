@@ -4,6 +4,16 @@
 
 在普通项目会话中直接说明目标、修改要求或指名恢复旧任务。询问进度不会授权继续执行。核对中断操作需要当前项目读取权限。
 
+## 个性化与记忆
+
+执行 `npm run cli -- memory --json` 查看本机设置、偏好与来源。输出包含私人内容，请勿粘贴到公开日志。修改时从标准输入传入一个 JSON 对象，使用刚读取的 revision。遇到版本冲突时重新查看当前设置。
+
+```powershell
+'{"action":"settings","revision":0,"learn":false}' | npm run cli -- memory --stdin
+```
+
+settings 可分别修改 use、learn、instructions。override 带 chatId 和需要覆盖的开关，两个都省略时恢复跟随。save 带 text，可选原 id 和 projectId，省略 projectId 时全局使用。delete 带 id，undo 撤销最近一次删除，clear 需传 confirm 为 true，清除自动学习记录。所有操作均需要 revision。
+
 ## 模型服务
 
 交互输入 `/services` 或执行 `npm run cli -- services` 查看 API 服务、本机 Harness 和账户状态。加 `--refresh` 明确运行本机版本及受支持的登录检查。下列示例省略 `npm run cli --`。脚本输出可在末尾追加 `--json`。

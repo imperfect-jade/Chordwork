@@ -43,6 +43,7 @@ export interface SavedContext extends ContextCheckpoint {
 }
 
 export interface ConversationStore {
+  memory?: import('./memory.js').Personalization;
   knowledge?(
     p: ProjectRecord,
     files: import('./workspace.js').ProjectSource,
@@ -71,6 +72,7 @@ type Open = (
   discussion: boolean,
   task: FileTask | undefined,
   context: {
+    memory?: SessionOptions['memory'];
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
     skillBody?: string | undefined;
@@ -142,6 +144,7 @@ function selectContext(
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
   budget: '已达到本轮请求上限',
+  memory: '个性化设置已变化，请重新发送以使用最新设置',
   dependency: '所需项目知识缺失、已更新或来源不可用，请核对版本后继续',
   rules: '目录 AGENTS.md 安全检查未通过，未发送本次请求',
   'provider-context': '服务商拒绝了超出上下文限制的请求，请核对模型和端点的实际窗口。未自动重试。',
@@ -852,6 +855,7 @@ export class Conversations {
   ) {
     const { chat, turn } = job;
     const sequence = chat.version;
+    let memory: SessionOptions['memory'];
     let compacted: ContextCheckpoint | undefined;
     const trace = this.store.traces?.begin(turn.id);
     if (trace) {
@@ -876,9 +880,14 @@ export class Conversations {
     }
     this.watch(job);
     try {
+      if (!chat.workflow && this.store.memory) {
+        const prepared = this.store.memory.prepare(chat, turn, () => !job.stopped);
+        memory = prepared instanceof Promise ? await prepared : prepared;
+      }
       if (job.prepareShell) await job.prepareShell();
       if (job.stopped) return;
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
+        memory,
         sequence,
         checkpoint,
         skillBody,
@@ -921,6 +930,8 @@ export class Conversations {
             turn.compaction ??= { state: event.state, requests: 0, usage: null };
             turn.compaction.state = event.state;
           } else if (event.type === 'request') {
+            if (event.memoryRefs?.length)
+              turn.memoryRefs = [...new Set([...(turn.memoryRefs ?? []), ...event.memoryRefs])];
             if (turn.requests !== undefined) turn.requests++;
             if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
           } else if (event.type === 'tool' && event.state !== 'started') {
@@ -960,6 +971,7 @@ export class Conversations {
       try {
         const context =
           compacted &&
+          !memory?.used &&
           !task?.workspace.knowledge?.used &&
           !task?.workspace.scopedRules?.dynamic &&
           !turn.taskUpdates?.length &&

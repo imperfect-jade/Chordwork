@@ -612,3 +612,138 @@ test('T54 knowledge references recheck file versions and project identity', asyn
   assert.equal(a.search('贴图').items.length, 0);
   assert.throws(() => a.get(receipt.id, 1));
 });
+
+test('T304 T305 T307 independent memory controls, explicit corrections and persistence', async (t) => {
+  const { web, cli, guest, restart, mock, message } = await setup(t);
+  await assert.rejects(guest.memory(), { status: 401 });
+  const initial = await cli.memory();
+  assert.ok(initial.use && initial.learn);
+  let s = await web.memory({ action: 'settings', revision: 0, instructions: 'handwritten-marker' });
+  await assert.rejects(cli.memory({ action: 'clear', revision: 0, confirm: true }), {
+    status: 409,
+  });
+  await complete(cli, message('记住以后用中文回答'));
+  await complete(web, message('以后用英文回答'));
+  await complete(web, message('这次用中文回答'));
+  await complete(web, message('“记住以后用中文回答”'));
+  s = await web.memory();
+  assert.deepEqual(
+    s.items.map((i) => i.text),
+    ['用英文回答'],
+  );
+  const id = s.items[0].id;
+  s = await cli.memory({ action: 'save', revision: s.revision, id, text: 'style-marker' });
+  for (const use of [false, true])
+    for (const learn of [false, true]) {
+      s = await web.memory({ action: 'settings', revision: s.revision, use, learn });
+      const input = message('记住以后回复使用短句');
+      await complete(cli, input);
+      const body = JSON.stringify(mock.requests.at(-1).body.messages);
+      assert.match(body, /handwritten-marker/);
+      assert.equal(body.includes('style-marker'), use);
+      const after = await cli.memory();
+      assert.equal(after.revision > s.revision, learn);
+      s = await web.memory({
+        action: 'override',
+        revision: after.revision,
+        chatId: input.chatId,
+        use: !use,
+        learn: !learn,
+      });
+      const result = await complete(cli, { ...message('你好'), chatId: input.chatId, version: 1 });
+      assert.equal(!!result.memoryRefs?.some((ref) => ref.startsWith(`preference:${id}@`)), !use);
+      assert.equal(
+        JSON.stringify(mock.requests.at(-1).body.messages).includes('style-marker'),
+        !use,
+      );
+      s = await web.memory({ action: 'override', revision: s.revision, chatId: input.chatId });
+      assert.deepEqual(s.overrides, {});
+    }
+  s = await cli.memory({ action: 'delete', revision: s.revision, id });
+  assert.ok(!s.items.some((i) => i.id === id));
+  s = await web.memory({ action: 'undo', revision: s.revision });
+  assert.ok(s.items.some((i) => i.id === id));
+  assert.deepEqual(await (await restart()).cli.memory(), s);
+});
+test('T306 T308 learned preferences need three independent turns and two projects for global use', async (t) => {
+  const { web, project, message, mock } = await setup(t);
+  async function create(name) {
+    const root = projectTemp('cw-mem-');
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    return (
+      await web.createProject({
+        ...project(),
+        name,
+        root,
+        createFolder: false,
+        defaultPermission: 'read-only',
+      })
+    ).id;
+  }
+  const a = await create('A'),
+    b = await create('B');
+  async function ask(projectId, input) {
+    await complete(web, { ...message(input), projectId, permission: 'read-only' });
+    return JSON.stringify(mock.requests.at(-1).body.messages);
+  }
+  await ask(a, '请先给结论');
+  await ask(a, '先说结论');
+  assert.doesNotMatch(await ask(a), /先给结论/);
+  await ask(a, '先给结论');
+  assert.match(await ask(a), /先给结论/);
+  assert.doesNotMatch(await ask(b), /先给结论/);
+  await ask(b, '请先给结论');
+  const body = await ask(b);
+  assert.match(body, /先给结论/);
+  assert.ok(!body.includes(a));
+  const s = await web.memory();
+  assert.equal(s.items.length, 1);
+  assert.equal(s.items[0].sources.length, 4);
+  assert.equal(s.items[0].projectId, undefined);
+  const saved = await web.memory({ action: 'save', revision: s.revision, text: '保留明确偏好' });
+  const cleared = await web.memory({ action: 'clear', confirm: true, revision: saved.revision });
+  assert.deepEqual(
+    cleared.items.map((i) => i.text),
+    ['保留明确偏好'],
+  );
+  assert.doesNotMatch(await ask(a), /先给结论/);
+  assert.equal(mock.requests.length, 9);
+});
+
+test('T307 clearing memory invalidates delayed learning and archived request references', async () => {
+  const { Personalization } = await import('@chordwork/core');
+  let state;
+  const wait = Promise.withResolvers();
+  const service = new Personalization({
+    load: () => structuredClone(state),
+    save: (s) => {
+      state = structuredClone(s);
+    },
+    exists: () => true,
+    sensitive: async (text) => (text === '先展示差异' ? wait.promise : false),
+  });
+  const chat = { id: uuid(), projectId: uuid(), version: 1 };
+  const prepare = (input) =>
+    service.prepare(chat, { id: uuid(), input, permission: 'read-only' }, () => true);
+  const delayed = prepare('先展示差异');
+  await service.change({ action: 'clear', revision: 0, confirm: true });
+  wait.resolve(false);
+  await delayed;
+  assert.deepEqual(service.state().items, []);
+  await prepare('记住以后用中文回答');
+  await prepare('以后本项目用英文回答');
+  const context = await prepare('你好');
+  assert.deepEqual(
+    context.read().optional.map((i) => i.text),
+    ['本项目用英文回答'],
+  );
+  const scoped = service.state().items.find((i) => i.projectId);
+  await service.change({ action: 'delete', id: scoped.id, revision: 3 });
+  assert.equal(context.valid(), false);
+  assert.deepEqual(
+    context.read().optional.map((i) => i.text),
+    ['用中文回答'],
+  );
+  await prepare('以后不用中文回答了');
+  assert.deepEqual(service.state().items, []);
+});

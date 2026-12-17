@@ -32,6 +32,9 @@
   min-height: 64px;
 }
 .serviceNav nav {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
   display: flex;
   gap: 7px;
 }
@@ -602,4 +605,80 @@
 }
 .limitEditor button {
   margin-top: 8px;
+}
+
+.manager .memorySettings {
+  overflow: auto;
+  flex: 1;
+  padding: 18px clamp(14px, 5vw, 58px) 42px;
+}
+.manager .memorySettings fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  max-width: 740px;
+  margin: auto;
+}
+.manager .memorySettings h3 {
+  margin: 22px 0 8px;
+  font-size: 16px;
+}
+.manager .memorySettings small {
+  display: block;
+  line-height: 1.7;
+  color: #67687a;
+  font-size: 12px;
+}
+.manager .memorySettings textarea,
+.manager .memorySettings select,
+.manager .memorySearch input {
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #dbdbe5;
+  border-radius: 9px;
+  padding: 9px;
+  max-width: 100%;
+}
+.manager .memorySettings textarea {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  min-height: 76px;
+  margin: 10px 0;
+}
+.manager .memoryControl,
+.manager .memorySearch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0;
+}
+.manager .memorySearch input {
+  flex: 1;
+  min-width: 0;
+}
+.manager .memoryControl input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #6454bf;
+  flex: none;
+}
+.manager .memorySettings details {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.manager .memorySettings summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.manager .memorySettings button {
+  margin: 6px 4px;
+}
+.manager .memorySettings details[open] {
+  background: #f9f9fc;
+  padding: 14px;
+  border-radius: 10px;
 }

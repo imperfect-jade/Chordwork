@@ -37,3 +37,5 @@ export function localAddress(port = String(DEFAULT_PORT)): string {
   }
   return `http://127.0.0.1:${port}`;
 }
+
+export * from './memory.js';

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Accounts } from './Accounts.js';
+import { MemorySettings } from './MemorySettings.js';
 import {
   billing,
   limitSources,
@@ -35,9 +36,12 @@ const tabs = [
   ['tools', '本机 Harness', Monitor],
   ['plugins', '插件', Puzzle],
   ['terminal', '终端', Terminal],
+  ['memory', '个性化与记忆', UserRound],
 ] as const;
 type Page = (typeof tabs)[number][0] | 'pick' | 'providers' | 'form';
 type Props = {
+  chatId: string | undefined;
+  projectId: string | undefined;
   client: ChatClient;
   models: ModelInfo[];
   selected: ModelInfo | undefined;
@@ -385,6 +389,8 @@ function Details({
 }
 
 export default function Services({
+  chatId,
+  projectId,
   client,
   models,
   selected,
@@ -579,7 +585,9 @@ export default function Services({
               </button>
             )}
           </div>
-          {page === 'plugins' ? (
+          {page === 'memory' ? (
+            <MemorySettings client={client} chatId={chatId} projectId={projectId} />
+          ) : page === 'plugins' ? (
             plugins
           ) : page === 'terminal' ? (
             terminal

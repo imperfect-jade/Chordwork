@@ -12,13 +12,16 @@ import type {
   SavedContext,
   Turn,
 } from '@chordwork/core';
+import { Personalization } from '@chordwork/core';
 import { recordedLines } from '../patch.js';
+import { containsSecret } from '../sensitive.js';
 import { knowledge, knowledgeTables } from './knowledge.js';
 import { TraceStore } from './trace.js';
 
 // Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
+  readonly memory: Personalization;
   readonly traces?: TraceStore;
 
   constructor(path: string) {
@@ -27,6 +30,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     try {
       this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
         BEGIN EXCLUSIVE;
+        CREATE TABLE IF NOT EXISTS personal_settings(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL);
         ${knowledgeTables}
         CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -84,6 +88,19 @@ export class ChatStore implements ConversationStore, ProjectStore {
         this.updateTurn(turn);
       }
       this.db.exec('COMMIT');
+      this.memory = new Personalization({
+        load: () => {
+          const row = this.db.prepare('SELECT data FROM personal_settings WHERE id=1').get();
+          return row ? JSON.parse(String(row.data)) : undefined;
+        },
+        save: (state) => {
+          this.db
+            .prepare('INSERT OR REPLACE INTO personal_settings VALUES(1,?)')
+            .run(JSON.stringify(state));
+        },
+        exists: (id, chat) => !!(chat ? this.findChat(id) : this.findProject(id)),
+        sensitive: containsSecret,
+      });
       try {
         this.traces = new TraceStore(this.db);
       } catch {

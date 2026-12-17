@@ -6,6 +6,7 @@ interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'wo
   maxRequests: number | null | RequestBudget;
   discussion?: boolean;
   continuity?: {
+    memory?: SessionOptions['memory'];
     sequence: number;
     checkpoint: SessionOptions['checkpoint'];
     skillBody?: string | undefined;
@@ -24,6 +25,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
     budget,
     ...(options.continuity
       ? {
+          memory: options.continuity.memory,
           sequence: options.continuity.sequence,
           skillBody: options.continuity.skillBody,
           webAccess: options.continuity.webAccess,

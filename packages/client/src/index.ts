@@ -17,6 +17,8 @@ export {
   automaticOutput,
   localAddress,
   MAX_REQUEST_LIMIT,
+  type MemoryAction,
+  type MemoryState,
   SERVER_PORT_FILE,
   type ServiceHealth,
 } from '@chordwork/contracts';

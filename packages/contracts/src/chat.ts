@@ -191,6 +191,7 @@ export const turnSchema = z.object({
     .object({ id, tool: z.string(), args: z.string(), session: z.boolean() })
     .optional(),
   skill: skillRef.optional(),
+  memoryRefs: z.array(z.string()).optional(),
   requests: count.optional(),
   frameReport: z
     .object({ path: reportPath, version: fileVersion, pluginVersion: z.string() })

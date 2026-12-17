@@ -33,7 +33,9 @@ import {
   listingSchema,
   loginResult,
   loginTicket,
+  type MemoryAction,
   mcpPreviewSchema,
+  memoryState,
   modelSchema,
   type PermissionChange,
   pairingSchema,
@@ -145,6 +147,9 @@ export class ChatClient {
     return response;
   }
 
+  async memory(action?: MemoryAction) {
+    return memoryState.parse(await (await this.request('memory', action)).json());
+  }
   async setWebAccess(action: { enabled: boolean } | { revoke: string }) {
     await this.request('resources/mcp/web-access/settings', action);
   }

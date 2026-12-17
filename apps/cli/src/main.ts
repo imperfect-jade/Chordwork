@@ -10,7 +10,7 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
-  status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
+  memory [--stdin] | status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
   projects permission <项目 ID> none|read-only|workspace-write
@@ -72,6 +72,7 @@ async function main() {
     (command === 'mcp' && id === 'revoke'
       ? args.length === 3
       : ['resources', 'mcp'].includes(command) && args.length <= 2) ||
+    (command === 'memory' && (args.length === 1 || (args.length === 2 && id === '--stdin'))) ||
     command === 'services' ||
     command === 'projects' ||
     (['status', 'pair', 'models', 'list'].includes(command) && args.length === 1) ||
@@ -100,6 +101,18 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'memory') {
+    let body = '';
+    if (id === '--stdin') {
+      for await (const part of process.stdin.setEncoding('utf8')) {
+        body += part;
+        if (body.length > 65536) throw Error('记忆设置过长');
+      }
+    }
+    const state = await client.memory(body ? JSON.parse(body.replace(/^\uFEFF/, '')) : undefined);
+    console.log(json ? JSON.stringify(state) : clean(JSON.stringify(state, null, 2)));
+    return;
+  }
   if (command === 'mcp' && id && ['status', 'on', 'off', 'revoke'].includes(id)) {
     if (id === 'revoke' && input) await client.setWebAccess({ revoke: input });
     else if (id === 'on' || id === 'off') await client.setWebAccess({ enabled: id === 'on' });

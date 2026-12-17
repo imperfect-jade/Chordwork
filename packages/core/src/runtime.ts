@@ -19,6 +19,7 @@ export interface ContextTurn {
 
 // Only the host may construct a session. This interface is never an HTTP payload.
 export interface SessionOptions {
+  memory?: import('./memory.js').PersonalContext | undefined;
   instructions: string;
   skillBody?: string | undefined;
   webAccess?:
@@ -39,7 +40,7 @@ export interface SessionOptions {
 
 export type RuntimeEvent =
   | ToolEvent
-  | { type: 'request'; purpose: 'chat' | 'compaction' }
+  | { type: 'request'; purpose: 'chat' | 'compaction'; memoryRefs?: string[] }
   | { type: 'text'; delta: string }
   | { type: 'thinking'; delta: string; start: boolean }
   | { type: 'activity' }
@@ -75,6 +76,7 @@ export type TurnResult =
         | 'truncated'
         | 'compaction'
         | 'context'
+        | 'memory'
         | 'dependency'
         | 'rules'
         | 'provider-context'

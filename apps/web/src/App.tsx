@@ -873,6 +873,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       {settings && (
         <Suspense fallback={<span role="status">正在加载设置…</span>}>
           <Services
+            chatId={c.chat?.id}
+            projectId={project?.id}
             initial={settings}
             plugins={
               <Suspense fallback={<p role="status">正在加载插件…</p>}>
