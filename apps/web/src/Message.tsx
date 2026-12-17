@@ -1,4 +1,4 @@
-import type { RecoveryTarget, Turn } from '@chordwork/client';
+import { pendingQuestion, type RecoveryTarget, type Turn } from '@chordwork/client';
 import { Check, Copy } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -6,6 +6,7 @@ import gfm from 'remark-gfm';
 import { Mark } from './Access.js';
 import { ChangeCard, type Review } from './Changes.js';
 import { CommandHistory } from './Commands.js';
+import { QuestionHistory } from './Questions.js';
 
 const actions = {
   list: '列出文件',
@@ -67,11 +68,13 @@ const Message = memo(function Message({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const status = {
-    running: turn.fileApproval
-      ? '等待你确认文件操作'
-      : turn.commands?.some((cmd) => cmd.state === 'waiting')
-        ? '等待你批准命令'
-        : '正在生成',
+    running: pendingQuestion(turn)
+      ? '等待你回答'
+      : turn.fileApproval
+        ? '等待你确认文件操作'
+        : turn.commands?.some((cmd) => cmd.state === 'waiting')
+          ? '等待你批准命令'
+          : '正在生成',
     failed: turn.error ?? '生成失败',
     completed: '',
     cancelled: '已停止生成',
@@ -126,23 +129,32 @@ const Message = memo(function Message({
             </details>
           ) : null}
           {turn.omitted > 0 && <small>本轮有 {turn.omitted} 轮历史未纳入模型上下文</small>}
-          <Markdown
-            remarkPlugins={[gfm]}
-            skipHtml
-            components={{
-              img: ({ alt }) => <span>[图片 · {alt}]</span>,
-              a: ({ href, children }) =>
-                href && /^https?:\/\//i.test(href) ? (
-                  <a href={href} rel="noopener noreferrer" target="_blank">
-                    {children}
-                  </a>
-                ) : (
-                  <span>{children}</span>
-                ),
-            }}
-          >
-            {turn.answer}
-          </Markdown>
+          {[...(turn.questions ?? []), undefined].map((card, i) => {
+            const start = turn.questions?.[i - 1]?.offset ?? 0;
+            const text = turn.answer.slice(start, card?.offset);
+            return (
+              <div key={card?.id ?? 'tail'}>
+                <Markdown
+                  remarkPlugins={[gfm]}
+                  skipHtml
+                  components={{
+                    img: ({ alt }) => <span>[图片 · {alt}]</span>,
+                    a: ({ href, children }) =>
+                      href && /^https?:\/\//i.test(href) ? (
+                        <a href={href} rel="noopener noreferrer" target="_blank">
+                          {children}
+                        </a>
+                      ) : (
+                        <span>{children}</span>
+                      ),
+                  }}
+                >
+                  {text}
+                </Markdown>
+                {card && card !== pendingQuestion(turn) && <QuestionHistory card={card} />}
+              </div>
+            );
+          })}
           {turn.shellNotice && <p role="status">{turn.shellNotice}</p>}
           <CommandHistory commands={turn.commands ?? []} />
           {!!turn.changes?.length && (

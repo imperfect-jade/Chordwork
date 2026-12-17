@@ -1,5 +1,6 @@
 export type { QuestionReply, Questions } from '@chordwork/contracts';
 export * from './chat.js';
+export * from './questions.js';
 
 import {
   type CommandRecord,

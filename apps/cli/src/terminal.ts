@@ -9,11 +9,17 @@ import type {
   Turn,
 } from '@chordwork/client';
 import {
+  answered,
+  answerText,
   approvalNames,
   commandApproval,
   commandFileStatus,
+  emptyAnswers,
   fileApprovalDetail,
   fullWarning,
+  pendingQuestion,
+  type QuestionCard,
+  type QuestionReply,
   runsOnHost,
   shellLabel,
 } from '@chordwork/client';
@@ -94,13 +100,88 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
   ].join('\n');
 }
 
+function questionSummary(card: QuestionCard) {
+  const { items, response } = card;
+  return clean(
+    items
+      .map((q) => {
+        const a =
+          response && 'answers' in response
+            ? response.answers.find((v) => v.id === q.id)
+            : undefined;
+        return a ? `${q.title}  ${answerText(q, a)}` : q.title;
+      })
+      .join('\n') + (response && 'message' in response ? `\n你  ${response.message}` : ''),
+  );
+}
+
+export async function editAnswers(
+  card: QuestionCard,
+  read: (prompt: string) => Promise<string>,
+  send: (response: QuestionReply['response']) => Promise<void>,
+  signal: AbortSignal,
+) {
+  const answers = emptyAnswers(card.items);
+  let index = 0;
+  let note = '';
+  while (!signal.aborted) {
+    const q = card.items[index],
+      a = answers[index];
+    if (!q || !a) return;
+    const lines = [
+      note,
+      `第 ${index + 1}/${card.items.length} 题  ${q.title}${q.multi ? '（可多选）' : ''}`,
+      ...q.choices.map(
+        (c, i) =>
+          `${a.ids.includes(c.id) ? '[✓]' : '[ ]'} ${i + 1} ${c.label}${c.recommended ? '（推荐）' : ''} ${c.hint ?? ''}`,
+      ),
+      `当前答案  ${answerText(q, a)}`,
+      '数字选择或取消 · /text 内容 自填或补充 · /prev 上一题 · /next 下一题 · /review 核对 · /submit 提交 · 直接输入消息追问',
+    ];
+    const line = await read(clean(`${lines.join('\n')}\n> `));
+    if (signal.aborted) return;
+    note = '';
+    if (!line.trim()) continue;
+    const choice = q.choices[Number(line) - 1];
+    if (/^\d+$/.test(line) && choice) {
+      a.ids = a.ids.includes(choice.id)
+        ? a.ids.filter((id) => id !== choice.id)
+        : q.multi
+          ? [...a.ids, choice.id]
+          : [choice.id];
+    } else if (line === '/text' || line.startsWith('/text ')) a.text = line.slice(6);
+    else if (line === '/next') index = Math.min(index + 1, answers.length - 1);
+    else if (line === '/prev') index = Math.max(0, index - 1);
+    else if (line === '/review') note = questionSummary({ ...card, response: { answers } });
+    else if (line === '/submit' && !answers.every(answered)) {
+      index = answers.findIndex((v) => !answered(v));
+      note = '请先回答剩余问题';
+    } else {
+      try {
+        await send(line === '/submit' ? { answers } : { message: line });
+        return;
+      } catch (error) {
+        note = `提交失败 ${String(error)}\n未发送  ${line}`;
+      }
+    }
+  }
+}
+
 export function printHistory(data: History) {
   console.log(clean(`${data.chat.model.name}  ·  ${data.chat.id}`));
   for (const turn of data.turns) {
     if (turn.shellNotice) console.log(clean(turn.shellNotice));
     console.log(clean(`\n你  ${turn.input}`));
     if (turn.thinking) console.log(clean(`模型思考  ${turn.thinking}`));
-    console.log(clean(`Pi  ${turn.answer}`));
+    let offset = 0;
+    for (const q of turn.questions ?? []) {
+      console.log(clean(`Pi  ${turn.answer.slice(offset, q.offset)}`));
+      console.log(questionSummary(q));
+      if (!q.response) console.log(turn.status === 'running' ? '待回答' : '已关闭');
+      offset = q.offset;
+    }
+    if (!offset || offset < turn.answer.length)
+      console.log(clean(`Pi  ${turn.answer.slice(offset)}`));
     if (turn.tools?.length || turn.changes?.length || turn.recoveries?.length)
       console.log(clean(fileSummary(turn)));
     if (turn.webApproval) console.log(webApprovalSummary(turn));
@@ -120,7 +201,9 @@ export function printIndex(index: ChatIndex, command: 'list' | 'models') {
     for (const c of index.chats) {
       const scope = c.projectId ? `${c.workflow ? '工作流讨论' : '项目'} ${c.projectId}` : '独立';
       console.log(
-        clean(`${c.id}  ${c.running ? '●' : ' '} ${c.title} · ${c.model.name} · ${scope}`),
+        clean(
+          `${c.id}  ${c.awaitingReply ? '待回答' : c.running ? '●' : ' '} ${c.title} · ${c.model.name} · ${scope}`,
+        ),
       );
     }
     if (!index.chats.length) console.log('暂无对话');
@@ -139,6 +222,8 @@ export async function exchange(
   json: boolean,
   options: {
     signal?: AbortSignal;
+    read?: (prompt: string, signal: AbortSignal) => Promise<string>;
+    resume?: Turn;
     projectId?: string | null | undefined;
     preset?: string | undefined;
     requests?: string | undefined;
@@ -222,7 +307,7 @@ export async function exchange(
     initialApproval: initialApproval as Project['defaultApproval'],
     confirmFull: initialApproval === 'full' && confirmFull ? (true as const) : undefined,
     initialShell: initialShell as 'auto' | 'bash' | 'powershell' | undefined,
-    id: crypto.randomUUID(),
+    id: options.resume?.id ?? crypto.randomUUID(),
     chatId,
     input,
     modelKey,
@@ -235,20 +320,29 @@ export async function exchange(
     maxRequests: requests ? Number(requests) : undefined,
     version: chat?.version ?? 0,
   };
-  let printed = '';
-  let thought = '';
+  let printed = clean(options.resume?.answer ?? '');
+  let thought = options.resume?.thinking ?? '';
   let thinking = false;
   let notified = false;
   const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
   let lastApproval: string | undefined;
+  let editor: AbortController | undefined;
+  let editing: string | undefined;
   const stop = () => {
+    editor?.abort();
     void client.cancel(chatId, message.id).catch(() => {});
   };
   try {
-    for await (const event of client.events(new AbortController().signal)) {
+    for await (const incoming of client.events(new AbortController().signal)) {
+      let event = incoming;
       if (event.type === 'ready') {
         if (signal?.aborted) throw new Error('已取消');
-        await client.send(message);
+        if (options.resume) {
+          const { chat, turns } = await client.history(chatId);
+          const turn = turns.find((t) => t.id === message.id);
+          if (!turn) throw new Error('回合已失效');
+          event = { type: 'turn', chat, turn };
+        } else await client.send(message);
         if (signal?.aborted) stop();
         signal?.addEventListener('abort', stop, { once: true });
         if (!json) {
@@ -329,6 +423,31 @@ export async function exchange(
         );
         printed = answer;
       }
+      const card = pendingQuestion(turn);
+      if (!json && editing && editing !== card?.id) {
+        const previous = turn.questions?.find((q) => q.id === editing);
+        if (previous?.response) console.log(questionSummary(previous));
+      }
+      if (card?.id !== editing) {
+        editor?.abort();
+        editing = card?.id;
+        const read = options.read;
+        if (card && read && !signal?.aborted) {
+          const controller = new AbortController();
+          editor = controller;
+          void editAnswers(
+            card,
+            (prompt) => read(prompt, controller.signal),
+            (response) => client.replyQuestion({ chatId, turnId: turn.id, id: card.id, response }),
+            controller.signal,
+          ).catch((error) => {
+            if (!controller.signal.aborted) console.error(clean(String(error)));
+          });
+        } else if (card)
+          console.error(
+            clean(`\n待回答  ${questionSummary(card)}\n请在 Web 或 chat ${chatId} 中回答`),
+          );
+      }
       if (turn.status !== 'running') {
         if (!json) {
           console.log();
@@ -341,12 +460,14 @@ export async function exchange(
     }
     throw new Error('连接中断，请使用 history 查看结果');
   } finally {
+    editor?.abort();
     signal?.removeEventListener('abort', stop);
   }
 }
 
 export async function interactive(client: ChatClient, initial: string) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const read = (prompt: string, signal: AbortSignal) => rl.question(prompt, { signal });
   let id = initial;
   let selected: string | undefined;
   let project: Project | undefined;
@@ -362,6 +483,15 @@ export async function interactive(client: ChatClient, initial: string) {
     override = data.chat.permission;
     approval = data.chat.approval;
     printHistory(data);
+    const resume = data.turns.at(-1);
+    if (resume && pendingQuestion(resume)) {
+      active = new AbortController();
+      try {
+        await exchange(client, id, '', selected, false, { read, resume, signal: active.signal });
+      } finally {
+        active = undefined;
+      }
+    }
   }
   let active: AbortController | undefined;
   rl.on('SIGINT', () => {
@@ -528,6 +658,7 @@ export async function interactive(client: ChatClient, initial: string) {
         } else {
           active = new AbortController();
           const turn = await exchange(client, id, line, selected, false, {
+            read,
             signal: active.signal,
             projectId: project?.id ?? null,
             preset: id === 'new' ? override : undefined,

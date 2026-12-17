@@ -30,6 +30,7 @@ import PermissionSelect, { ApprovalOptions } from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
+import { QuestionsPanel } from './Questions.js';
 import RightPanel from './RightPanel.js';
 import { SkillPicker } from './SkillPicker.js';
 
@@ -189,7 +190,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   );
   const submit = () => {
     if (!inputReady) return;
-    if (!c.connected) {
+    if (!c.connected && !c.question) {
       setSettings(c.index.models.length && !c.id ? 'pick' : 'api');
       return;
     }
@@ -431,7 +432,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           </div>
         )}
         <div className="column controls">
-          {!pendingCommand &&
+          {!c.question &&
+            !pendingCommand &&
             !c.running?.fileApproval &&
             !c.running?.webApproval &&
             latestTurn &&
@@ -454,6 +456,14 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             <p className="error">
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
+          )}
+          {c.question && (
+            <QuestionsPanel
+              key={c.question.id}
+              card={c.question}
+              disabled={!inputReady}
+              submit={(answers) => void c.reply({ answers })}
+            />
           )}
           {c.running && (pendingCommand || c.running.fileApproval || c.running.webApproval) ? (
             <ApprovalCard
@@ -530,7 +540,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                   readOnly={c.sending || c.loading}
                   aria-busy={c.loading}
                   placeholder={
-                    c.loading ? '正在读取对话…' : discussion ? '与主 Agent 讨论需求…' : '随心输入'
+                    c.loading
+                      ? '正在读取对话…'
+                      : c.question
+                        ? '直接回复或追问…'
+                        : discussion
+                          ? '与主 Agent 讨论需求…'
+                          : '随心输入'
                   }
                   value={c.draft}
                   onChange={(e) => {
@@ -563,7 +579,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       e.key === 'Enter' &&
                       !e.shiftKey &&
                       !e.nativeEvent.isComposing &&
-                      !c.running
+                      (!c.running || c.question)
                     ) {
                       e.preventDefault();
                       if (c.draft.trim()) submit();
@@ -721,7 +737,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     </span>
                     <ChevronDown />
                   </button>
-                  {c.running ? (
+                  {c.running && (
                     <button
                       className="send"
                       type="button"
@@ -733,7 +749,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     >
                       <Square size={14} fill="currentColor" />
                     </button>
-                  ) : (
+                  )}
+                  {(!c.running || c.question) && (
                     <button
                       className="send"
                       type="button"

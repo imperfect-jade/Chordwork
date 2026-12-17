@@ -6,6 +6,8 @@ import {
   type History,
   type Permission,
   type Project,
+  pendingQuestion,
+  type QuestionReply,
   type ResourceEntry,
   ServiceError,
   type ShellChange,
@@ -276,7 +278,29 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     }
   }
 
+  const question = pendingQuestion(running);
+  async function reply(response: QuestionReply['response']) {
+    if (!running || !question || sending) return;
+    setSending(true);
+    setNotice('');
+    try {
+      await client.replyQuestion({
+        chatId: running.chatId,
+        turnId: running.id,
+        id: question.id,
+        response,
+      });
+      if ('message' in response) setDraft('');
+    } catch (error) {
+      setNotice(explain(error));
+      setRefresh((n) => n + 1);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function send() {
+    if (question && draft.trim()) return reply({ message: draft });
     if (
       !online ||
       !model ||
@@ -384,6 +408,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     notice,
     online,
     running,
+    question,
+    reply,
     sending,
     send,
     cancel,

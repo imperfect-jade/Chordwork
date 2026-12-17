@@ -56,7 +56,7 @@ function Entry({
       {chat.workflow ? <Workflow /> : <MessageSquare />}
       <span>{chat.title}</span>
       {chat.workflow && <small>讨论</small>}
-      {chat.running && <i className="busy" />}
+      {chat.awaitingReply ? <small>待回答</small> : chat.running && <i className="busy" />}
     </button>
   );
 }

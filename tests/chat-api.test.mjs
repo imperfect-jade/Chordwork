@@ -749,3 +749,34 @@ test('T314 stopping a pending question invalidates the request without another m
   }
   assert.fail('no pending question');
 });
+
+test('CLI attaches to a pending Web question and resumes without creating another turn', async (t) => {
+  const { exchange } = await import('../apps/cli/dist/terminal.js');
+  const app = await serve();
+  const mock = await modelServer((_, i) =>
+    i === 1
+      ? { tool: 'ask_user', args: { questions: [{ id: 'name', title: '署名', choices: [] }] } }
+      : { parts: ['完成'] },
+  );
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const { cli, web } = app;
+  const input = message(await setupModel(cli, mock));
+  const lines = ['/text 小张', '/submit'];
+  for await (const e of web.events(AbortSignal.timeout(10000))) {
+    if (e.type === 'ready') await web.send(input);
+    if (e.type !== 'turn' || !e.chat.awaitingReply) continue;
+    const turn = await exchange(cli, input.chatId, '', input.modelKey, true, {
+      resume: e.turn,
+      read: async () => lines.shift(),
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(turn.status, 'completed');
+    assert.equal(turn.questions[0].response.answers[0].text, '小张');
+    assert.equal((await web.history(input.chatId)).turns.length, 1);
+    return;
+  }
+  assert.fail('no pending question');
+});

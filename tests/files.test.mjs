@@ -3278,3 +3278,42 @@ test('T51 move checks both directories and rechecks after approval', async (t) =
     ['conflict', 'conflict'],
   );
 });
+
+test('T313 Pi blocks writes on both sides of a question and executes only a new request', async (t) => {
+  const write = (path) => ({ tool: 'write', args: { path, content: 'fixture' } });
+  const ask = {
+    tool: 'ask_user',
+    args: { questions: [{ id: 'file', title: '文件名', choices: [] }] },
+  };
+  const steps = [
+    { calls: [write('before.txt'), ask, write('after.txt')] },
+    write('chosen.txt'),
+    { parts: ['ok'] },
+  ];
+  const { web, cli, root, input, requests } = await directoryTurn(t, (_, n) => steps[n - 1], true);
+  let submitted = false;
+  for await (const event of cli.events(AbortSignal.timeout(12000))) {
+    if (event.type === 'ready') await web.send(input);
+    if (event.type !== 'turn') continue;
+    const { turn } = event;
+    if (event.chat.awaitingReply && !submitted) {
+      submitted = true;
+      assert.equal(requests.length, 1);
+      await cli.replyQuestion({
+        chatId: input.chatId,
+        turnId: input.id,
+        id: turn.questions[0].id,
+        response: { answers: [{ id: 'file', text: 'chosen.txt', ids: [] }] },
+      });
+    }
+    if (turn.status !== 'running') {
+      assert.equal(turn.status, 'completed', turn.error);
+      break;
+    }
+  }
+  assert.equal(submitted, true);
+  assert.equal(existsSync(join(root, 'before.txt')), false);
+  assert.equal(existsSync(join(root, 'after.txt')), false);
+  assert.equal(readFileSync(join(root, 'chosen.txt'), 'utf8'), 'fixture');
+  assert.equal(requests.length, 3);
+});
