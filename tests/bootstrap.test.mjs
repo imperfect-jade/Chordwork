@@ -92,3 +92,22 @@ test('CLI reports invalid arguments and connection settings without polluting st
   for (const port of ['', '0', 'port', '80/path', '1e3', '65536'])
     assert.throws(() => localAddress(port));
 });
+
+test('provider icons are served locally with image MIME types', async (t) => {
+  const origin = await start(t);
+  for (const name of [
+    'deepseek.ico',
+    ...'bailian volcengine zhipu kimi openai claude gemini openrouter ollama lmstudio vllm'
+      .split(' ')
+      .map((id) => id + '.png'),
+  ]) {
+    const response = await fetch(new URL('/providers/' + name, origin));
+    assert.equal(response.status, 200, name);
+    assert.equal(
+      response.headers.get('content-type'),
+      name.endsWith('ico') ? 'image/x-icon' : 'image/png',
+    );
+    assert.ok((await response.arrayBuffer()).byteLength > 0);
+  }
+  assert.equal((await fetch(new URL('/providers/index.html', origin))).status, 404);
+});

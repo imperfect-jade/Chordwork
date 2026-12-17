@@ -139,3 +139,20 @@ Claude Code              未检测到      —                      [指定路�
 3. **首版之后再评估本地协议转换。** 借鉴 [CC Switch 的 Codex 路由说明](https://github.com/farion1231/cc-switch/blob/main/docs/guides/codex-deepseek-routing-guide-zh.md)。当 Harness 要求 Responses、上游仅支持 Chat Completions 时，可评估局部转换。只对验证通过的组合开放。转换不会增加账号权限、模型能力或套餐额度。
 
 如采用本地转换服务，仅监听本机，按运行和节点绑定短期凭据、目标端点和模型，隔离并行请求。测试多轮工具调用与返回 ID、流式增量、取消、错误、用量、图像输入和上下文接续。禁止为完成转换静默丢弃工具、审批或输入。原生 Harness 的文件变更、用户干预和审批仍由执行适配器负责。能回答一句话只证明基础连通。
+
+## 供应商图标来源
+
+使用各供应商官网和控制台公开的站点图标，构建时随 Web 分发。按预设主机或本地默认端口展示，仅用于辨识，不能证明服务身份。未知地址使用通用图标。
+
+- [deepseek](https://www.deepseek.com/favicon.ico)
+- [bailian](https://img.alicdn.com/imgextra/i1/O1CN01Es0c28049TL083Vo_!!6000000002263-2-tps-64-64.png)
+- [volcengine](https://portal.volccdn.com/obj/volcfe/misc/favicon.png)
+- [zhipu](https://open.bigmodel.cn/static/images/favicon.png)
+- [kimi](https://www.kimi.com/pwa-192.png)
+- [openai](https://openai.com/apple-icon.png)
+- [claude](https://claude.com/icon.png)
+- [gemini](https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png)
+- [openrouter](https://openrouter.ai/favicon/glyph.png)
+- [ollama](https://ollama.com/public/icon-64x64.png)
+- [lmstudio](https://lmstudio.ai/assets/marketing/logo-192x192.png)
+- [vllm](https://vllm.ai/vLLM-Logo.png)

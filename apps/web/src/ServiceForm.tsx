@@ -1,7 +1,35 @@
 import type { ChatClient, SaveService, ServiceView } from '@chordwork/client';
-import { Check, Download, KeyRound } from 'lucide-react';
+import { Check, Download, KeyRound, Server } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { explain } from './useChat.js';
+
+const brands = new Map([
+  ['api.deepseek.com', 'deepseek.ico'],
+  ['dashscope.aliyuncs.com', 'bailian.png'],
+  ['dashscope-intl.aliyuncs.com', 'bailian.png'],
+  ['ark.cn-beijing.volces.com', 'volcengine.png'],
+  ['open.bigmodel.cn', 'zhipu.png'],
+  ['api.z.ai', 'zhipu.png'],
+  ['api.moonshot.cn', 'kimi.png'],
+  ['api.kimi.com', 'kimi.png'],
+  ['api.openai.com', 'openai.png'],
+  ['api.anthropic.com', 'claude.png'],
+  ['generativelanguage.googleapis.com', 'gemini.png'],
+  ['openrouter.ai', 'openrouter.png'],
+  ['token-plan.maas.qwencloudapi.com', 'bailian.png'],
+  ['token-plan.maas.qianwenaiapi.com', 'bailian.png'],
+  ['127.0.0.1:11434', 'ollama.png'],
+  ['127.0.0.1:1234', 'lmstudio.png'],
+  ['127.0.0.1:8000', 'vllm.png'],
+]);
+export function ProviderMark({ address }: { address: string }) {
+  const icon = address ? brands.get(new URL(address).host) : undefined;
+  return (
+    <span className="providerMark" aria-hidden="true">
+      {icon ? <img src={`/providers/${icon}`} alt="" /> : <Server size={18} />}
+    </span>
+  );
+}
 
 const presets = [
   ['DeepSeek', 'https://api.deepseek.com', '国内服务'],
@@ -33,9 +61,7 @@ export function ProviderPicker({ choose }: { choose: (preset: Preset) => void })
               .filter((p) => p[2] === group)
               .map((p) => (
                 <button key={p[0]} type="button" onClick={() => choose(p)}>
-                  <span className="providerMark" aria-hidden="true">
-                    {p[1] ? p[0][0] : '＋'}
-                  </span>
+                  <ProviderMark address={p[1]} />
                   <span>
                     {p[0]}
                     <small>{p[1] ? new URL(p[1]).host : '手动配置接口地址'}</small>

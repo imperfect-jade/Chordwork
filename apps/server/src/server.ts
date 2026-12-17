@@ -7,7 +7,15 @@ const webRoot = new URL('../../web/dist/', import.meta.url);
 const health: ServiceHealth = { service: 'chordwork', apiVersion: 1, status: 'ok' };
 
 async function serveAsset(path: string, res: ServerResponse) {
-  // Only expose the entry document and generated Vite assets.
+  // Only expose bundled brand marks alongside the generated assets.
+  const mark = /^\/providers\/[a-z]+\.(png|ico)$/.exec(path);
+  if (mark) {
+    const bytes = await readFile(new URL(path.slice(1), webRoot));
+    res
+      .writeHead(200, { 'Content-Type': mark[1] === 'png' ? 'image/png' : 'image/x-icon' })
+      .end(bytes);
+    return;
+  }
   const file = path === '/' ? 'index.html' : path.slice(1);
   const page = file === 'index.html';
   if (!page && !/^assets\/[\w-]+\.(css|js|svg)$/.test(file)) {

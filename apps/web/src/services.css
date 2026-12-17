@@ -564,3 +564,17 @@
     padding: 16px;
   }
 }
+
+.providerMark:has(img) {
+  background: white;
+}
+.providerMark img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.pickList .modelRow > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}

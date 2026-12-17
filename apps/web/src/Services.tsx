@@ -19,6 +19,7 @@ import { Accounts } from './Accounts.js';
 import {
   billing,
   type Preset,
+  ProviderMark,
   ProviderPicker,
   protocols,
   refOf,
@@ -169,9 +170,7 @@ function Details({
   return (
     <section className="serviceDetail">
       <div className="row">
-        <span className="providerMark" aria-hidden="true">
-          {s.label[0]}
-        </span>
+        <ProviderMark address={s.baseUrl} />
         <h2>{s.label}</h2>
         <span className={usable ? 'badge good' : 'badge'}>{state(s)}</span>
       </div>
@@ -466,6 +465,7 @@ export default function Services({
                   className="modelRow"
                   onClick={() => accept(m.key)}
                 >
+                  <ProviderMark address={m.endpoint.startsWith('http') ? m.endpoint : ''} />
                   <span>
                     {m.name}
                     <small>
@@ -563,9 +563,7 @@ export default function Services({
                       aria-pressed={s.id === selectedService?.id}
                       onClick={() => setId(s.id)}
                     >
-                      <span className="providerMark" aria-hidden="true">
-                        {s.label[0]}
-                      </span>
+                      <ProviderMark address={s.baseUrl} />
                       <span>
                         {s.label}
                         <small>

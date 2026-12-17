@@ -1,6 +1,6 @@
 import type { ChatClient, ServiceView } from '@chordwork/client';
 import { useEffect, useRef, useState } from 'react';
-import { refOf } from './ServiceForm.js';
+import { ProviderMark, refOf } from './ServiceForm.js';
 import { explain } from './useChat.js';
 
 export function Accounts({
@@ -68,7 +68,14 @@ export function Accounts({
         const s = list.find((item) => item.source === 'oauth' && item.accountProvider === provider);
         return (
           <div className="hostItem" key={provider}>
-            <div>
+            <ProviderMark
+              address={
+                provider === 'openai'
+                  ? 'https://api.openai.com'
+                  : 'https://generativelanguage.googleapis.com'
+              }
+            />
+            <div style={{ flex: 1 }}>
               <strong>{name}</strong>
               <small>
                 {provider === 'openai'
