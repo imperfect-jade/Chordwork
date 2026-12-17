@@ -18,7 +18,9 @@ header select { font:inherit; font-size:13px; background:#f7f7fa; border:0; bord
 .controls { padding-bottom:16px }
 #card { border:1px solid #dcd9ef; border-radius:18px; margin-bottom:10px; box-shadow:0 3px 14px #28234b08; overflow:auto; max-height: min(55dvh, calc(100dvh - 234px)) }
 #tabs, .tools, .bottom, .meta { display:flex; align-items:center; gap:6px }
-#tabs { padding:8px 12px; background:#faf9ff; border-bottom:1px solid #efedf8; flex-wrap:wrap }
+.cardTop { display:flex; align-items:center; gap:6px; padding:8px 12px; background:#faf9ff; border-bottom:1px solid #efedf8 }
+#tabs { flex-wrap:wrap }
+#progress { white-space:nowrap }
 #tabs button { color:#646675; font-size:13px; gap:5px; padding:5px 10px }
 #tabs [aria-current=true], .tag { background:var(--pale); color:var(--accent) }
 #tabs [aria-current=true] { font-weight:600 }
@@ -35,7 +37,10 @@ h2 { font-size:16px; margin:0; font-weight:600 }
 .choice small { margin-left:auto; color:#686b79 }
 #note { display:block; width:100%; border:1px solid #dedfe8; border-radius:9px; resize:vertical; padding:9px 12px; margin-top:10px; line-height:1.5; min-height:43px; max-height:120px }
 #note:focus { outline:1px solid var(--accent) }
-.bottom { padding:10px 18px 13px }
+.bottom { padding:10px 18px 13px; justify-content:space-around; gap:0 }
+.bottom button { width:min(112px, 44%); padding:8px; margin:0; white-space:nowrap }
+#prev { background:#f4f4f8 }
+#prev:hover { background:#eaeaf1 }
 .primary { background:var(--accent); color:white; padding-inline:16px }
 .primary:hover:enabled { background:#5044ad }
 .primary:disabled { opacity:.42 }
@@ -52,7 +57,8 @@ h2 { font-size:16px; margin:0; font-weight:600 }
 @media(max-width:760px) {
   .nav, .crumb { display:none }
   header { gap:4px }
-  #tabs { gap:2px; padding:6px }
+  .cardTop { padding:6px }
+  #tabs { gap:2px }
   #tabs button { padding:5px 6px }
   #panel { padding:10px 12px 0 }
   .choice { flex-wrap:wrap; gap:5px 8px; padding:6px 10px }
@@ -84,7 +90,10 @@ h2 { font-size:16px; margin:0; font-weight:600 }
     <div class="timeline"><div class="column" id="history" role="log"></div></div>
     <div class="column controls">
       <section id="card" aria-label="待回答的问题">
-        <div id="tabs"></div>
+        <div class="cardTop">
+          <div id="tabs"></div>
+          <span class="muted" id="progress" role="status"></span>
+        </div>
         <div id="panel">
           <div id="edit">
             <div class="meta"><h2 id="title"></h2><span class="tag" id="kind"></span>
@@ -97,7 +106,6 @@ h2 { font-size:16px; margin:0; font-weight:600 }
         </div>
         <div class="bottom">
           <button id="prev">上一步</button>
-          <span class="muted" id="progress" role="status"></span>
           <button class="primary" id="next"></button>
         </div>
       </section>
