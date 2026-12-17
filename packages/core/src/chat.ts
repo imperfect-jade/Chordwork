@@ -5,6 +5,8 @@ import type {
   CommandRecord,
   History,
   ModelInfo,
+  QuestionReply,
+  Questions,
   SendInput,
   Turn,
 } from '@chordwork/contracts';
@@ -76,6 +78,7 @@ type Open = (
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
     skillBody?: string | undefined;
+    ask?: SessionOptions['ask'];
     webAccess?: SessionOptions['webAccess'];
   },
 ) => Promise<AgentSession>;
@@ -115,6 +118,13 @@ interface Job {
   webMode?: Turn['approvalMode'];
   trace?: TraceSink;
   activeTools?: Map<number, ToolTrace>;
+  question?: {
+    id: string;
+    busy: boolean;
+    resolve: (response: QuestionReply['response']) => void;
+    reject: () => void;
+    steer: (message: string) => Promise<void>;
+  };
   approval?: { id: string; resolve: (allow: boolean) => void };
 }
 
@@ -135,7 +145,16 @@ function selectContext(
     ) {
       omitted++;
     } else if (!checkpoint || sequence >= checkpoint.keepFrom) {
-      history.push({ input: turn.input, answer: turn.answer, sequence });
+      let input = turn.input;
+      let offset = 0;
+      for (const q of turn.questions ?? []) {
+        if (!q.response) continue;
+        const answer = turn.answer.slice(offset, q.offset);
+        history.push({ input, answer: `${answer}\n${JSON.stringify(q.items)}`, sequence });
+        input = 'message' in q.response ? q.response.message : JSON.stringify(q.response.answers);
+        offset = q.offset;
+      }
+      history.push({ input, answer: turn.answer.slice(offset), sequence });
     }
   });
   return { history, omitted };
@@ -552,9 +571,92 @@ export class Conversations {
   }
 
   private watch(job: Job) {
-    if (job.stopped || job.approval) return;
+    if (job.stopped || job.approval || job.question) return;
     clearTimeout(job.idle);
     job.idle = setTimeout(() => this.stop(job, 'timeout'), 120_000);
+  }
+
+  private async askQuestions(
+    job: Job,
+    items: Questions,
+    signal: AbortSignal,
+    steer: (message: string) => Promise<void>,
+  ) {
+    signal.throwIfAborted();
+    if (job.stopped || job.question || job.approval || job.commandActive)
+      throw new ChatError(409, '当前无法提问');
+    const id = crypto.randomUUID();
+    const record = { id, offset: job.turn.answer.length, items };
+    job.turn.questions ??= [];
+    job.turn.questions.push(record);
+    job.chat.awaitingReply = true;
+    clearTimeout(job.idle);
+    const wait = new Promise<QuestionReply['response']>((resolve, reject) => {
+      job.question = {
+        id,
+        busy: false,
+        resolve,
+        reject: () => reject(new Error('提问已取消')),
+        steer,
+      };
+    });
+    const abort = () => this.stop(job, 'cancelled');
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      this.publish(job);
+      return await wait;
+    } finally {
+      signal.removeEventListener('abort', abort);
+      delete job.chat.awaitingReply;
+      delete job.question;
+      this.watch(job);
+    }
+  }
+
+  async replyQuestion({ chatId, turnId, id, response }: QuestionReply) {
+    const job = this.jobs.get(chatId);
+    const pending = job?.question;
+    const record = job?.turn.questions?.at(-1);
+    if (
+      !job ||
+      job.stopped ||
+      job.turn.id !== turnId ||
+      !pending ||
+      pending.busy ||
+      pending.id !== id ||
+      record?.id !== id ||
+      record.response
+    )
+      throw new ChatError(409, '问题状态已改变，请查看最新对话');
+    if ('answers' in response) {
+      const answers = new Map(response.answers.map((a) => [a.id, a]));
+      if (
+        answers.size !== record.items.length ||
+        record.items.some((q) => {
+          const a = answers.get(q.id);
+          return (
+            !a ||
+            (!q.multi && a.ids.length > 1) ||
+            a.ids.some((key) => !q.choices.some((c) => c.id === key))
+          );
+        })
+      )
+        throw new ChatError(400, '答案与原问题不匹配');
+    }
+    pending.busy = true;
+    if ('message' in response) {
+      try {
+        await pending.steer(response.message);
+      } catch {
+        pending.busy = false;
+        throw new ChatError(409, '消息未能入队，请重试');
+      }
+      if (job.stopped || job.question !== pending) throw new ChatError(409, '问题已失效');
+    }
+    delete job.chat.awaitingReply;
+    record.response = response;
+    pending.resolve(response);
+    this.publish(job);
   }
 
   decideCommand(decision: CommandDecision) {
@@ -891,6 +993,7 @@ export class Conversations {
         sequence,
         checkpoint,
         skillBody,
+        ask: (items, signal, steer) => this.askQuestions(job, items, signal, steer),
         webAccess: job.web
           ? {
               signal: job.web.signal,
@@ -948,7 +1051,7 @@ export class Conversations {
         job.trace,
       );
       turn.status = result.status;
-      if (result.status === 'completed') turn.answer = result.text;
+      if (result.status === 'completed' && !turn.questions?.length) turn.answer = result.text;
 
       if (result.status === 'failed') turn.error ??= reasons[result.reason];
     } catch (error) {
@@ -1000,6 +1103,7 @@ export class Conversations {
     job.stopped = reason;
     job.probe?.abort();
     job.reviewStop?.abort();
+    job.question?.reject();
     job.web?.abort();
     job.approval?.resolve(false);
     void job.session?.cancel();

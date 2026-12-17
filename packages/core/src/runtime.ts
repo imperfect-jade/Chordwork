@@ -20,6 +20,13 @@ export interface ContextTurn {
 // Only the host may construct a session. This interface is never an HTTP payload.
 export interface SessionOptions {
   memory?: import('./memory.js').PersonalContext | undefined;
+  ask?:
+    | ((
+        items: import('@chordwork/contracts').Questions,
+        signal: AbortSignal,
+        steer: (message: string) => Promise<void>,
+      ) => Promise<import('@chordwork/contracts').QuestionReply['response']>)
+    | undefined;
   instructions: string;
   skillBody?: string | undefined;
   webAccess?:

@@ -1,3 +1,4 @@
+export type { QuestionReply, Questions } from '@chordwork/contracts';
 export * from './chat.js';
 
 import {

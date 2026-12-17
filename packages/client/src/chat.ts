@@ -427,6 +427,9 @@ export class ChatClient {
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
   }
+  async replyQuestion(reply: import('@chordwork/contracts').QuestionReply) {
+    await this.request('questions/reply', reply);
+  }
   async decideFile(decision: CommandDecision) {
     await this.request('files/decision', decision);
   }

@@ -10,6 +10,7 @@ interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'wo
     sequence: number;
     checkpoint: SessionOptions['checkpoint'];
     skillBody?: string | undefined;
+    ask?: SessionOptions['ask'];
     webAccess?: SessionOptions['webAccess'];
   };
 }
@@ -28,6 +29,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
           memory: options.continuity.memory,
           sequence: options.continuity.sequence,
           skillBody: options.continuity.skillBody,
+          ask: options.continuity.ask,
           webAccess: options.continuity.webAccess,
           ...(options.continuity.checkpoint ? { checkpoint: options.continuity.checkpoint } : {}),
           ...(!options.workspace ? { compactionBudget: new RequestBudget(1) } : {}),

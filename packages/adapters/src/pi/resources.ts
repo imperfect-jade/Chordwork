@@ -9,9 +9,11 @@ import {
   createExtensionRuntime,
   type Extension,
   estimateTokens,
+  type MessageEndEvent,
   type ResourceLoader,
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
+  type ToolCallEvent,
 } from '@earendil-works/pi-coding-agent';
 import { containsSecret } from '../sensitive.js';
 import { hiddenHistoryPath } from './review.js';
@@ -86,10 +88,35 @@ export function resources(
     unsafe: () => void;
     report: (m: Manifest) => void;
   },
+  interactive = false,
 ): ResourceLoader {
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
+  if (interactive) {
+    let first: string | undefined;
+    handlers.set('message_end', [
+      async (event) => {
+        const { message } = event as MessageEndEvent;
+        if (message.role === 'assistant') {
+          const ask = message.content.find(
+            (part) => part.type === 'toolCall' && part.name === 'ask_user',
+          );
+          first = ask?.type === 'toolCall' ? ask.id : undefined;
+        }
+      },
+    ]);
+    handlers.set('tool_call', [
+      async (event) => {
+        const call = event as ToolCallEvent;
+        if (first !== undefined && (call.toolName !== 'ask_user' || call.toolCallId !== first))
+          return {
+            block: true,
+            reason: 'Skipped because ask_user was in this batch. Reconsider after the user reply.',
+          };
+      },
+    ]);
+  }
   // Pi transforms a copy for each request. Keep this snapshot out of stored user turns and summaries.
   if (fileHistory || skillBody || readTask || budget)
     handlers.set('context_with_system', [

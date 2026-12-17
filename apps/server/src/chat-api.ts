@@ -47,6 +47,7 @@ import {
   pairingSchema,
   permissionChangeSchema,
   profileRef,
+  questionReplySchema,
   rebindApplySchema,
   rebindPreviewRequestSchema,
   recoveryApplyRequestSchema,
@@ -147,7 +148,7 @@ export class ChatApi {
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: task ? task.budget : continuity.webAccess ? null : 1,
+          maxRequests: task ? task.budget : null,
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
@@ -529,6 +530,10 @@ export class ChatApi {
           res,
           this.engine.send(input, this.services.resolve(input.modelKey)?.info, skill),
         );
+      }
+      if (path === '/v1/questions/reply') {
+        await this.engine.replyQuestion(parse(questionReplySchema, data));
+        return reply(res, { ok: true });
       }
       if (path === '/v1/cancel') {
         const { chatId, id } = parse(cancelSchema, data);

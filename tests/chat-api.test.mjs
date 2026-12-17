@@ -328,7 +328,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     rmSync(root, { force: true, recursive: true });
   });
   // Leave room for the tool table and output while testing post-response compaction.
-  mock.config.contextWindow = 17500;
+  mock.config.contextWindow = 18500;
   const model = await setupSmallWindow(web, mock);
   const dir = join(root, 'project');
   const project = await web.createProject({
@@ -352,7 +352,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
       maxRequests,
     };
     const events = await collect(cli, turn, () => web.send(turn));
-    assert.equal(events.at(-1).status, 'completed');
+    assert.equal(events.at(-1).status, 'completed', events.at(-1).error);
     return events.at(-1);
   }
   const first = await send('read the fixture');
@@ -399,7 +399,10 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     JSON.stringify(mock.requests.at(-1).body),
     /raw-file-private|file-answer-private|file-summary-private/,
   );
-  assert.equal(mock.requests.at(-1).body.tools?.length ?? 0, 0);
+  assert.deepEqual(
+    mock.requests.at(-1).body.tools.map((t) => t.function.name),
+    ['ask_user'],
+  );
 
   const moved = join(root, 'moved-project');
   renameSync(dir, moved);
@@ -631,4 +634,118 @@ test('T218 T219 paired debug pages enforce ownership, project safe fields and re
   assert.equal(cleared.calls, undefined);
   assert.deepEqual(cleared.usage, turn.usage);
   assert.equal(mock.requests.length, 2);
+});
+
+test('T130/T315/T322–325 Pi question replies are atomic, scoped and ordered', async (t) => {
+  const items = [
+    {
+      id: 'format',
+      title: '格式',
+      choices: [
+        { id: 'png', label: 'PNG' },
+        { id: 'jpg', label: 'JPEG' },
+      ],
+    },
+    {
+      id: 'files',
+      title: '附件',
+      multi: true,
+      choices: [
+        { id: 'a', label: 'A' },
+        { id: 'b', label: 'B' },
+      ],
+    },
+  ];
+  const ask = { tool: 'ask_user', args: { questions: items } };
+  const mock = await modelServer((_, n) =>
+    n === 1
+      ? { parts: ['先问'], calls: [ask, ask] }
+      : n === 2
+        ? { parts: ['解释'], ...ask }
+        : { parts: ['完成'] },
+  );
+  const app = await serve();
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const { web, cli } = app;
+  const model = await setupModel(cli, mock);
+  const input = message(model);
+  const answers = [
+    { id: 'format', ids: [], text: 'TIFF' },
+    { id: 'files', ids: ['a', 'b'], text: '保留说明' },
+  ];
+  let first;
+  const handled = new Set();
+  for await (const e of web.events(AbortSignal.timeout(15000))) {
+    if (e.type === 'ready') await cli.send(input);
+    if (e.type !== 'turn') continue;
+    const turn = e.turn;
+    if (turn.status !== 'running') {
+      assert.equal(turn.status, 'completed', turn.error);
+      assert.equal(turn.questions.length, 2);
+      assert.deepEqual(turn.questions[1].response.answers, answers);
+      assert.equal(turn.answer.slice(0, turn.questions[1].offset), '先问解释');
+      break;
+    }
+    const q = turn.questions?.at(-1);
+    if (!q || q.response || handled.has(q.id)) continue;
+    handled.add(q.id);
+    const ref = { chatId: turn.chatId, turnId: turn.id, id: q.id };
+    if (!first) {
+      assert.equal(mock.requests.length, 1);
+      first = ref;
+      await cli.replyQuestion({ ...ref, response: { message: '为什么推荐？' } });
+    } else {
+      assert.equal(mock.requests.length, 2);
+      await assert.rejects(cli.replyQuestion({ ...first, response: { answers } }));
+      for (const ids of [['a'], ['png', 'jpg'], ['png', 'png']]) {
+        await assert.rejects(
+          web.replyQuestion({
+            ...ref,
+            response: { answers: [{ ...answers[0], ids }, answers[1]] },
+          }),
+        );
+      }
+      const results = await Promise.allSettled(
+        [web, cli].map((c) => c.replyQuestion({ ...ref, response: { answers } })),
+      );
+      assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    }
+  }
+  assert.equal(mock.requests.length, 3);
+  assert.equal(JSON.stringify(mock.requests[1].body.messages).split('为什么推荐？').length, 2);
+  assert.match(JSON.stringify(mock.requests[2].body.messages), /保留说明/);
+  const next = message(model, input.chatId, 1);
+  await collect(cli, next, () => cli.send(next));
+  assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /为什么推荐？.*解释.*保留说明/);
+});
+
+test('T314 stopping a pending question invalidates the request without another model call', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({
+    tool: 'ask_user',
+    args: { questions: [{ id: 'text', title: '署名', choices: [] }] },
+  }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const { cli, web } = app;
+  const input = message(await setupModel(cli, mock));
+  for await (const e of web.events(AbortSignal.timeout(10000))) {
+    if (e.type === 'ready') await cli.send(input);
+    if (e.type !== 'turn' || !e.chat.awaitingReply) continue;
+    const { chat, turns } = await cli.history(input.chatId);
+    assert.ok(chat.awaitingReply);
+    const id = turns[0].questions[0].id;
+    const reply = { chatId: chat.id, turnId: input.id, id, response: { message: '取消后作答' } };
+    assert.equal((await web.cancel(chat.id, input.id)).status, 'cancelled');
+    await assert.rejects(cli.replyQuestion(reply));
+    assert.ok(!(await cli.history(chat.id)).chat.awaitingReply);
+    assert.equal(mock.requests.length, 1);
+    return;
+  }
+  assert.fail('no pending question');
 });

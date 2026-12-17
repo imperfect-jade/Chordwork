@@ -37,6 +37,7 @@ const skipSearch =
     ));
 
 const readOnlyTools = [
+  'ask_user',
   'diff',
   'file_history',
   'find',
@@ -1129,7 +1130,10 @@ test('T101 replacing a directory closes inherited and overridden file access and
     JSON.stringify(mock.requests[3].body.messages),
     /旧目录专用约束|回答引用旧目录资料/,
   );
-  assert.equal(mock.requests[3].body.tools?.length ?? 0, 0);
+  assert.deepEqual(
+    mock.requests[3].body.tools.map((t) => t.function.name),
+    ['ask_user'],
+  );
   assert.equal(promptCwd(mock.requests[3]), undefined);
   await cli.setPermission({ chatId: turn.chatId, mode: 'read-only', bindingVersion: 1 });
   await runTurn(cli, { ...followUp, id: crypto.randomUUID(), version: 2, permission: 'read-only' });
@@ -2318,7 +2322,10 @@ test('T156 only authorized project turns send the verified root to Pi', async (t
       /<cwd>|\/chordwork|untrusted-instructions-marker/,
     );
     assert.ok(!JSON.stringify(request.body).includes(absolute));
-    assert.equal(request.body.tools?.length ?? 0, 0);
+    assert.deepEqual(
+      request.body.tools.map((t) => t.function.name),
+      ['ask_user'],
+    );
   }
 });
 
@@ -3058,7 +3065,10 @@ test('permission snapshots are enforced before billing and project access is ind
     chatId: crypto.randomUUID(),
     id: crypto.randomUUID(),
   });
-  assert.equal(requests[4].body.tools?.length ?? 0, 0);
+  assert.deepEqual(
+    requests[4].body.tools.map((t) => t.function.name),
+    ['ask_user'],
+  );
   assert.equal((await web.history(turn.chatId)).chat.permission, 'read-only');
   await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
   assert.equal(existsSync(join(dir, 'game.ts')), false);
@@ -3105,7 +3115,10 @@ test('CLI default project access, new chat overrides and permission reset use th
   const first = await command(['send', 'new', '分析', '--project', id, '--permission', 'none']);
   const sibling = await command(['send', 'new', '分析', '--project', id]);
   assert.equal((await web.history(first.chatId)).chat.permission, 'none');
-  assert.equal(requests[0].body.tools?.length ?? 0, 0);
+  assert.deepEqual(
+    requests[0].body.tools.map((t) => t.function.name),
+    ['ask_user'],
+  );
   assert.ok(!requests[1].body.tools.some((t) => t.function.name === 'edit'));
   await command(['permission', first.chatId, 'inherit']);
   await web.setPermission({ projectId: id, mode: 'workspace-write' });

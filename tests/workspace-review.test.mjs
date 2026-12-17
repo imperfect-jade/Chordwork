@@ -136,7 +136,10 @@ test('a project downgrade removes tools from an existing inherited session and p
   assert.deepEqual(readdirSync(root), [path]);
   await cli.setPermission({ projectId, mode: 'none' });
   await run(2, 'none');
-  assert.equal(requests.at(-1).body.tools?.length ?? 0, 0);
+  assert.deepEqual(
+    requests.at(-1).body.tools.map((t) => t.function.name),
+    ['ask_user'],
+  );
   assert.equal((await web.readFile(projectId, path)).text, 'original');
   assert.equal((await cli.history(chatId)).turns.length, 3);
 });

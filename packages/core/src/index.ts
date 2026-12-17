@@ -21,6 +21,9 @@ export {
   gitIndexEditSchema,
   gitQuerySchema,
   gitVersionSchema,
+  type QuestionReply,
+  type Questions,
+  questionsSchema,
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './error.js';

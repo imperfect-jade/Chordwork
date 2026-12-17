@@ -24,6 +24,7 @@ import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
 import { knowledgeDefinitions } from './knowledge.js';
+import { questionTool } from './questions.js';
 import { fileHistoryContext, resources } from './resources.js';
 import { taskDefinitions } from './tasks.js';
 import { workspaceTools } from './tools.js';
@@ -81,6 +82,12 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];
+  if (options.ask)
+    customTools.push(
+      questionTool(options.ask, (message) =>
+        session.prompt(message, { streamingBehavior: 'steer', expandPromptTemplates: false }),
+      ),
+    );
   if (options.workspace?.knowledge)
     customTools.push(...knowledgeDefinitions(options.workspace.knowledge, active));
   if (options.workspace?.tasks)
@@ -258,6 +265,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         }
       },
     },
+    !!options.ask,
   );
   const web = options.webAccess
     ? await (await import('./web-access.js')).openWebAccess(
@@ -281,6 +289,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     await web?.close();
     throw error;
   });
+  if (options.ask) await session.bindExtensions({ mode: 'rpc' });
   const unsubscribe = session.subscribe((event) => {
     if (!current) return;
     if (event.type === 'tool_execution_start') current.trace?.start(event.toolCallId);

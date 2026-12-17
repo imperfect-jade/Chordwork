@@ -179,12 +179,66 @@ export const chatSchema = z.object({
   updated: count,
   version: count,
   running: z.boolean(),
+  awaitingReply: z.literal(true).optional(),
 });
+const questionId = z.string().trim().min(1);
+const uniqueIds = (items: { id: string }[]) =>
+  new Set(items.map((x) => x.id)).size === items.length;
+export const questionsSchema = z
+  .array(
+    z.strictObject({
+      id: questionId,
+      title: questionId,
+      short: questionId.optional(),
+      multi: z.boolean().optional(),
+      choices: z
+        .array(
+          z.strictObject({
+            id: questionId,
+            label: questionId,
+            hint: questionId.optional(),
+            recommended: z.boolean().optional(),
+          }),
+        )
+        .refine(uniqueIds),
+    }),
+  )
+  .min(1)
+  .refine(uniqueIds);
+const answersSchema = z
+  .array(
+    z
+      .strictObject({
+        id: questionId,
+        ids: z.array(questionId).refine((ids) => new Set(ids).size === ids.length),
+        text: z.string(),
+      })
+      .refine((a) => a.ids.length > 0 || !!a.text.trim()),
+  )
+  .min(1)
+  .refine(uniqueIds);
+const responseSchema = z.union([
+  z.strictObject({ answers: answersSchema }),
+  z.strictObject({ message: z.string().refine((s) => !!s.trim()) }),
+]);
+export const questionReplySchema = z.strictObject({
+  chatId: id,
+  turnId: id,
+  id,
+  response: responseSchema,
+});
+export type QuestionReply = z.infer<typeof questionReplySchema>;
+export type Questions = z.infer<typeof questionsSchema>;
 export const turnSchema = z.object({
   id,
   chatId: id,
   input: z.string(),
   answer: z.string(),
+  questions: z
+    .array(
+      z.object({ id, offset: count, items: questionsSchema, response: responseSchema.optional() }),
+    )
+    .optional(),
   thinking: z.string().optional(),
   webAccess: z.literal(true).optional(),
   webApproval: z
