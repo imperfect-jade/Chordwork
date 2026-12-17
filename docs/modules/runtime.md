@@ -4,6 +4,8 @@
 
 ## 内置运行时
 
+普通会话继续使用 Pi Coding Agent。用户提问与后台 Agent 的候选接入路径、SQLite 恢复实验和重发风险见[Pi Durable 与 pi-kit 运行时调研](../23-Pi-Durable与pi-kit运行时调研.md)。当前未引入 Pi Durable。
+
 ### M0 实现进度
 
 已固定 Pi Coding Agent SDK 1.10.0。运行 `npm run typecheck` 后执行 `node --test tests/pi.test.mjs` 可单独复现。测试使用真实 SDK 和回环 HTTP 服务，模拟 Chat Completions 的流式响应，另外通过 tests/services.test.mjs 模拟 Responses、Anthropic Messages、Gemini 流式接口和两种订阅账户回调。未连接用户账号或外部厂商。
