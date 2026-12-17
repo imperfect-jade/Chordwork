@@ -578,3 +578,28 @@
   flex: 1;
   min-width: 0;
 }
+
+.profile .limitEditor {
+  border: 1px solid #dedee6;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.profile .limitEditor summary {
+  margin: 0;
+  color: inherit;
+}
+.profile .limitEditor small {
+  display: block;
+}
+.limitEditor[open] summary {
+  margin-bottom: 10px;
+}
+.profile .limitEditor input {
+  min-width: 0;
+  width: 100%;
+}
+.limitEditor button {
+  margin-top: 8px;
+}

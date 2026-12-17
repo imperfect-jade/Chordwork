@@ -583,6 +583,18 @@ test('T309 T310 model limits migrate once and remain scoped to the endpoint', as
   check.close();
   app = await serve(path);
   const [m] = await app.client.services();
+  const preview = await app.client.modelLimits({ baseUrl: old.baseUrl, models: old.models });
+  assert.deepEqual(preview, m.effective);
+  assert.equal(
+    (
+      await app.client.modelLimits({
+        baseUrl: old.baseUrl,
+        models: old.models,
+        protocol: 'anthropic',
+      })
+    )[0].source,
+    'estimate',
+  );
   assert.equal(m.id, s.id);
   assert.deepEqual(
     m.effective.map((x) => [x.source, x.contextWindow, x.maxTokens]),

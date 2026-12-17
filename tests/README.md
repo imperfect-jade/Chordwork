@@ -14,6 +14,8 @@
 
 ## 调试图表
 
+同一浏览器环境可运行 `node --test tests/model-limits.browser.mjs`，使用内存服务和虚构凭据检查逐模型限额、错误提示及恢复自动配置。
+
 常规测试包含 `debug-chart.test.mjs` 的数值和字段边界。可选浏览器测试使用生产构建、临时项目与回环模拟服务。在已有 Playwright 和 Chromium 的环境中执行 `npm run build` 后运行 `node --test tests/debug-chart.browser.mjs`。外部 Playwright 可通过 `NODE_PATH` 指向其所在的 node_modules，使用已安装的 Edge 时设置 `CHORDWORK_BROWSER_CHANNEL=msedge`。测试显式模拟脚本下载失败和组件异常。
 
 ## 单 Agent 项目文件

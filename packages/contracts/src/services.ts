@@ -13,6 +13,14 @@ const models = z
   .max(100)
   .refine((items) => new Set(items).size === items.length);
 const protocol = z.enum(['chat-completions', 'responses', 'anthropic', 'gemini']).optional();
+export function automaticOutput(
+  windowSize: number,
+  ceiling: number | undefined,
+  knownWindow: boolean,
+) {
+  const target = knownWindow ? Math.min(16384, Math.max(2048, Math.floor(windowSize / 8))) : 4096;
+  return Math.min(target, ceiling ?? target);
+}
 const windowSize = z.int().min(8192).max(10000000);
 const outputSize = z.int().min(1).max(1000000);
 const limits = z

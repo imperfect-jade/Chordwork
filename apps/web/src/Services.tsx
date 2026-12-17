@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Accounts } from './Accounts.js';
 import {
   billing,
+  limitSources,
   type Preset,
   ProviderMark,
   ProviderPicker,
@@ -259,9 +260,6 @@ function Details({
             管理模型
           </button>
         )}
-        <small>
-          窗口 {s.contextWindow.toLocaleString()} · 输出 {s.maxTokens.toLocaleString()}
-        </small>
       </div>
       {error && (
         <p className="error" role="alert">
@@ -271,7 +269,8 @@ function Details({
       {s.source !== 'demo' && (
         <small>每次只测试一项。工具检测只验证返回格式，不执行工具。图片能力未检测。</small>
       )}
-      {s.models.map((name) => {
+      {s.effective.map(({ model: name, contextWindow, maxTokens, source, ceiling }) => {
+        const override = s.limits.find((v) => v.model === name);
         const item = models.find((m) => m.service === s.id && m.name === name);
         const report = s.checks.find((c) => c.model === name && !c.kind);
         const tool = s.checks.find((c) => c.model === name && c.kind === 'tools');
@@ -321,6 +320,12 @@ function Details({
                 </button>
               </div>
             </div>
+            <small>
+              {limitSources[source]} · 窗口 {contextWindow.toLocaleString()}（
+              {override?.contextWindow ? '手动' : '自动'}） · 输出 {maxTokens.toLocaleString()}（
+              {override?.maxTokens ? '手动' : '自动'}）
+              {ceiling && ` · 最大输出 ${ceiling.toLocaleString()}`}
+            </small>
             {report ? (
               <div className="report">
                 <span className={report.ok ? 'success' : 'danger'}>{report.detail}</span>
@@ -354,7 +359,7 @@ function Details({
                 </strong>
                 <p>
                   向 {s.label} 的 {name} 发送{tools ? '模拟工具定义和固定指令' : '固定短句'}
-                  ，最多输出 {Math.min(s.maxTokens, tools ? 128 : 64)}{' '}
+                  ，最多输出 {Math.min(maxTokens, tools ? 128 : 64)}{' '}
                   token，可能计费。不发送对话或文件。
                 </p>
                 <footer>

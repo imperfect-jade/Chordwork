@@ -14,6 +14,7 @@ import {
 } from '@chordwork/contracts';
 
 export {
+  automaticOutput,
   localAddress,
   MAX_REQUEST_LIMIT,
   SERVER_PORT_FILE,

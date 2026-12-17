@@ -198,7 +198,21 @@ function RequestDetail({
   const made = tools.filter((t) => t.request === r.id);
   const sum = (repeat: boolean | null) =>
     r.tools.reduce((s, t) => s + (t.repeat === repeat ? t.length : 0), 0);
-  if (r.state === 'blocked') return <p>未发送，不计入请求次数。</p>;
+  if (r.state === 'blocked')
+    return (
+      <>
+        <p>未发送，不计入请求次数。</p>
+        {r.manifest && (
+          <p>
+            窗口 {r.manifest.window} · 输入估算 {r.manifest.estimated} · 输出预留{' '}
+            {r.manifest.output} ·{' '}
+            {r.manifest.shortfall
+              ? `扣除安全余量后还差 ${r.manifest.shortfall} Token`
+              : '请求预算不足或已停止'}
+          </p>
+        )}
+      </>
+    );
   return (
     <>
       <h4>Token 用量</h4>
@@ -220,6 +234,16 @@ function RequestDetail({
       {r.manifest && (
         <details>
           <summary>上下文来源与预算</summary>
+          {r.manifest.beforeCompression !== undefined && (
+            <p>压缩前估算 {r.manifest.beforeCompression} Token</p>
+          )}
+          {r.manifest.requested !== undefined && (
+            <p>
+              {r.manifest.automatic ? '自动' : '手动'}输出上限 {r.manifest.requested} · 实际请求{' '}
+              {r.manifest.output}
+              {r.manifest.output < r.manifest.requested ? '（按剩余空间调降）' : ''}
+            </p>
+          )}
           <p>
             必选估算 {r.manifest.estimated} · 输出预留 {r.manifest.output} · 窗口{' '}
             {r.manifest.window} Token

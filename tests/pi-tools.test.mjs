@@ -718,3 +718,45 @@ test('T311 T312 automatic output shrinks on the wire, manual limits block before
     }
   }
 });
+
+test('T311 recompute output after a tool result without repeating the tool', async (t) => {
+  let reads = 0;
+  const mock = await modelServer((_, n) => (n === 1 ? read : { parts: ['ok'] }));
+  t.after(() => mock.close());
+  const session = await createPiRuntime({
+    ...mock.config,
+    contextWindow: 12288,
+    maxTokens: 4096,
+    autoOutput: true,
+    tokenField: 'max_tokens',
+  }).open({
+    instructions: 'Test',
+    budget: new RequestBudget(2),
+    workspace: projectWorkspace(
+      {
+        read: async () => {
+          reads++;
+          return 'a'.repeat(18000);
+        },
+      },
+      false,
+    ),
+  });
+  t.after(() => session.close());
+  const rows = [];
+  const result = await session.run(
+    'read',
+    () => {},
+    (r) => rows.push(r),
+  );
+  assert.equal(result.status, 'completed');
+  assert.equal(reads, 1);
+  const limits = mock.requests.map((r) => r.body.max_tokens);
+  assert.equal(limits.length, 2);
+  assert.equal(limits[0], 4096);
+  assert.ok(limits[1] >= 512 && limits[1] < limits[0]);
+  assert.deepEqual(
+    rows.filter((r) => r.kind === 'request' && r.end).map((r) => r.manifest.output),
+    limits,
+  );
+});

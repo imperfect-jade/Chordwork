@@ -10,6 +10,7 @@ import {
 } from '@chordwork/adapters';
 import {
   type AccountProvider,
+  automaticOutput,
   type ConnectionInput,
   type ModelInfo,
   type SaveService,
@@ -83,11 +84,13 @@ function resolveLimit(s: LimitInput, model: string): ServiceView['effective'][nu
   const known = endpoint ?? piLimits(s.baseUrl, s.protocol, model);
   const override = s.limits.find((v) => v.model === model);
   const contextWindow = override?.contextWindow ?? known?.capacity ?? 32768;
-  const auto =
-    known || override?.contextWindow
-      ? Math.min(16384, Math.max(2048, Math.floor(contextWindow / 8)))
-      : 4096;
-  const maxTokens = override?.maxTokens ?? Math.min(auto, known?.ceiling ?? auto);
+  const maxTokens =
+    override?.maxTokens ??
+    automaticOutput(
+      contextWindow,
+      known?.ceiling,
+      !!known || override?.contextWindow !== undefined,
+    );
   if (known && (contextWindow > known.capacity || maxTokens > (known.ceiling ?? Infinity)))
     throw new ChatError(400, '配置超过已识别的模型容量或最大输出');
   if (contextWindow - maxTokens < 1024)

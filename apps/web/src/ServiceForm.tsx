@@ -1,8 +1,102 @@
-import type { ChatClient, SaveService, ServiceView } from '@chordwork/client';
+import {
+  automaticOutput,
+  type ChatClient,
+  type SaveService,
+  type ServiceView,
+} from '@chordwork/client';
 import { Check, Download, KeyRound, Server } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { explain } from './useChat.js';
 
+export const limitSources = { pi: 'Pi 目录', endpoint: '服务商', estimate: '估计值' };
+type Override = ServiceView['limits'][number];
+function ModelLimits({
+  model,
+  info,
+  value,
+  change,
+}: {
+  model: string;
+  info: ServiceView['effective'][number] | undefined;
+  value: Override;
+  change: (v: Override) => void;
+}) {
+  const capacity = info?.capacity ?? 32768;
+  const windowSize = value.contextWindow ?? capacity;
+  const auto = automaticOutput(
+    windowSize,
+    info?.ceiling,
+    info?.capacity !== undefined || value.contextWindow !== undefined,
+  );
+  const output = value.maxTokens ?? auto;
+  const remaining = windowSize - output;
+  const warning =
+    remaining < 1024
+      ? `仅剩 ${remaining.toLocaleString()} Token，请至少留出 1,024 Token。`
+      : info?.capacity && windowSize > info.capacity
+        ? '窗口超过模型容量。'
+        : info?.ceiling && output > info.ceiling
+          ? '输出超过模型上限。'
+          : '';
+  return (
+    <details className="limitEditor">
+      <summary>
+        <strong>{model}</strong>
+        <small>
+          {info ? limitSources[info.source] : '正在识别'} · 窗口 {windowSize.toLocaleString()} ·
+          输出 {output.toLocaleString()} ·{' '}
+          {value.contextWindow || value.maxTokens ? '自定义' : '自动'}
+        </small>
+      </summary>
+      <small>
+        模型容量 {info?.capacity?.toLocaleString() ?? '未知'} · 最大输出{' '}
+        {info?.ceiling?.toLocaleString() ?? '未知'}。留空使用自动值。
+      </small>
+      <div className="fieldGrid">
+        <label>
+          上下文窗口
+          <input
+            type="number"
+            min={8192}
+            max={info?.capacity ?? 10000000}
+            value={value.contextWindow ?? ''}
+            placeholder={`自动 · ${capacity.toLocaleString()}`}
+            onChange={(e) =>
+              change({
+                ...value,
+                contextWindow: e.target.value ? Number(e.target.value) : undefined,
+              })
+            }
+          />
+        </label>
+        <label>
+          单次输出上限
+          <input
+            type="number"
+            min={1}
+            max={info?.ceiling ?? 1000000}
+            value={value.maxTokens ?? ''}
+            placeholder={`自动 · ${auto.toLocaleString()}`}
+            onChange={(e) =>
+              change({ ...value, maxTokens: e.target.value ? Number(e.target.value) : undefined })
+            }
+          />
+        </label>
+      </div>
+      <small aria-live="polite">
+        输入空间约 {remaining.toLocaleString()} Token，包含系统提示、工具和安全余量。
+      </small>
+      <button className="linkButton" type="button" onClick={() => change({ model })}>
+        恢复自动配置
+      </button>
+      {warning && (
+        <p role="alert" className="error">
+          {warning}
+        </p>
+      )}
+    </details>
+  );
+}
 const brands = new Map([
   ['api.deepseek.com', 'deepseek.ico'],
   ['dashscope.aliyuncs.com', 'bailian.png'],
@@ -168,10 +262,36 @@ export function ServiceForm({
         .filter(Boolean),
     ),
   );
+  const [limits, setLimits] = useState<Override[]>(original?.limits ?? []);
+  const [preview, setPreview] = useState<ServiceView['effective']>(original?.effective ?? []);
+  const [previewError, setPreviewError] = useState('');
+  const ids = JSON.stringify(models);
+  useEffect(() => {
+    let active = true;
+    setPreview([]);
+    setPreviewError('');
+    const selected: string[] = JSON.parse(ids);
+    if (!base.trim() || !selected.length || selected.length > 100) return;
+    const timer = setTimeout(() => {
+      client
+        .modelLimits({ baseUrl: base, protocol, models: selected })
+        .then((rows) => {
+          if (active) setPreview(rows);
+        })
+        .catch((e) => {
+          if (active) setPreviewError(explain(e));
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [base, protocol, ids, client]);
   const matches = catalog.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase()));
   const combined = Array.from(new Set([...models, ...matches]));
   function changeAddress(url: string) {
     if (base !== url) {
+      setLimits([]);
       setSecret('');
       setVisible(false);
       setFilter('');
@@ -221,8 +341,11 @@ export function ServiceForm({
         ...(secret.trim() ? { apiKey: secret } : {}),
         remember: data.has('remember'),
         billing: data.get('billing') as SaveService['billing'],
-        contextWindow: Number(data.get('contextWindow')),
-        maxTokens: Number(data.get('maxTokens')),
+        limits: limits.filter(
+          (v) =>
+            models.includes(v.model) &&
+            (v.maxTokens !== undefined || v.contextWindow !== undefined),
+        ),
         tokenField: protocol === 'chat-completions' ? tokenField : 'auto',
       });
       saved(result, original?.id ?? result.at(-1)?.id ?? '');
@@ -247,6 +370,7 @@ export function ServiceForm({
           <select
             value={protocol}
             onChange={(e) => {
+              setLimits([]);
               setProtocol(e.target.value as keyof typeof protocols);
               setSecret('');
               setVisible(false);
@@ -440,6 +564,34 @@ export function ServiceForm({
             ? '启用服务后才能用已保存的密钥读取列表。'
             : '读取列表仅向上方地址发送请求。保存不会调用模型。'}
         </small>
+        {models.length > 0 && models.length <= 100 && (
+          <>
+            <h3>模型窗口与输出</h3>
+            <small>展开模型可单独调整。自动输出会随剩余空间降低。</small>
+            {previewError && (
+              <p role="alert" className="error">
+                {previewError}
+              </p>
+            )}
+            {models.map((model) => {
+              const previous =
+                keep && !secret
+                  ? original?.effective.find((x) => x.model === model && x.source === 'endpoint')
+                  : undefined;
+              return (
+                <ModelLimits
+                  key={model}
+                  model={model}
+                  info={previous ?? preview.find((v) => v.model === model)}
+                  value={limits.find((v) => v.model === model) ?? { model }}
+                  change={(next) =>
+                    setLimits((items) => [...items.filter((v) => v.model !== model), next])
+                  }
+                />
+              );
+            })}
+          </>
+        )}
         <details>
           <summary>高级参数</summary>
           <div className="fieldGrid">
@@ -455,28 +607,6 @@ export function ServiceForm({
                 <option>max_tokens</option>
                 <option>max_completion_tokens</option>
               </select>
-            </label>
-            <label>
-              上下文窗口
-              <input
-                type="number"
-                name="contextWindow"
-                required
-                min={8192}
-                max={10000000}
-                defaultValue={original?.contextWindow ?? 32768}
-              />
-            </label>
-            <label>
-              输出上限
-              <input
-                type="number"
-                name="maxTokens"
-                required
-                min={1}
-                max={1000000}
-                defaultValue={original?.maxTokens ?? 4096}
-              />
             </label>
           </div>
         </details>
