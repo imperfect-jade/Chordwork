@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>个性化与记忆 · Chordwork 交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#242630;--line:#e8e8ed;--muted:#686b7a;--accent:#6054c8;--pale:#eeecff}
+body{margin:0;min-height:100dvh;background:#f6f6fa;display:grid;place-items:center}
+button,textarea,input,select{font:inherit;color:inherit;background:white;border:1px solid #dcdde5;border-radius:9px;padding:7px 12px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;white-space:nowrap;font-size:13px}
+button:hover{background:#f4f4f9}
+button:disabled{cursor:default;background:transparent;color:var(--muted)}
+button:focus-visible,textarea:focus,input:focus,select:focus{outline:2px solid #9890e9;outline-offset:2px}
+textarea{resize:vertical;display:block;width:100%;padding:12px 14px;line-height:1.8;min-height:88px}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;flex:none}
+h1,h2,p{margin:0}
+header h1[tabindex="-1"]:focus{outline:none}
+h1{font-size:18px} h2{font-size:16px;font-weight:600}
+.row,header,nav,.bar{display:flex;align-items:center;gap:12px}
+.row>div,.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.bar{justify-content:space-between;gap:8px}
+small,.note{font-size:13px;color:var(--muted)}
+.mini{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:5px}
+.mini svg{width:14px;height:14px}
+.bare,nav button{background:none;border:0;padding:8px}
+.primary,.primary:hover{background:var(--accent);color:white;border-color:transparent}
+.danger{color:#b23041}
+.selected,nav button.selected:hover{background:var(--pale);color:#5344b6}
+dialog{padding:0;border:1px solid #e3e3eb;color:inherit;border-radius:19px;box-shadow:0 22px 90px #16142c26;width:min(470px,94vw);max-width:none;max-height:94dvh}
+dialog::backdrop{background:#22233336}
+#panel{width:min(1030px,94vw);height:min(740px,92dvh)}
+#panel[open]{display:flex;flex-direction:column}
+#panel::backdrop{background:#eeeef5}
+header{padding:15px 24px;border-bottom:1px solid var(--line)}
+nav{padding:12px 24px;gap:7px;border-bottom:1px solid var(--line);overflow-x:auto;flex-shrink:0}
+nav button{padding:8px 12px}
+main{overflow:auto;flex:1}
+.page{max-width:804px;padding:22px 32px 16px;margin:auto}
+.page>section+section{margin-top:19px}
+.caption{margin:4px 0 12px}
+.box{border:1px solid var(--line);border-radius:13px;overflow:hidden;margin-top:11px}
+.box>.row,.box>.item{width:100%;border:0;border-radius:0;text-align:left;justify-content:flex-start;padding:11px 18px;font-size:14px;gap:14px}
+.box>*+*{border-top:1px solid var(--line)!important}
+.box .row>svg{color:#636578}
+.box small,.stack small{display:block;margin-top:3px;white-space:normal}
+.box .row span.grow{white-space:normal}
+.toggle{padding:3px;width:38px;height:22px;border:0;border-radius:13px;background:#c7c8d2;justify-content:flex-start;flex:none}
+.toggle:after{content:"";width:16px;height:16px;background:white;box-shadow:0 1px 3px #0002;border-radius:50%}
+.toggle[aria-checked=true]{background:var(--accent);justify-content:flex-end}
+.soft{color:#5141b3;background:#f3f1ff;padding:3px 9px;border-radius:20px;font-size:12px}
+.pad{padding:23px}
+.pad>*+*,.stack>*+*{margin-top:14px}
+.foot{display:flex;gap:9px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.subtitle{font-size:13px;color:var(--muted);margin-top:4px}
+.search{position:relative;flex:1;min-width:80px}
+.search svg{position:absolute;left:11px;top:11px;color:var(--muted)}
+.search input{width:100%;padding-left:36px}
+.entry,.entry>span{white-space:normal;overflow-wrap:anywhere}
+.entry small{font-size:12px}
+.marker{display:grid;place-items:center;background:#f1efff;color:#6358bb;height:33px;width:33px;flex:none;border-radius:10px}
+.marked{background:#f2f4f7;color:#55586a}
+.sources{max-height:170px;overflow:auto;background:#f7f7fa;border-radius:10px;padding:12px;font-size:13px}
+.sources>div+div{margin-top:10px}
+label{display:block;font-weight:600}
+label+textarea,label+select{margin-top:7px}
+#snack{position:fixed;bottom:5dvh;left:50%;transform:translateX(-50%);background:#282934;color:white;box-shadow:0 4px 14px #0002;border-radius:10px;max-width:92vw;padding:9px 16px;display:flex;align-items:center;gap:12px;z-index:3}
+#snack:empty{display:none}
+#snack button{border:0;padding:2px 5px;color:#d6cfff;background:transparent}
+.demo{width:min(560px,92vw);padding:30px;border-radius:18px;background:white;box-shadow:0 14px 40px #24253312}
+.note{font-size:12px;margin-top:12px}
+@media(max-width:720px){
+  #panel{height:100dvh;width:100vw;max-height:none;border:0;border-radius:0}
+  header{padding:10px 14px} nav{padding:8px 14px;gap:4px} nav button{padding:7px}
+  .page,.pad{padding:16px}.box>.row,.box>.item{padding:11px 12px;gap:9px}
+  .page>section+section{margin-top:18px}.box>.row>svg:first-child{display:none}.row{gap:8px}
+  .mini{font-size:11px}.entry .marker{display:none}
+  #snack{width:max-content;bottom:18px}
+  .bar.wrap{align-items:flex-start;flex-direction:column}
+  .stack select{max-width:100%}
+}
+</style>
+<body>
+<div class="demo stack">
+  <h1>Chordwork · 个性化交互原型</h1>
+  <p>游戏开发 / 阴影采样优化</p>
+  <p class="subtitle">仅使用示例数据。关闭弹窗后仍可修改本次对话设置，刷新页面恢复初始示例。</p>
+  <div class="row"><button id="local">本次对话的记忆</button><button class="primary" id="open">打开个性化设置</button></div>
+</div>
+<dialog id="panel" aria-label="设置">
+  <header><h1 class="grow" tabindex="-1" autofocus>设置</h1><button class="bare" id="close" aria-label="关闭设置"></button></header>
+  <nav aria-label="设置分类"></nav>
+  <main></main>
+  <div id="snack" role="status"></div>
+</dialog>
+<dialog id="popup" aria-labelledby="title"></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const panel=$('#panel'), popup=$('#popup'), main=$('main');
+const paths={
+  cloud:'M7 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.4 2A4 4 0 0 1 19 19Z',
+  user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21c0-8 16-8 16 0',
+  pc:'M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 17v4m-4 0h8',
+  plugin:'M4 5h5a3 3 0 1 1 6 0h5v5a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H4v-6a3 3 0 1 0 0-6Z',
+  term:'m4 5 7 7-7 7m9 0h7',
+  tune:'M4 6h7m4 0h5M4 18h3m4 0h9M15 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  close:'M6 6l12 12M18 6 6 18',go:'m9 6 6 6-6 6',back:'m10 5-7 7 7 7M4 12h16',
+  book:'M5 5q0-2 2-2h12v18H7q-2 0-2-2Zm0 14q0-2 2-2h12M9 7h6',
+  learn:'M10 4q1 9 9 9-8 1-9 9-1-8-9-9 8 0 9-9ZM19 2v6m-3-3h6',
+  chat:'M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2Z',
+  pin:'m6 12 6-6V3l9 9h-3l-6 6v2L4 12ZM8 16l-5 5',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6'
+};
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const seed=[
+  ['默认用中文解释代码，保留英文技术术语。','明确指定',['游戏开发 · 代码讲解']],
+  ['讨论架构时，先列出关键取舍，再给出建议。','自动学习',['游戏开发 · 渲染架构','笔记工具 · 同步设计','课程项目 · 方案对比']],
+  ['汇报测试结果时，区分模拟测试与真实运行。','自动学习',['笔记工具 · 离线测试','游戏开发 · 帧率检查','课程项目 · 验收']],
+  ['给出渲染优化建议时，附上帧时间变化。','明确指定',['游戏开发 · 性能分析']]
+];
+let memories=seed.map(([text,kind,source],id)=>({id,text,kind,source,scope:id===3?'仅游戏开发':'所有项目与独立对话'}));
+const quotes=[
+  ['记住，以后讲解代码用中文，技术术语保留英文。'],
+  ['先讲清楚两种渲染方式的取舍，再推荐。','建议放到最后，先说各自的代价。','先对比方案，最后说你会怎么选。'],
+  ['标一下哪些结果是模拟的。','请分开说明模拟数据和实机帧率。','汇报时把模拟和真实运行分开。'],
+  ['这个项目以后优化渲染时，顺便列出前后的帧耗时。']
+];
+let instruction='复杂任务先和我讨论方案。编写代码时，优先复用项目已有的实现。';
+const defaults={use:true,learn:true};
+let overrides={},timer,query='',filter='全部来源';
+const title={use:'使用个人记忆',learn:'从对话中学习'};
+const desc={use:'回答时参考已保存的偏好。关闭后仍保留记忆。',learn:'根据你反复表达的习惯调整回答，临时要求只在当次任务生效。'};
+const keys=Object.keys(defaults);
+const effective=k=>overrides[k]??defaults[k];
+const state=()=>keys.every(k=>overrides[k]===undefined)?'跟随本机设置':keys.map(k=>effective(k)?(k==='use'?'使用':'学习'):(k==='use'?'不使用':'不学习')).join(' · ');
+const toggle=(k,v)=>'<button type="button" role="switch" class="toggle" aria-label="'+title[k]+'" aria-checked="'+v+'"></button>';
+const toggleRow=(k,v)=>'<div class="row">'+icon(k==='use'?'book':'learn')+'<div>'+title[k]+'<small>'+desc[k]+'</small></div>'+toggle(k,v)+'</div>';
+$('#close').innerHTML=icon('close');
+$('nav').innerHTML=['模型服务','订阅账户','本机 Harness','插件','终端','个性化与记忆'].map((t,i)=>
+  '<button '+(i===5?'class="selected" aria-current="page"':'disabled title="此原型仅演示个性化设置"')+'>'+icon(['cloud','user','pc','plugin','term','tune'][i])+t+'</button>').join('');
+function notice(message,undo){
+  const box=$('#snack');clearTimeout(timer);box.textContent=message;
+  if(undo){const b=document.createElement('button');b.textContent='撤销';b.onclick=()=>{undo();box.replaceChildren()};box.append(b)}
+  timer=setTimeout(()=>box.replaceChildren(),undo?7000:2400);
+}
+function home(){
+  $('#snack').replaceChildren();
+  main.innerHTML=`<div class="page">
+    <section>
+      <div class="bar"><h2><label for="instruction">自定义指令</label></h2><span class="mini" id="saved" role="status"></span></div>
+      <p class="subtitle caption">告诉 Chordwork 你希望它怎样工作。这些指令独立于个人记忆。</p>
+      <textarea id="instruction" rows="2" placeholder="例如，先给结论，再解释实现细节。"></textarea>
+    </section>
+    <section>
+      <div class="bar"><h2>个人记忆</h2><span class="mini">${icon('pc')}本机设置</span></div>
+      <div class="box">
+        ${keys.map(k=>toggleRow(k,defaults[k])).join('')}
+        <button class="row" id="manage">${icon('tune')}<span class="grow">管理记忆<small>查看来源、更正偏好或删除记录。</small></span><span class="mini">${memories.length} 条</span>${icon('go')}</button>
+      </div>
+    </section>
+    <section>
+      <h2>当前对话</h2>
+      <div class="box"><button class="row" id="chat">${icon('chat')}<span class="grow">阴影采样优化<small>仅调整本次对话，不影响其他对话。</small></span><span class="soft" id="summary">${state()}</span>${icon('go')}</button></div>
+    </section>
+    <p class="note">交互原型 · 示例仅在本页生效，刷新后重置。记忆不会改变项目规则、权限或预算。</p>
+  </div>`;
+  main.scrollTop=0;
+  const input=$('#instruction');input.value=instruction;
+  input.oninput=()=>{instruction=input.value;$('#saved').textContent='本页已更新'};
+  main.querySelectorAll('[role=switch]').forEach((b,i)=>b.onclick=()=>{
+    const k=keys[i];defaults[k]=!defaults[k];b.setAttribute('aria-checked',defaults[k]);$('#summary').textContent=state();
+  });
+  $('#manage').onclick=()=>{query='';filter='全部来源';manage()};
+  $('#chat').onclick=chat;
+}
+function dialog(heading,body){
+  popup.innerHTML='<div class="pad"><div class="bar"><h2 id="title">'+heading+'</h2><button id="dismiss" class="bare" aria-label="关闭">'+icon('close')+'</button></div>'+body+'</div>';
+  $('#dismiss').onclick=()=>popup.close();popup.showModal();
+}
+function chat(){
+  dialog('本次对话的记忆',`<p class="subtitle">游戏开发 / 阴影采样优化</p>
+    <div class="box">${keys.map(k=>toggleRow(k,effective(k))).join('')}</div>
+    <p class="subtitle">自定义指令和项目规则仍然适用。关闭学习不会清除已有记忆。</p>
+    <div class="bar"><button id="inherit" class="bare">恢复跟随本机设置</button><button id="done" class="primary">完成</button></div>`);
+  const refresh=()=>{if($('#summary'))$('#summary').textContent=state();$('#inherit').disabled=Object.keys(overrides).length===0};
+  popup.querySelectorAll('[role=switch]').forEach((b,i)=>b.onclick=()=>{
+    const k=keys[i];overrides[k]=!effective(k);b.setAttribute('aria-checked',overrides[k]);refresh();
+  });
+  $('#inherit').onclick=()=>{overrides={};popup.querySelectorAll('[role=switch]').forEach((b,i)=>b.setAttribute('aria-checked',defaults[keys[i]]));refresh()};
+  $('#done').onclick=()=>popup.close();refresh();
+}
+function manage(){
+  main.innerHTML=`<div class="page stack">
+    <div class="row"><button class="bare" id="back" aria-label="返回个性化设置">${icon('back')}</button><h2>管理记忆</h2><span class="mini" id="count"></span></div>
+    <div class="row"><div class="search">${icon('search')}<input id="find" type="search" aria-label="搜索记忆" placeholder="搜索偏好或项目"></div>
+      <select id="filter" aria-label="筛选来源"><option>全部来源</option><option>明确指定</option><option>自动学习</option></select></div>
+    <div class="box" id="items"></div>
+    <div class="bar wrap"><small>选择一条记忆，查看它的依据和适用范围。</small><button class="danger bare" id="clear">清除自动学习记录</button></div>
+  </div>`;
+  $('#back').onclick=()=>{home();$('#manage').focus()};
+  $('#find').value=query;$('#filter').value=filter;
+  $('#find').oninput=e=>{query=e.target.value;list()};
+  $('#filter').onchange=e=>{filter=e.target.value;list()};
+  $('#clear').onclick=()=>{
+    dialog('清除自动学习记录？','<p>将清除自动学习的偏好及候选依据。保留你明确指定的记忆、自定义指令和原始对话。学习开关不变。</p><div class="foot"><button id="cancel">取消</button><button class="danger" id="confirm">清除记录</button></div>');
+    $('#cancel').onclick=()=>popup.close();
+    $('#confirm').onclick=()=>{memories=memories.filter(m=>m.kind!=='自动学习');popup.close();list();notice('已清除自动学习记录')};
+  };
+  list();main.scrollTop=0;$('#back').focus();
+}
+function list(){
+  const matches=memories.filter(m=>(filter==='全部来源'||m.kind===filter)&&[m.text,m.scope,...m.source].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  $('#count').textContent=matches.length+' 条';
+  $('#items').innerHTML=matches.map(m=>`<button class="row entry" data-id="${m.id}"><span class="marker ${m.kind==='明确指定'?'marked':''}">${icon(m.kind==='自动学习'?'learn':'pin')}</span>
+    <span class="grow">${escapeText(m.text)}<small>${m.kind}　·　${m.scope}　·　${m.source.length} 条依据</small></span>${icon('go')}</button>`).join('')||
+    '<p class="item">'+(memories.length?'没有匹配的记忆，试试其他关键词或筛选条件。':'暂无个人记忆。')+'</p>';
+  $('#items').querySelectorAll('button').forEach(b=>b.onclick=()=>edit(memories.find(m=>m.id===Number(b.dataset.id))));
+  $('#clear').disabled=!memories.some(m=>m.kind==='自动学习');
+}
+function edit(m){
+  dialog('记忆详情',`<div><label for="text">偏好</label><textarea id="text" rows="3"></textarea></div>
+   <div><label for="scope">适用范围</label><select id="scope"><option>所有项目与独立对话</option><option>仅游戏开发</option></select></div>
+   <div><p>${m.kind} · 来源记录</p><div class="sources">${m.source.map((x,i)=>'<div>'+x+(m.corrected?'':'<p class="subtitle">“'+quotes[m.id][i]+'”</p>')+'</div>').join('')}</div></div>
+   <p class="subtitle">手动更正后作为明确指定的偏好保存。删除记忆会保留原对话。</p>
+   <div class="bar"><button id="remove" class="danger bare">删除记忆</button><button class="primary" id="save">保存更改</button></div>`);
+  $('#text').value=m.text;$('#scope').value=m.scope;
+  $('#text').oninput=()=>$('#save').disabled=!$('#text').value.trim();
+  $('#save').onclick=()=>{
+    if($('#text').value.trim()!==m.text||$('#scope').value!==m.scope){
+      m.text=$('#text').value.trim();m.scope=$('#scope').value;
+      m.kind='明确指定';m.source=['你在设置中更正'];m.corrected=true;
+    }
+    popup.close();list();notice('本页已更新');
+  };
+  $('#remove').onclick=()=>{
+    memories=memories.filter(x=>x!==m);popup.close();list();
+    notice('已删除这条记忆',()=>{memories.push(m);memories.sort((a,b)=>a.id-b.id);list()});
+  };
+}
+function openPanel(){home();panel.showModal();$('nav').scrollLeft=$('nav').scrollWidth}
+$('#open').onclick=openPanel;$('#local').onclick=chat;$('#close').onclick=()=>panel.close();
+$('nav .selected').onclick=home;
+panel.oncancel=e=>{if($('#back')){e.preventDefault();$('#back').click()}};
+openPanel();
+</script>
+</body>
+</html>
