@@ -91,6 +91,8 @@ export const commandDecisionSchema = z.strictObject({
 });
 const commandSchema = z.object({
   id,
+  baseline: z.array(z.object({ path: z.string(), version: fileVersion })).optional(),
+  taskRevision: count.optional(),
   command: z.string(),
   execution: z.enum(['read-only', 'workspace-write', 'escalated', 'full']).optional(),
   justification: z.string().optional(),
@@ -144,16 +146,6 @@ const taskFields = z.strictObject({
   pending: z.string().trim().max(1500),
   verified: z.string().trim().max(1000),
 });
-export const taskChangeSchema = z.strictObject({
-  chatId: id,
-  version: count,
-  bindingVersion: bindingVersionSchema,
-  revision: count,
-  task: taskFields.nullable(),
-  reviewed: z.boolean(),
-});
-export type TaskChange = z.infer<typeof taskChangeSchema>;
-
 const source = z.object({ text: z.string(), turn: count });
 const managedTask = z.object({
   id: count,
@@ -243,6 +235,7 @@ export const turnSchema = z.object({
       newBytes: count.optional(),
     })
     .optional(),
+  reconciled: z.array(z.string()).optional(),
   taskUpdates: z.array(managedTask).optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),
@@ -284,26 +277,3 @@ export type Turn = z.infer<typeof turnSchema>;
 export type History = z.infer<typeof historySchema>;
 export type ChatIndex = z.infer<typeof indexSchema>;
 export type ChatEvent = z.infer<typeof eventSchema>;
-
-// A finished assistant reply is not evidence that earlier side effects were reconciled.
-export function pendingReviews(chat: Chat, turns: Turn[]) {
-  const start = Math.max(chat.contextStart ?? 0, chat.reviewedThrough ?? 0);
-  const pending = [];
-  for (let i = start; i < turns.length; i++) {
-    const turn = turns[i];
-    if (!turn?.permission || turn.permission === 'none') continue;
-    if (
-      turn.status === 'interrupted' ||
-      ((turn.status === 'failed' || turn.status === 'cancelled') &&
-        (turn.changes?.length || turn.commands?.length))
-    ) {
-      pending.push({
-        turn: i + 1,
-        status: turn.status,
-        files: turn.changes?.length ?? 0,
-        commands: turn.commands?.length ?? 0,
-      });
-    }
-  }
-  return pending;
-}

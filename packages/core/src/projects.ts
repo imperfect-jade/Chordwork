@@ -8,7 +8,6 @@ import type {
   Project,
   RebindTarget,
   ShellChange,
-  TaskChange,
 } from '@chordwork/contracts';
 import { ChatError } from './error.js';
 
@@ -155,25 +154,6 @@ export class Projects {
       this.store.updateProject({ ...project, defaultApproval: change.mode });
     this.changed();
   }
-  setTask(input: TaskChange) {
-    const chat = this.source(input.chatId);
-    if (!chat.projectId || chat.workflow) throw new ChatError(400, '任务仅适用于普通项目对话');
-    requireProjectBinding(this.requireProject(chat.projectId), input.bindingVersion);
-    if (
-      chat.running ||
-      chat.version !== input.version ||
-      (chat.taskRevision ?? 0) !== input.revision
-    )
-      throw new ChatError(409, '对话运行中或任务已更新，请重新打开后核对');
-    this.store.updateChat({
-      ...chat,
-      task: input.task ?? undefined,
-      taskRevision: input.revision + 1,
-      reviewedThrough: input.reviewed ? chat.version : chat.reviewedThrough,
-    });
-    this.changed();
-  }
-
   setShell({ chatId, mode }: ShellChange) {
     const chat = this.source(chatId);
     if (!chat.projectId || chat.workflow) throw new ChatError(400, '仅普通项目对话可选择 Shell');

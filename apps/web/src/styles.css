@@ -864,39 +864,3 @@ small,
 .skillPicker summary {
   cursor: pointer;
 }
-
-.sheet.taskPanel {
-  width: min(540px, 94vw);
-  text-align: left;
-  white-space: normal;
-  font-weight: 400;
-}
-.taskPanel textarea {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-  padding: 9px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  resize: vertical;
-  font: inherit;
-  color: inherit;
-}
-.taskPanel section {
-  background: var(--pale);
-  padding: 12px;
-  border-radius: 12px;
-  font-size: 13px;
-}
-.taskPanel input[type="checkbox"] {
-  width: auto;
-  margin-right: 6px;
-}
-.taskPanel .row {
-  justify-content: space-between;
-}
-
-.taskPanel details {
-  overflow-wrap: anywhere;
-  margin: 6px 0;
-}

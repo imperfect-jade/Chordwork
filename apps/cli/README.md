@@ -1,8 +1,8 @@
 # 终端客户端
 
-## 任务与接续
+## 通过对话接续工作
 
-运行 `npm run cli -- task 对话ID --json` 查看普通项目对话的 state 和 pending。编辑 state 中的 task，将完整 state 对象通过标准输入交给 `npm run cli -- task 对话ID --stdin`。保留 version、bindingVersion 和 revision。task 包含 goal、constraints、acceptance、pending 和 verified 五个字符串，目标不能为空，其余可填空字符串。设为 null 结束任务。只有核对完全部待核实回合后才将 reviewed 设为 true。命令只更新记录，不执行模型请求。
+在普通项目会话中直接说明目标、修改要求或指名恢复旧任务。询问进度不会授权继续执行。核对中断操作需要当前项目读取权限。
 
 ## 模型服务
 

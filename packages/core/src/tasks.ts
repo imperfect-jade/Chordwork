@@ -13,7 +13,7 @@ type Patch = {
   operation?: string;
 };
 export interface TaskTools {
-  get(query: { taskId?: number; revision?: number; field?: string }): unknown;
+  get(query: { taskId?: number; revision?: number; field?: string; turn?: number }): unknown;
   update(input: Patch): unknown;
 }
 export function taskTools(
@@ -22,14 +22,15 @@ export function taskTools(
   history: Turn[],
   check: () => void,
   save: () => void,
+  versionOf: (path: string) => string,
 ) {
   const records = history.slice(chat.contextStart ?? 0).flatMap((t) => t.taskUpdates ?? []);
   const latest = new Map(records.map((r) => [r.id, r]));
   let current = records.at(-1);
   const legacy = chat.task;
-  if (!current && legacy) {
+  if (legacy) {
     const source = (text: string) => ({ text, turn: 0 });
-    current = {
+    const original: ManagedTask = {
       id: 0,
       revision: chat.taskRevision ?? 0,
       state: 'active',
@@ -38,12 +39,108 @@ export function taskTools(
       acceptance: legacy.acceptance ? [source(legacy.acceptance)] : [],
       steps: legacy.pending ? [{ text: legacy.pending, state: 'pending' }] : [],
     };
-    records.push(current);
-    latest.set(0, current);
+    current ??= original;
+    if (!latest.has(0)) latest.set(0, original);
+  }
+  const checked = new Set(history.slice(chat.contextStart ?? 0).flatMap((t) => t.reconciled ?? []));
+  const pending = new Map<number, Turn>();
+  for (let i = chat.contextStart ?? 0; i < history.length; i++) {
+    const t = history[i];
+    if (!t?.permission || t.permission === 'none') continue;
+    if (
+      t.status === 'interrupted' ||
+      (['failed', 'cancelled'].includes(t.status) && (t.changes?.length || t.commands?.length))
+    )
+      pending.set(i + 1, t);
+  }
+  function operations(n: number, verify: boolean) {
+    const t = pending.get(n);
+    if (!t) throw Error('No interrupted turn in scope');
+    const rows = [];
+    for (const [index, c] of (t.changes ?? []).entries()) {
+      const id = `${t.id}/${index}`;
+      let matches: boolean | undefined;
+      if (
+        verify &&
+        c.applied &&
+        !c.applied.opaque &&
+        !c.applied.directory &&
+        !c.applied.movedTo &&
+        c.applied.version
+      ) {
+        try {
+          matches = versionOf(c.path) === c.applied.version;
+        } catch {
+          matches = undefined;
+        }
+      }
+      rows.push({
+        id,
+        path: c.path,
+        recorded: c.applied?.version,
+        matches,
+        known: matches === true,
+      });
+    }
+    for (const c of t.commands ?? []) {
+      const matches =
+        verify && c.baseline?.length
+          ? c.baseline.every((b) => {
+              try {
+                return versionOf(b.path) === b.version;
+              } catch {
+                return false;
+              }
+            })
+          : undefined;
+      rows.push({
+        id: c.id,
+        baselineMatches: matches,
+        command: c.command,
+        state: c.state,
+        exitCode: c.exitCode,
+        known: c.state === 'denied' || c.exitCode !== undefined,
+        scope: 'historical only',
+      });
+    }
+    if (!rows.length) rows.push({ id: t.id, known: false });
+    return rows;
+  }
+  function reviews() {
+    return [...pending].flatMap(([n, t]) => {
+      const remaining = operations(n, false).filter((op) => !checked.has(op.id));
+      return remaining.length
+        ? [
+            {
+              turn: n,
+              status: t.status,
+              unknown: remaining.length,
+              legacyReviewed: n <= (chat.reviewedThrough ?? 0),
+            },
+          ]
+        : [];
+    });
   }
   const tools: TaskTools = {
-    get({ taskId, revision, field }) {
+    get({ taskId, revision, field, turn: n }) {
       check();
+      if (field === 'operations') {
+        if (!n) return reviews();
+        const rows = operations(n, true);
+        const ids = rows.filter((op) => op.known && !checked.has(op.id)).map((op) => op.id);
+        if (ids.length) {
+          const prior = turn.reconciled;
+          turn.reconciled = [...(prior ?? []), ...ids];
+          try {
+            save();
+          } catch (error) {
+            turn.reconciled = prior;
+            throw error;
+          }
+          for (const id of ids) checked.add(id);
+        }
+        return rows;
+      }
       if (field === 'list')
         return [...latest.values()].map(({ id, goal, revision }) => ({
           id,
@@ -110,6 +207,12 @@ export function taskTools(
           case 'step': {
             const { step, state, operation } = input;
             if (!step || !state) throw Error('Supply step and state');
+            if (
+              operation &&
+              !checked.has(operation) &&
+              !turn.commands?.some((c) => c.id === operation)
+            )
+              throw Error('No matching operation');
             const next = { text: step, state, operation };
             const index = item.steps.findIndex((s) => s.text === step);
             if (index === -1) item.steps.push(next);
@@ -151,6 +254,7 @@ export function taskTools(
   };
   return {
     tools,
+    reviews,
     context: () =>
       current?.state === 'ended' ? { revision: current.revision, state: current.state } : current,
   };

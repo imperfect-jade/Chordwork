@@ -4,6 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -316,7 +317,9 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
       return { parts: [++summaries === 1 ? 'file-summary-private' : 'rebuilt-summary'] };
     return { parts: ['reply'] };
   });
-  const { web, cli, close } = await serve();
+  mkdirSync(join(root, 'data'));
+  const dbPath = join(root, 'data', 'legacy.sqlite');
+  let { web, cli, close } = await serve(dbPath);
   t.after(async () => {
     mock.close();
     await close();
@@ -349,20 +352,23 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     return events.at(-1);
   }
   const first = await send('read the fixture');
-  await cli.setTask({
-    chatId,
-    version,
-    bindingVersion: 0,
-    revision: 0,
-    reviewed: false,
-    task: {
+  await close();
+  const db = new DatabaseSync(dbPath);
+  db.prepare(
+    "UPDATE chats SET data=json_set(data,'$.task',json(?),'$.taskRevision',1) WHERE id=?",
+  ).run(
+    JSON.stringify({
       goal: 'pinned-through-compaction',
       constraints: '',
       acceptance: '',
       pending: '',
       verified: '',
-    },
-  });
+    }),
+    chatId,
+  );
+  db.close();
+  ({ web, cli, close } = await serve(dbPath));
+  await setupSmallWindow(cli, mock, (await cli.services())[0]);
   if (!liveShell) assert.equal(first.shellNotice, '测试环境未启用前台命令');
   assert.match(JSON.stringify(mock.requests[1].body.messages), /raw-file-private/);
   const filler = ' project context'.repeat(475);

@@ -16,7 +16,11 @@ Pi 负责请求组装、工具协议和压缩。Chordwork 决定哪些数据能�
 
 已接入 Pi 1.10.0 的 customTools 与 context。沿用 [Codex 计划工具](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/plan.rs)按事件更新计划的方式。跨回合来源和归档由服务端管理。授权文件回合提供 update_task 和 get_task，按当前修订更新或按 ID、版本、字段查询。每次更新将快照写进当前回合 taskUpdates，ID 取创建修订，旧手填任务用 0 标识。换绑后只查 contextStart 以来的记录。临时工作不切换主任务。模型负责理解用户意图，服务校验本轮原文引用和版本，无法仅凭引用证明用户意图。更新当轮不复用新生成的压缩检查点。模拟 HTTP 用例覆盖切换、恢复、临时工作、更正和过期更新。
 
-## 当前实现与待替换的手动操作
+## 中断核对实现进度
+
+已移除手动面板、CLI task 命令和 /v1/task。旧任务仍从原记录读取，reviewedThrough 只作标记。get_task 的 operations 列出待核实回合，指定 turn 时在授权范围比对文件并逐项保存核对记录。命令退出码只证明当次执行结果。baselineMatches 只覆盖启动前本轮已记录的文本修改，无法证明所有测试依赖不变。未知外部副作用、缺少结果、文件不可读或缺少操作明细均不能据此认定成功。是否继续由用户指令和 Agent 判断，审批仍由宿主执行。
+
+## 旧版手动操作
 
 以下记录 `fd8c6a1` 的行为，供迁移和回归对照。后续交互以本页已确认的接续设计为准。
 

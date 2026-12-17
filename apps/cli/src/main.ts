@@ -1,13 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  ChatClient,
-  getHealth,
-  localAddress,
-  pendingReviews,
-  SERVER_PORT_FILE,
-} from '@chordwork/client';
+import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
 import { fileCommand, fileUsage } from './files.js';
 import { gitCommand, gitUsage } from './git.js';
 import { changeApproval, chatPermission, flags, getProject, projectCommand } from './projects.js';
@@ -15,7 +9,7 @@ import { manage } from './services.js';
 import { clean, exchange, interactive, printHistory, printIndex } from './terminal.js';
 
 const usage = `Chordwork
-  task <对话 ID> [--stdin]
+
   status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
@@ -73,7 +67,6 @@ async function main() {
     (['command', 'file-decision', 'web-decision'].includes(command) &&
       args.length === 5 &&
       ['allow', 'deny'].includes(rest[1] ?? '')) ||
-    (command === 'task' && (args.length === 2 || (input === '--stdin' && args.length === 3))) ||
     command === 'files' ||
     command === 'git' ||
     (command === 'mcp' && id === 'revoke'
@@ -107,36 +100,6 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
-  if (command === 'task' && id) {
-    if (input === '--stdin') {
-      let body = '';
-      for await (const part of process.stdin.setEncoding('utf8')) {
-        body += part;
-        if (body.length > 65536) throw new Error('任务配置过大');
-      }
-      let change: Parameters<ChatClient['setTask']>[0];
-      try {
-        change = JSON.parse(body.replace(/^\uFEFF/, ''));
-      } catch {
-        throw new Error('请输入任务 JSON');
-      }
-      await client.setTask({ ...change, chatId: id });
-    }
-    const { chat, turns } = await client.history(id);
-    const project = (await client.projects()).find((p) => p.id === chat.projectId);
-    if (!project || chat.workflow) throw new Error('任务仅适用于普通项目对话');
-    const state = {
-      bindingVersion: project.bindingVersion,
-      version: chat.version,
-      revision: chat.taskRevision ?? 0,
-      task: chat.task ?? null,
-      reviewed: false,
-    };
-    const pending = pendingReviews(chat, turns);
-    if (json) console.log(JSON.stringify({ state, pending }));
-    else console.log(clean(JSON.stringify({ state, pending }, null, 2)));
-    return;
-  }
   if (command === 'mcp' && id && ['status', 'on', 'off', 'revoke'].includes(id)) {
     if (id === 'revoke' && input) await client.setWebAccess({ revoke: input });
     else if (id === 'on' || id === 'off') await client.setWebAccess({ enabled: id === 'on' });

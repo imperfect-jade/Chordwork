@@ -8,7 +8,7 @@ import type {
   SendInput,
   Turn,
 } from '@chordwork/contracts';
-import { pendingReviews } from '@chordwork/contracts';
+
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
@@ -345,7 +345,6 @@ export class Conversations {
         (version, bytes) => this.store.capture(chatId, version, bytes),
       );
       if (rules) workspace.projectRules = rules;
-      const reviews = pendingReviews(chat, saved?.turns ?? []);
       const tasks = taskTools(
         chat,
         turn,
@@ -359,10 +358,12 @@ export class Conversations {
             throw Error('Task access expired');
         },
         () => this.store.save(chat, turn),
+        (path) => files.read(path).version,
       );
       workspace.tasks = tasks.tools;
-      workspace.taskContext = () =>
-        tasks.context() || reviews.length
+      workspace.taskContext = () => {
+        const reviews = tasks.reviews();
+        return tasks.context() || reviews.length
           ? JSON.stringify({
               task: tasks.context(),
               legacyNotes: (tasks.context() && chat.task?.verified) || undefined,
@@ -374,6 +375,7 @@ export class Conversations {
                 : {}),
             })
           : undefined;
+      };
       if (input.frameReport) {
         const path = input.frameReport;
         const { text, version } = files.read(path);
@@ -769,6 +771,12 @@ export class Conversations {
             : '用户拒绝运行这条命令',
         );
       }
+      entry.taskRevision = job.chat.taskRevision;
+      entry.baseline = (job.turn.changes ?? []).flatMap((c) =>
+        c.applied?.version && !c.applied.opaque && !c.applied.directory
+          ? [{ path: c.path, version: c.applied.version }]
+          : [],
+      );
       entry.state = 'running';
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
       this.publish(job);
@@ -799,7 +807,7 @@ export class Conversations {
       if (entry.state === 'waiting' || entry.state === 'reviewing') entry.state = 'cancelled';
       delete job.commandActive;
       this.watch(job);
-      this.queuePublish(job);
+      this.publish(job);
     }
   }
 

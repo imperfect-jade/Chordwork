@@ -15,13 +15,16 @@ export function taskDefinitions(tasks: Tools, active: () => boolean): ToolDefini
       name: 'get_task',
       label: '查询任务',
       description:
-        'Read the current task or a specific taskId/revision. field=list for archived goals. No task means revision 0.',
+        'Read the current task or a specific taskId/revision. field=list for archived goals. For interruptions use field=operations to list pending turns, then supply turn to verify recorded files and inspect command outcomes. Exit codes apply only to historical runs. Missing evidence is unknown. Status questions never authorize execution. Only resume on explicit instruction. Never repeat uncertain submissions, deletions or paid requests. No task means revision 0.',
       parameters: T.Object(
         {
+          turn: T.Optional(number),
           taskId: T.Optional(number),
           revision: T.Optional(number),
           field: T.Optional(
-            T.String({ enum: ['list', 'goal', 'constraints', 'acceptance', 'steps'] }),
+            T.String({
+              enum: ['operations', 'list', 'goal', 'constraints', 'acceptance', 'steps'],
+            }),
           ),
         },
         { additionalProperties: false },

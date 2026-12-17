@@ -32,7 +32,7 @@ import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
 import RightPanel from './RightPanel.js';
 import { SkillPicker } from './SkillPicker.js';
-import { TaskPanel } from './TaskPanel.js';
+
 import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
 
@@ -332,25 +332,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {discussion && <span className="phase">需求讨论</span>}
           {project && (
             <div className="headerActions">
-              {c.chat && !discussion && (
-                <TaskPanel
-                  key={c.chat.id}
-                  chat={c.chat}
-                  client={client}
-                  turns={c.turns}
-                  prepareReview={
-                    c.draft
-                      ? undefined
-                      : () =>
-                          c.setDraft(
-                            '请先核对待核实回合的文件差异和已有命令结果，列出已完成、未完成及结果未知的事项。仅检查，不修改文件，不重跑命令。',
-                          )
-                  }
-                  binding={project.bindingVersion}
-                  readable={!!c.permission && c.permission !== 'none'}
-                  disabled={!c.online || c.loading || !!c.running}
-                />
-              )}
               <button
                 type="button"
                 className="transfer"

@@ -400,10 +400,11 @@ test('pinned project tasks survive restart and reject stale edits without leakin
       verified: '',
     },
   };
-  await web.setTask(change);
-  await assert.rejects(web.setTask(change), { status: 409 });
   const { cli } = await restart(() => {
     const db = new DatabaseSync(join(root, 'app.sqlite'));
+    db.prepare(
+      "UPDATE chats SET data=json_set(data,'$.task',json(?),'$.taskRevision',1) WHERE id=?",
+    ).run(JSON.stringify(change.task), first.chatId);
     db.prepare(
       "UPDATE turns SET data=json_set(data,'$.status','running','$.answer','') WHERE id=?",
     ).run(first.id);
@@ -427,10 +428,7 @@ test('pinned project tasks survive restart and reject stale edits without leakin
   });
   assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal|unverified/);
   await cli.setPermission({ chatId: first.chatId, mode: 'read-only' });
-  await cli.setTask({ ...change, revision: 1, version: 3, task: null, reviewed: true });
-  await complete(cli, { ...first, id: uuid(), version: 3, input: 'next' });
-  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
-  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body.messages), /unverified/);
+  assert.equal((await cli.history(first.chatId)).chat.task.goal, change.task.goal);
 });
 
 test('T297 T298 task revisions survive interruptions, temporary work and goal switches', async (t) => {
@@ -482,4 +480,50 @@ test('T297 T298 task revisions survive interruptions, temporary work and goal sw
   assert.equal(last.goal.text, 'build renderer');
   assert.deepEqual(last.constraints, [{ text: 'keep ABI', turn: 4 }]);
   assert.equal(last.id, 1);
+});
+
+test('T300 T301 reconcile only verified operations and report stale command evidence', async () => {
+  const { taskTools } = await import('../packages/core/dist/tasks.js');
+  const old = {
+    id: 'old',
+    status: 'interrupted',
+    permission: 'workspace-write',
+    changes: [{ path: 'a', applied: { version: 'v1' } }],
+    commands: [
+      { id: 'test', state: 'completed', exitCode: 0, baseline: [{ path: 'a', version: 'v1' }] },
+      { id: 'commit', state: 'interrupted' },
+    ],
+  };
+  const turn = {};
+  let current = 'v2',
+    saves = 0;
+  const { tools, reviews } = taskTools(
+    { reviewedThrough: 1 },
+    turn,
+    [old],
+    () => {},
+    () => saves++,
+    () => current,
+  );
+  assert.equal(reviews()[0].unknown, 3);
+  assert.equal(saves, 0);
+  const query = { field: 'operations', turn: 1 };
+  assert.equal(tools.get(query)[1].baselineMatches, false);
+  assert.deepEqual(turn.reconciled, ['test']);
+  current = 'v1';
+  assert.equal(tools.get(query)[1].baselineMatches, true);
+  assert.deepEqual(turn.reconciled, ['test', 'old/0']);
+  assert.equal(reviews()[0].unknown, 1);
+  tools.get(query);
+  assert.equal(saves, 2);
+  assert.throws(() =>
+    taskTools(
+      { contextStart: 1 },
+      {},
+      [old],
+      () => {},
+      () => {},
+      () => current,
+    ).tools.get(query),
+  );
 });
