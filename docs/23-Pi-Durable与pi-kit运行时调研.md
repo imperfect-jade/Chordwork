@@ -48,6 +48,21 @@ Windows，Node.js 24.24.0。使用合成消息、回环服务和临时数据库�
 
 **建议的产品接入顺序**见 [T129–T131](modules/acceptance.md)。先由服务持有带会话、回合和问题 ID 的待办，Web 刷新和 CLI 读取同一份。沿用[现有等待审批时暂停超时的做法](../packages/core/src/chat.ts)，避免等待用户时触发 120 秒无进展取消。把答案与权限审批分开校验。选择与自填并存、多个独立问题一次提交需要宿主提供结构化表单，相关问题等前一答复再发。取消或回合结束后拒绝旧答案。服务重启仍沿用中断规则，待持久恢复单独验收。
 
+#### 补测：同一条模型回复里既提问又调用工具
+
+Pi 1.10.0 的[多题示例](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/examples/extensions/questionnaire.ts)通过 `ctx.ui.custom` 实现分题切换和统一提交，要求 `ctx.mode === "tui"`。Web 可以沿用题目和答案的组织方式。原生 `select` 和 `input` 每次返回一个字符串或取消，无法直接表达跨端的整张多题卡。建议保留 Pi 工具执行、等待和取消接口，由宿主呈现同一份结构化问题。参考 [Codex App Server](https://developers.openai.com/codex/app-server/) 的请求标识与完成通知，客户端收到通知后按服务端状态收起待办。已回答、取消和中断需分别显示。
+
+沿用上面的回环环境，以 `mode: "rpc"` 绑定模拟 UI。临时注册 `exposure: "model-only"`、`executionMode: "sequential"` 的 `ask_user`，使用 `ctx.ui.input` 和工具的取消信号。另一个模拟工具仅在内存中记录端口，不启动进程。模型首条回复同时给出提问和端口 3000 的调用。等待 120 毫秒后回答 5173 或取消。四组等待时均只有一次模型请求，收到成对的 `ui_prompt_start` 和 `ui_prompt_end`。
+
+| 场景 | 模拟工具实际记录的端口 | 累计模型请求 |
+| --- | --- | --- |
+| 仅使用 Pi 顺序执行，先问后调 | 3000，回答 5173 后仍执行旧参数 | 2 |
+| 通过 Pi 事件阻止同批其他调用，先问后调 | 5173，来自下一条模拟模型回复 | 3 |
+| 同样处理，模型将工具排在提问前 | 5173，来自下一条模拟模型回复 | 3 |
+| 先问，等待时中止会话 | 无 | 1 |
+
+**待讨论的接入建议。** 提示模型单独发起一次提问。若混在同一批里，可在 Pi 的 `message_end` 识别完整调用清单，通过 `tool_call` 阻止该批其他调用并告知模型原因。这样能防止参数过期，也会推迟同批独立读取。其他会话和已运行的后台进程不在此范围内。示例中的 5173 来自脚本预置回复，实验只验证执行顺序和阻止能力。真实模型能否正确采纳答案、多题交互和跨端接续仍需另测。
+
 ### B. Durable 的跨进程恢复行为
 
 在仓库外独立临时目录安装 `@earendil-works/pi-durable`、`@earendil-works/pi-ai`、`@earendil-works/chord`，全部为 1.10.0，禁用安装脚本。每组使用独立 SQLite 文件和两个 Node 进程。使用 Pi 的 `fauxProvider`，用追加日志记录模型入口和模拟工具入口，计数跨进程保留。设置 `settings.retry.maxRetries = 0`。
