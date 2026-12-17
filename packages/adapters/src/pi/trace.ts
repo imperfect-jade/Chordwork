@@ -28,7 +28,12 @@ export class PiTrace {
       this.sink = () => {};
     }
   }
-  measure(payload: unknown) {
+  measure(
+    payload: unknown,
+  ): Pick<
+    RequestTrace,
+    'manifest' | 'system' | 'user' | 'assistant' | 'definitions' | 'toolNames' | 'tools'
+  > {
     const { messages, tools } = payload as { messages: Message[]; tools?: unknown };
     const sizes = {
       system: 0,

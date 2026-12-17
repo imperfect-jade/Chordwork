@@ -22,6 +22,19 @@ const request = z.object({
   ]),
   usage: turnSchema.shape.usage.unwrap().optional(),
   cacheReported: z.boolean().optional(),
+  manifest: z
+    .object({
+      estimated: count,
+      output: count,
+      window: count,
+      limit: count,
+      used: count,
+      revision: count.optional(),
+      rules: z.string().optional(),
+      included: z.array(z.string()),
+      omitted: z.array(z.string()),
+    })
+    .optional(),
   system: count,
   user: count,
   assistant: count,

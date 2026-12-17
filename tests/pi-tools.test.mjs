@@ -586,3 +586,87 @@ test('T216 T221 reverse completion, repeated and unknown tool results', async ()
   assert.equal(rows.get('tool2').length, 600);
   assert.equal(tools.at(-1).call, null);
 });
+
+test('T302 Pi reserves the tool table and output before sending mandatory task data', async (t) => {
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(() => mock.close());
+  for (const window of [2048, 8192]) {
+    const session = await createPiRuntime({ ...mock.config, contextWindow: window }).open({
+      instructions: 'Test',
+      budget: new RequestBudget(1),
+      workspace: {
+        ...projectWorkspace({}, false),
+        taskContext: () => ({
+          revision: 3,
+          required: `required-marker${'x'.repeat(6200)}`,
+          optional: [
+            { ref: 'step-1', text: 'optional-marker' },
+            { ref: 'step-2', text: 'optional-marker' },
+          ],
+        }),
+      },
+    });
+    const rows = [];
+    try {
+      const result = await session.run(
+        'go',
+        () => {},
+        (r) => rows.push(r),
+      );
+      if (window === 2048) {
+        assert.deepEqual(result, { status: 'failed', reason: 'context' });
+        assert.equal(mock.requests.length, 0);
+      } else {
+        assert.equal(result.status, 'completed');
+        const { manifest } = rows.at(-1);
+        assert.equal(manifest.revision, 3);
+        assert.equal(manifest.limit, 800);
+        assert.deepEqual(manifest.omitted, ['step-2:duplicate']);
+        const body = JSON.stringify(mock.requests[0].body.messages);
+        assert.match(body, /required-marker/);
+        assert.equal(body.split('optional-marker').length, 2);
+      }
+    } finally {
+      await session.close();
+    }
+  }
+});
+
+test('T302 compact retained history before a mandatory task would overflow', async (t) => {
+  const mock = await modelServer((_body, index) => ({
+    parts: [index === 1 ? 'short summary' : 'ok'],
+  }));
+  t.after(() => mock.close());
+  const session = await createPiRuntime({
+    ...mock.config,
+    compaction: { reserveTokens: 1600, keepRecentTokens: 500 },
+  }).open({
+    instructions: 'Test',
+    budget: new RequestBudget(2),
+    sequence: 9,
+    history: Array.from({ length: 8 }, (_, i) => ({
+      sequence: i + 1,
+      input: 'old'.repeat(1000),
+      answer: 'ok',
+    })),
+    workspace: {
+      ...projectWorkspace({}, false),
+      taskContext: () => ({ revision: 4, required: 'required-marker'.repeat(500), optional: [] }),
+    },
+  });
+  t.after(() => session.close());
+  const rows = [];
+  const result = await session.run(
+    'go',
+    () => {},
+    (r) => rows.push(r),
+  );
+  assert.equal(result.status, 'completed');
+  assert.equal(mock.requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(mock.requests[0].body), /required-marker/);
+  assert.match(JSON.stringify(mock.requests[1].body), /required-marker/);
+  assert.deepEqual(
+    rows.filter((r) => r.end).map((r) => r.purpose),
+    ['compaction', 'chat'],
+  );
+});

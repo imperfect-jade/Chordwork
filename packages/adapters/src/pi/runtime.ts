@@ -2,6 +2,7 @@ import type {
   AgentRuntime,
   AgentSession,
   ContextCheckpoint,
+  RequestTrace,
   RuntimeEvent,
   SessionOptions,
   TraceSink,
@@ -13,6 +14,7 @@ import {
   compact,
   createAgentSession,
   DEFAULT_COMPACTION_SETTINGS,
+  estimateTokens,
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
@@ -51,6 +53,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       return (
         turn && {
           trace: turn.trace,
+          manifest: turn.compacting ? undefined : turn.manifest,
           compacting: turn.compacting,
           reserve: () => current === turn && turn.reserve(budget, compactionBudget),
           usage: turn.usage.bind(turn),
@@ -202,6 +205,20 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     options.skillBody,
     rules,
     options.workspace?.taskContext,
+    {
+      window: config.contextWindow,
+      output: config.maxTokens,
+      rules: options.workspace?.projectRules?.version,
+      report: (m) => {
+        if (!current) return;
+        current.manifest = m;
+        if (
+          (m.included.includes('task') || m.rules || options.skillBody) &&
+          m.estimated + m.output > m.window
+        )
+          current.failure = 'context';
+      },
+    },
   );
   const web = options.webAccess
     ? await (await import('./web-access.js')).openWebAccess(
@@ -269,6 +286,40 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     }
   });
 
+  async function preparePrompt(input: string, turn: Turn) {
+    const required = options.workspace?.taskContext?.().required;
+    if (sequence !== undefined && (rules || required) && options.history?.length) {
+      const base =
+        64 +
+        Math.ceil(
+          (session.systemPrompt.length +
+            JSON.stringify(customTools).length +
+            input.length +
+            (required?.length ?? 0) +
+            (options.skillBody?.length ?? 0)) /
+            4,
+        ) +
+        config.maxTokens;
+      const prior = session.messages.reduce(
+        (n, m) => (m.role === 'system' ? n : n + 8 + estimateTokens(m)),
+        0,
+      );
+      if (base < config.contextWindow && base + prior > config.contextWindow) {
+        if (budget.remaining < 2 || compactionBudget?.remaining === 0) {
+          turn.failure = 'budget';
+          return;
+        }
+        try {
+          await session.compact();
+        } catch {
+          turn.failure ??= 'context';
+          return;
+        }
+      }
+    }
+    if (!turn.failure && !turn.cancelled)
+      await session.prompt(input, { expandPromptTemplates: false });
+  }
   async function cancel() {
     if (!current) return;
     current.cancelled = true;
@@ -286,8 +337,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         trace ? new PiTrace(trace, new Set(customTools.map((t) => t.name))) : undefined,
       );
       current = turn;
-      pending = session
-        .prompt(input, { expandPromptTemplates: false })
+      pending = preparePrompt(input, turn)
         .catch(() => {
           turn.failure ??= 'provider';
         })
@@ -353,6 +403,7 @@ function captureCheckpoint(
 }
 
 class Turn {
+  manifest?: RequestTrace['manifest'];
   newThought = true;
   cancelled = false;
   compacting = false;

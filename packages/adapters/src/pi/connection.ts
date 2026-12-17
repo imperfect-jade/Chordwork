@@ -10,7 +10,7 @@ import { streamSimple as gemini } from '@earendil-works/pi-ai/api/google-generat
 import { streamSimple as interactions } from '@earendil-works/pi-ai/api/google-interactions';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { estimateTokens, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { endpoints, type PiAccount } from './account.js';
 import type { PiTrace } from './trace.js';
@@ -95,6 +95,7 @@ export async function connect(
   config: PiConnection,
   active: () =>
     | {
+        manifest?: RequestTrace['manifest'];
         trace?: PiTrace | undefined;
         compacting: boolean;
         reserve: () => boolean;
@@ -187,6 +188,17 @@ export async function connect(
       const turn = active();
       const trace = turn?.trace;
       const purpose = turn?.compacting ? 'compaction' : 'chat';
+      const manifest: RequestTrace['manifest'] = turn?.compacting
+        ? {
+            estimated: context.messages.reduce((n, m) => n + 8 + estimateTokens(m), 32),
+            window: contextWindow,
+            output: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
+            limit: 0,
+            used: 0,
+            included: ['compaction-history'],
+            omitted: [],
+          }
+        : turn?.manifest;
       let sizes: ReturnType<PiTrace['measure']> | undefined;
       let row: RequestTrace | undefined;
       let cacheReported: boolean | undefined;
@@ -196,7 +208,7 @@ export async function connect(
         apiKey,
         fetch: send(() => {
           const allowed = turn?.reserve() ?? false;
-          if (trace && sizes) row = trace.begin(sizes, purpose, allowed);
+          if (trace && sizes) row = trace.begin({ ...sizes, manifest }, purpose, allowed);
           return allowed;
         }),
         ...(trace

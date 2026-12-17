@@ -217,6 +217,21 @@ function RequestDetail({
       <p>
         工具结果 {numberText(carried(r))} · 工具定义 JSON {numberText(r.definitions)}
       </p>
+      {r.manifest && (
+        <details>
+          <summary>上下文来源与预算</summary>
+          <p>
+            必选估算 {r.manifest.estimated} · 输出预留 {r.manifest.output} · 窗口{' '}
+            {r.manifest.window} Token
+          </p>
+          <p>
+            可选估算 {r.manifest.used} / {r.manifest.limit} · 任务修订 {r.manifest.revision ?? '无'}{' '}
+            · 规则 {r.manifest.rules?.slice(0, 12) ?? '无'}
+          </p>
+          <p>已携带 {r.manifest.included.join(' · ')}</p>
+          <p>已省略 {r.manifest.omitted.join(' · ') || '无'}</p>
+        </details>
+      )}
       <h4>本次请求的工具表</h4>
       <p style={{ overflowWrap: 'anywhere' }}>
         {r.toolNames === undefined

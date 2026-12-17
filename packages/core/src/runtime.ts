@@ -59,7 +59,7 @@ export type RuntimeEvent =
 export type TurnResult =
   | { status: 'completed'; text: string }
   | { status: 'cancelled' }
-  | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' };
+  | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' | 'context' };
 
 export type TraceSink = (record: RequestTrace | ToolTrace) => void;
 

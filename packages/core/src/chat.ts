@@ -135,6 +135,7 @@ function selectContext(
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
   budget: '已达到本轮请求上限',
+  context: '当前窗口容不下指令、规则、任务、工具及保留的历史，请缩小范围或换用更大窗口',
   truncated: '回复达到输出上限',
   compaction: '上下文压缩未完成',
 };
@@ -363,18 +364,27 @@ export class Conversations {
       workspace.tasks = tasks.tools;
       workspace.taskContext = () => {
         const reviews = tasks.reviews();
-        return tasks.context() || reviews.length
-          ? JSON.stringify({
-              task: tasks.context(),
-              legacyNotes: (tasks.context() && chat.task?.verified) || undefined,
-              ...(reviews.length
-                ? {
-                    unverified: reviews.slice(-5),
-                    earlierUnverified: Math.max(0, reviews.length - 5),
-                  }
-                : {}),
-            })
-          : undefined;
+        const task = tasks.context();
+        const steps = task && 'steps' in task ? task.steps : [];
+        const urgent = steps.filter((s) => ['running', 'blocked', 'unverified'].includes(s.state));
+        const required =
+          task || reviews.length
+            ? JSON.stringify({
+                task: task ? { ...task, steps: urgent } : undefined,
+                ...(reviews.length
+                  ? {
+                      unverified: reviews.slice(-5),
+                      earlierUnverified: Math.max(0, reviews.length - 5),
+                    }
+                  : {}),
+              })
+            : undefined;
+        const optional = steps.flatMap((s, i) =>
+          s.state === 'pending' ? [{ ref: `step-${i}`, text: s.text }] : [],
+        );
+        if (task && 'id' in task && task.id === 0 && chat.task?.verified)
+          optional.push({ ref: 'legacy-notes', text: chat.task.verified });
+        return { required, revision: task?.revision, optional };
       };
       if (input.frameReport) {
         const path = input.frameReport;

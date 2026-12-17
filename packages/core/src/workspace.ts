@@ -200,7 +200,11 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   projectRules?: ProjectRules;
-  taskContext?: () => string | undefined;
+  taskContext?: () => {
+    required: string | undefined;
+    revision: number | undefined;
+    optional: { ref: string; text: string }[];
+  };
   tasks?: import('./tasks.js').TaskTools;
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;

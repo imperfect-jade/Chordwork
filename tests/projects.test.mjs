@@ -527,3 +527,14 @@ test('T300 T301 reconcile only verified operations and report stale command evid
     ).tools.get(query),
   );
 });
+
+test('T302 optional context deduplicates and can shrink to zero', async () => {
+  const { selectExtras } = await import('../packages/adapters/dist/pi/resources.js');
+  const items = ['alpha', 'alpha', 'a'.repeat(500)].map((text, i) => ({ text, ref: String(i) }));
+  for (const limit of [0, 10, 100]) {
+    const report = { limit, used: 0, included: [], omitted: [] };
+    assert.deepEqual(selectExtras(items, report), limit ? ['alpha'] : []);
+    assert.ok(report.used <= limit);
+    assert.equal(report.omitted[1 - (limit ? 1 : 0)], '1:duplicate');
+  }
+});

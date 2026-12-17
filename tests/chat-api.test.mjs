@@ -312,7 +312,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
         : last.content.map((part) => part.text).join('');
     if (input === 'read the fixture') return { tool: 'read', args: { path: 'fixture.txt' } };
     if (input.startsWith('budget-exhausted') || input.startsWith('compact-now'))
-      return { input: 6500, parts: ['finished-reply'] };
+      return { input: 13000, parts: ['finished-reply'] };
     if (input.includes('<conversation>'))
       return { parts: [++summaries === 1 ? 'file-summary-private' : 'rebuilt-summary'] };
     return { parts: ['reply'] };
@@ -325,6 +325,8 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     await close();
     rmSync(root, { force: true, recursive: true });
   });
+  // Leave room for the tool table and output while testing post-response compaction.
+  mock.config.contextWindow = 14000;
   const model = await setupSmallWindow(web, mock);
   const dir = join(root, 'project');
   const project = await web.createProject({

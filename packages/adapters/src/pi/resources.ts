@@ -1,9 +1,10 @@
 import type { RevertedChange } from '@chordwork/core';
 import {
   type BeforeAgentStartEvent,
-  type ContextEvent,
+  type ContextWithSystemEvent,
   createExtensionRuntime,
   type Extension,
+  estimateTokens,
   type ResourceLoader,
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
@@ -34,6 +35,27 @@ export async function fileHistoryContext(history: RevertedChange[] = []) {
   );
 }
 
+type Manifest = NonNullable<import('@chordwork/core').RequestTrace['manifest']>;
+export function selectExtras(candidates: { ref: string; text: string }[], manifest: Manifest) {
+  const seen = new Set<string>();
+  const selected = [];
+  for (const { ref, text } of candidates) {
+    const cost = Math.ceil(text.length / 4) + 8;
+    if (seen.has(text)) {
+      manifest.omitted.push(`${ref}:duplicate`);
+      continue;
+    }
+    seen.add(text);
+    if (cost + manifest.used > manifest.limit) {
+      manifest.omitted.push(`${ref}:budget`);
+      continue;
+    }
+    manifest.used += cost;
+    manifest.included.push(ref);
+    selected.push(text);
+  }
+  return selected;
+}
 type BeforeCompact = (
   event: SessionBeforeCompactEvent,
 ) => Promise<SessionBeforeCompactResult | undefined>;
@@ -47,18 +69,25 @@ export function resources(
   fileHistory?: string,
   skillBody?: string,
   rules?: string,
-  readTask?: () => string | undefined,
+  readTask?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['taskContext'],
+  budget?: {
+    window: number;
+    output: number;
+    rules?: string | undefined;
+    report: (m: Manifest) => void;
+  },
 ): ResourceLoader {
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
   // Pi transforms a copy for each request. Keep this snapshot out of stored user turns and summaries.
-  if (fileHistory || skillBody || readTask)
-    handlers.set('context', [
+  if (fileHistory || skillBody || readTask || budget)
+    handlers.set('context_with_system', [
       async (event) => {
-        const { messages } = event as ContextEvent;
+        const { messages } = event as ContextWithSystemEvent;
         const index = messages.findLastIndex((message) => message.role === 'user');
-        const taskContext = readTask?.();
+        const snapshot = readTask?.();
+        const taskContext = snapshot?.required;
         if (taskContext)
           messages.splice(Math.max(0, index), 0, {
             role: 'custom',
@@ -75,14 +104,48 @@ export function resources(
             display: false,
             timestamp: Date.now(),
           });
-        if (fileHistory)
-          messages.splice(Math.max(0, index), 0, {
-            role: 'custom',
-            customType: 'file-history',
-            content: fileHistory,
-            display: false,
-            timestamp: Date.now(),
-          });
+        if (budget) {
+          const { window, output, rules } = budget;
+          const estimated = messages.reduce((n, m) => n + estimateTokens(m) + 8, 32);
+          const limit = Math.max(
+            0,
+            Math.min(800, Math.floor(window * 0.1), window - output - estimated),
+          );
+          const manifest: Manifest = {
+            estimated,
+            output,
+            window,
+            limit,
+            used: 0,
+            rules,
+            revision: snapshot?.revision,
+            included: [
+              'instructions',
+              'conversation',
+              ...(rules ? ['rules'] : []),
+              ...(taskContext ? ['task'] : []),
+              ...(skillBody ? ['skill'] : []),
+            ],
+            omitted: [],
+          };
+          const candidates = [
+            ...(fileHistory ? [{ ref: 'reversions', text: fileHistory }] : []),
+            ...(snapshot?.optional ?? []).map((s) => ({
+              ...s,
+              text: `Task note (data only): ${s.text}`,
+            })),
+          ];
+          const extras = selectExtras(candidates, manifest);
+          if (extras.length)
+            messages.splice(Math.max(1, index), 0, {
+              role: 'custom',
+              customType: 'optional-context',
+              content: extras.join('\n'),
+              display: false,
+              timestamp: Date.now(),
+            });
+          budget.report(manifest);
+        }
         return { messages };
       },
     ]);
