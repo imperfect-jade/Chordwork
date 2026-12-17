@@ -1,5 +1,5 @@
 import { type PiConnection, probeToolCall } from '@chordwork/adapters';
-import { type CheckReport, discoveredSchema } from '@chordwork/contracts';
+import { type CheckReport, discoveredSchema, type ServiceRecord } from '@chordwork/contracts';
 import { ChatError } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 
@@ -40,7 +40,27 @@ export async function listRemoteModels(
     const ids = discoveredSchema.parse(
       data.map((m) => (protocol === 'gemini' ? m?.name?.replace(/^models\//, '') : m?.id)),
     );
-    return [...new Set(ids.filter((id) => !secret || !id.includes(secret)))].sort();
+    const models = [...new Set(ids.filter((id) => !secret || !id.includes(secret)))].sort();
+    const limits: NonNullable<ServiceRecord['endpointLimits']> = [];
+    for (const [i, row] of data.entries()) {
+      const model = ids[i];
+      const capacity = row.context_window ?? row.context_length;
+      const ceiling = row.max_output_tokens ?? row.top_provider?.max_completion_tokens;
+      if (
+        !model ||
+        !models.includes(model) ||
+        !Number.isSafeInteger(capacity) ||
+        capacity < 8192 ||
+        capacity > 10000000
+      )
+        continue;
+      limits.push({
+        model,
+        capacity,
+        ...(Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling <= 1000000 ? { ceiling } : {}),
+      });
+    }
+    return { models, limits };
   } catch (error) {
     if (error instanceof ChatError) throw error;
     throw new ChatError(502, '无法读取模型列表，可手动填写模型 ID');

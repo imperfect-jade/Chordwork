@@ -13,6 +13,7 @@ import {
   debugSettingsSchema,
   discoveredSchema,
   editorUriSchema,
+  effectiveLimits,
   eventSchema,
   type FileChange,
   type FileRequest,
@@ -191,6 +192,9 @@ export class ChatClient {
   }
   async configure(data: ConnectionInput) {
     return modelSchema.parse(await (await this.request('models', data)).json());
+  }
+  async modelLimits(data: Pick<SaveService, 'baseUrl' | 'protocol' | 'models'>) {
+    return effectiveLimits.parse(await (await this.request('services/limits', data)).json());
   }
   async catalog(data: {
     protocol?: import('@chordwork/contracts').SaveService['protocol'];

@@ -5,6 +5,7 @@ import {
   loginAccount,
   type PiAccount,
   type PiConnection,
+  piLimits,
   systemCredentials,
 } from '@chordwork/adapters';
 import {
@@ -76,15 +77,42 @@ function modelInfo(s: ServiceRecord, name: string): ModelInfo {
   };
 }
 
+type LimitInput = Pick<ServiceRecord, 'baseUrl' | 'protocol' | 'limits' | 'endpointLimits'>;
+function resolveLimit(s: LimitInput, model: string): ServiceView['effective'][number] {
+  const endpoint = s.endpointLimits?.find((v) => v.model === model);
+  const known = endpoint ?? piLimits(s.baseUrl, s.protocol, model);
+  const override = s.limits.find((v) => v.model === model);
+  const contextWindow = override?.contextWindow ?? known?.capacity ?? 32768;
+  const auto =
+    known || override?.contextWindow
+      ? Math.min(16384, Math.max(2048, Math.floor(contextWindow / 8)))
+      : 4096;
+  const maxTokens = override?.maxTokens ?? Math.min(auto, known?.ceiling ?? auto);
+  if (known && (contextWindow > known.capacity || maxTokens > (known.ceiling ?? Infinity)))
+    throw new ChatError(400, '配置超过已识别的模型容量或最大输出');
+  if (contextWindow - maxTokens < 1024)
+    throw new ChatError(
+      400,
+      `窗口 ${contextWindow}，输出 ${maxTokens}，剩余 ${contextWindow - maxTokens} Token。请至少留出 1024 Token 或恢复自动配置`,
+    );
+  return {
+    model,
+    source: endpoint ? 'endpoint' : known ? 'pi' : 'estimate',
+    ...known,
+    contextWindow,
+    maxTokens,
+  };
+}
 function connection(s: ServiceRecord, model: string, key: string): PiConnection {
+  const { contextWindow, maxTokens } = resolveLimit(s, model);
   return {
     baseUrl: s.baseUrl,
     protocol: s.protocol,
     anonymous: s.source === 'anonymous',
     apiKey: key,
     model,
-    contextWindow: s.contextWindow,
-    maxTokens: s.maxTokens,
+    contextWindow,
+    maxTokens,
     tokenField: s.tokenField,
   };
 }
@@ -174,8 +202,7 @@ export class Services {
       models: account.models,
       enabled: true,
       checks: [],
-      contextWindow: 32768,
-      maxTokens: 4096,
+      limits: [],
       tokenField: 'auto',
     });
     return 'connected';
@@ -188,6 +215,21 @@ export class Services {
 
   private records = new Map<string, ServiceRecord>();
   private keys = new Map<string, string>();
+  // Only reuse limits returned by explicit discovery for the same connection and credential.
+  private catalogs = new Map<string, ServiceRecord['endpointLimits']>();
+  private catalogKey(
+    base: string,
+    protocol: ServiceRecord['protocol'],
+    secret?: string,
+    id?: string,
+  ) {
+    return hash(JSON.stringify([base, protocol ?? 'chat-completions', secret, id]));
+  }
+  private rememberCatalog(key: string, result: Awaited<ReturnType<typeof listRemoteModels>>) {
+    if (this.catalogs.size >= 32) this.catalogs.delete(this.catalogs.keys().next().value ?? '');
+    this.catalogs.set(key, result.limits);
+    return result.models;
+  }
   private testing = new Set<string>();
 
   constructor(
@@ -233,8 +275,7 @@ export class Services {
       models: [input.model],
       baseUrl,
       billing: source === 'demo' ? 'local' : 'metered',
-      contextWindow: 32768,
-      maxTokens: 4096,
+      limits: [],
       tokenField: 'auto',
       source,
       enabled: true,
@@ -246,12 +287,23 @@ export class Services {
   }
 
   list(): ServiceView[] {
-    return [...this.records.values()].map((s) => ({
-      ...s,
-      hasKey: this.keys.has(s.id) || this.accounts.has(s.id),
-    }));
+    return [...this.records.values()].map((s) => {
+      const effective = s.models.map((m) => resolveLimit(s, m));
+      const first = effective[0];
+      if (!first) throw Error('Missing model');
+      return {
+        ...s,
+        effective,
+        contextWindow: first.contextWindow,
+        maxTokens: first.maxTokens,
+        hasKey: this.keys.has(s.id) || this.accounts.has(s.id),
+      };
+    });
   }
-
+  preview(input: Pick<ServiceRecord, 'baseUrl' | 'models' | 'protocol'>) {
+    const baseUrl = normalize(input.baseUrl);
+    return input.models.map((model) => resolveLimit({ ...input, baseUrl, limits: [] }, model));
+  }
   available() {
     return this.list()
       .filter((s) => s.enabled && (s.hasKey || s.source === 'anonymous'))
@@ -320,7 +372,24 @@ export class Services {
     if (old && !editable(old)) throw new ChatError(403, '请从启动环境修改此连接');
     const { label, billing, models, maxTokens, contextWindow, tokenField, remember } = input;
     const baseUrl = normalize(input.baseUrl);
-    if (maxTokens >= contextWindow) throw new ChatError(400, '输出上限必须小于上下文窗口');
+    const changed =
+      old &&
+      (old.baseUrl !== baseUrl ||
+        (old.protocol ?? 'chat-completions') !== (input.protocol ?? 'chat-completions'));
+    if (input.limits && (maxTokens !== undefined || contextWindow !== undefined))
+      throw new ChatError(400, '请仅使用逐模型参数');
+    const limits = changed
+      ? []
+      : (input.limits ??
+        (maxTokens !== undefined || contextWindow !== undefined
+          ? models.map((model) => ({ model, maxTokens, contextWindow }))
+          : (old?.limits.filter((v) => models.includes(v.model)) ?? [])));
+    if (
+      new Set(limits.map((v) => v.model)).size !== limits.length ||
+      limits.some((v) => !models.includes(v.model))
+    )
+      throw new ChatError(400, '模型参数重复或模型未启用');
+
     if (
       input.protocol === 'gemini' &&
       models.some((id) => !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(id))
@@ -338,7 +407,19 @@ export class Services {
       throw new ChatError(400, '需要输入 API 密钥。变更计费来源、协议或接口地址时不能沿用原密钥');
     if (secret && secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))
       throw new ChatError(400, '请勿在服务名称、接口地址或模型 ID 中填写密钥');
+    const lookup = this.catalogKey(
+      baseUrl,
+      input.protocol,
+      secret,
+      input.apiKey ? undefined : old?.id,
+    );
+    const discovered =
+      this.catalogs.get(lookup) ?? (!changed && !input.apiKey ? old?.endpointLimits : undefined);
+    const endpointLimits = discovered?.filter((v) => models.includes(v.model)).slice(0, 100);
+    for (const model of models)
+      resolveLimit({ baseUrl, protocol: input.protocol, limits, endpointLimits }, model);
     const next: ServiceRecord = {
+      endpointLimits,
       id: old?.id ?? randomUUID(),
       revision: (old?.revision ?? 0) + 1,
       label,
@@ -346,8 +427,7 @@ export class Services {
       baseUrl,
       billing,
       models,
-      maxTokens,
-      contextWindow,
+      limits,
       tokenField,
       source: !secret ? 'anonymous' : remember ? 'keyring' : 'session',
       enabled: old?.enabled ?? true,
@@ -381,7 +461,10 @@ export class Services {
     const base = normalize(input.baseUrl);
     if (!input.apiKey && !allowsAnonymous(base, input.protocol))
       throw new ChatError(400, '需要输入 API 密钥');
-    return listRemoteModels(base, input.apiKey, input.protocol);
+    return this.rememberCatalog(
+      this.catalogKey(base, input.protocol, input.apiKey),
+      await listRemoteModels(base, input.apiKey, input.protocol),
+    );
   }
   async discover(input: Pick<ServiceRecord, 'id' | 'revision'>) {
     const s = this.current(input);
@@ -390,7 +473,7 @@ export class Services {
       throw new ChatError(409, '服务未启用或凭据不可用');
     const ids = await listRemoteModels(s.baseUrl, secret, s.protocol);
     this.current(input);
-    return ids;
+    return this.rememberCatalog(this.catalogKey(s.baseUrl, s.protocol, secret, s.id), ids);
   }
 
   async check(input: ServiceCheck) {

@@ -40,6 +40,7 @@ import {
   gitPreviewRequest,
   gitRequestSchema,
   gitResultSchema,
+  limitQuery,
   loginQuery,
   loginSchema,
   pairingSchema,
@@ -481,6 +482,8 @@ export class ChatApi {
         if (result === 'connected') this.broadcast({ type: 'models' });
         return reply(res, result);
       }
+      if (path === '/v1/services/limits')
+        return reply(res, this.services.preview(parse(limitQuery, data)));
       if (path === '/v1/services/catalog')
         return reply(res, await this.services.catalog(parse(catalogSchema, data)));
       if (path === '/v1/services/discover')

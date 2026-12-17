@@ -13,19 +13,42 @@ const models = z
   .max(100)
   .refine((items) => new Set(items).size === items.length);
 const protocol = z.enum(['chat-completions', 'responses', 'anthropic', 'gemini']).optional();
+const windowSize = z.int().min(8192).max(10000000);
+const outputSize = z.int().min(1).max(1000000);
+const limits = z
+  .array(
+    z.strictObject({
+      model: name,
+      contextWindow: windowSize.optional(),
+      maxTokens: outputSize.optional(),
+    }),
+  )
+  .max(100);
+export const limitQuery = z.strictObject({ baseUrl: address, protocol, models });
+export const effectiveLimits = z.array(
+  z.object({
+    model: name,
+    source: z.enum(['pi', 'estimate', 'endpoint']),
+    capacity: windowSize.optional(),
+    ceiling: outputSize.optional(),
+    contextWindow: windowSize,
+    maxTokens: outputSize,
+  }),
+);
 const fields = {
   protocol,
   label: name,
   baseUrl: address,
   models,
   billing: z.enum(['metered', 'plan', 'local']),
-  contextWindow: z.int().min(8192).max(10000000),
-  maxTokens: z.int().min(1).max(1000000),
   tokenField: z.enum(['auto', 'max_tokens', 'max_completion_tokens']),
 };
 export const profileRef = z.strictObject({ id: z.uuid(), revision: z.int().positive() });
 export const saveServiceSchema = z.strictObject({
   ...fields,
+  limits: limits.optional(),
+  contextWindow: windowSize.optional(),
+  maxTokens: outputSize.optional(),
   previous: profileRef.optional(),
   remember: z.boolean(),
   apiKey: z
@@ -62,12 +85,22 @@ export const reportSchema = z.object({
 export const accountProvider = z.enum(['openai', 'google-ai-ultra']);
 export const serviceSchema = profileRef.extend({
   ...fields,
+  limits,
+  endpointLimits: z
+    .array(z.object({ model: name, capacity: windowSize, ceiling: outputSize.optional() }))
+    .max(100)
+    .optional(),
   enabled: z.boolean(),
   accountProvider: accountProvider.optional(),
   source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy', 'anonymous', 'oauth']),
   checks: z.array(reportSchema),
 });
-export const serviceViewSchema = serviceSchema.extend({ hasKey: z.boolean() });
+export const serviceViewSchema = serviceSchema.extend({
+  hasKey: z.boolean(),
+  effective: effectiveLimits,
+  contextWindow: windowSize,
+  maxTokens: outputSize,
+});
 export const servicesSchema = z.array(serviceViewSchema);
 export const discoveredSchema = z.array(name).max(1000);
 export type ServiceRecord = z.infer<typeof serviceSchema>;

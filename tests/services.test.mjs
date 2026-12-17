@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { inspectHost } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
@@ -207,7 +208,15 @@ test('listing a service does not contact a provider, explicit discovery uses GET
   const calls = [];
   const remote = createServer((req, res) => {
     calls.push([req.method, req.url, req.headers.authorization]);
-    res.end(JSON.stringify({ data: [{ id: 'new' }, { id: 'alpha' }, { id: 'new' }] }));
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'new' },
+          { id: 'alpha', context_length: 48000, max_output_tokens: 6000 },
+          { id: 'new' },
+        ],
+      }),
+    );
   });
   remote.listen(0, '127.0.0.1');
   await once(remote, 'listening');
@@ -225,6 +234,17 @@ test('listing a service does not contact a provider, explicit discovery uses GET
   assert.deepEqual(await client.discover(ref(service)), ['alpha', 'new']);
   assert.deepEqual(calls, [['GET', '/v1/models', 'Bearer fake-credential']]);
   assert.deepEqual(await client.index(), index);
+  const [saved] = await client.saveService({
+    ...profile(service.baseUrl),
+    apiKey: undefined,
+    previous: ref(service),
+    limits: [],
+    contextWindow: undefined,
+    maxTokens: undefined,
+  });
+  assert.equal(saved.effective[0].source, 'endpoint');
+  assert.equal(saved.effective[0].contextWindow, 48000);
+  assert.equal(calls.length, 1);
 });
 
 test('T91 only explicit inspection runs fixed commands and reports no private login output', async () => {
@@ -524,6 +544,74 @@ test('switching to Coding Plan requires its own explicit credential', async (t) 
   const [s] = await app.client.saveService(data);
   await assert.rejects(
     app.client.saveService({ ...data, billing: 'plan', previous: ref(s), apiKey: undefined }),
+    { status: 400 },
+  );
+});
+
+test('T309 T310 model limits migrate once and remain scoped to the endpoint', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cw-limits-'));
+  const path = join(dir, 'chat.sqlite');
+  let app = await serve(path);
+  t.after(async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const old = {
+    ...profile('https://api.deepseek.com'),
+    models: ['deepseek-flash', 'unknown'],
+    contextWindow: 65536,
+    maxTokens: 65535,
+  };
+  const [s] = await app.client.saveService({ ...old, maxTokens: 4096 });
+  const key = (await app.client.index()).models[0].key;
+  await app.close();
+  const db = new DatabaseSync(path);
+  db.exec(
+    "UPDATE model_services SET data=json_set(json_remove(data,'$.limits'),'$.contextWindow',65536,'$.maxTokens',65535)",
+  );
+  db.exec(
+    "CREATE TRIGGER fail_limits AFTER UPDATE ON model_services BEGIN SELECT RAISE(ABORT,'migration failure'); END;",
+  );
+  db.close();
+  await assert.rejects(serve(path), /migration failure/);
+  const check = new DatabaseSync(path);
+  assert.equal(
+    check.prepare("SELECT json_extract(data,'$.maxTokens') AS n FROM model_services").get().n,
+    65535,
+  );
+  check.exec('DROP TRIGGER fail_limits');
+  check.close();
+  app = await serve(path);
+  const [m] = await app.client.services();
+  assert.equal(m.id, s.id);
+  assert.deepEqual(
+    m.effective.map((x) => [x.source, x.contextWindow, x.maxTokens]),
+    [
+      ['pi', 1000000, 16384],
+      ['estimate', 32768, 4096],
+    ],
+  );
+  const { contextWindow, maxTokens, ...input } = old;
+  const [saved] = await app.client.saveService({
+    ...input,
+    previous: ref(m),
+    limits: [{ model: 'unknown', contextWindow: 65536, maxTokens: 8192 }],
+  });
+  assert.equal((await app.client.index()).models[0].key, key);
+  assert.equal(saved.effective[0].maxTokens, 16384);
+  await app.close();
+  app = await serve(path);
+  assert.equal((await app.client.services())[0].effective[1].maxTokens, 8192);
+  const [proxy] = await app.client.saveService({
+    ...input,
+    previous: ref(saved),
+    baseUrl: 'https://example.invalid',
+    limits: saved.limits,
+  });
+  assert.equal(proxy.effective[0].source, 'estimate');
+  assert.equal(proxy.effective[1].maxTokens, 4096);
+  await assert.rejects(
+    app.client.saveService({ ...old, baseUrl: proxy.baseUrl, previous: ref(proxy) }),
     { status: 400 },
   );
 });

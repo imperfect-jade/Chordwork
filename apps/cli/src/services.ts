@@ -75,8 +75,7 @@ async function readProfile(): Promise<SaveService> {
       billing: 'metered',
       remember: false,
       tokenField: 'auto',
-      contextWindow: 32768,
-      maxTokens: 4096,
+
       ...data,
     };
   } catch {

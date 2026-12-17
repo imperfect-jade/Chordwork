@@ -35,6 +35,8 @@ export class ChatStore implements ConversationStore, ProjectStore {
         INSERT OR IGNORE INTO web_settings VALUES(1,0);
         CREATE TABLE IF NOT EXISTS reviewer(id INTEGER PRIMARY KEY CHECK(id=1),key TEXT);
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+        UPDATE model_services SET data=json_set(json_remove(data,'$.contextWindow','$.maxTokens'),'$.limits',json('[]'),'$.revision',json_extract(data,'$.revision')+1)
+          WHERE json_type(data,'$.limits') IS NULL;
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
