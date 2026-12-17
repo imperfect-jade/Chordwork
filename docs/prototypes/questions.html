@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>问题卡片 · Chordwork 交互原型</title>
+<link rel="stylesheet" href="../../apps/web/src/styles.css">
+<style>
+[hidden] { display:none!important }
+.nav { gap:18px }
+.nav img { width:28px }
+.muted, .nav small, .tools, .meta { color:#686b79; font-size:13px }
+.project { padding:6px 10px }
+.active { padding:8px 12px; margin:4px 0 0 16px; background:#eaeaf1; border-radius:9px }
+.active span { float:right; color:var(--accent); font-size:12px }
+.nav small { margin-top:auto; padding:10px }
+header { gap:10px }
+header select { font:inherit; font-size:13px; background:#f7f7fa; border:0; border-radius:8px; padding:6px; color:inherit }
+.controls { padding-bottom:16px }
+#card { border:1px solid #dcd9ef; border-radius:18px; margin-bottom:10px; box-shadow:0 3px 14px #28234b08; overflow:auto; max-height: min(55dvh, calc(100dvh - 234px)) }
+#tabs, .tools, .bottom, .meta { display:flex; align-items:center; gap:6px }
+#tabs { padding:8px 12px; background:#faf9ff; border-bottom:1px solid #efedf8; flex-wrap:wrap }
+#tabs button { color:#646675; font-size:13px; gap:5px; padding:5px 10px }
+#tabs [aria-current=true], .tag { background:var(--pale); color:var(--accent) }
+#tabs [aria-current=true] { font-weight:600 }
+#progress, .push { margin-left:auto }
+#panel { padding:14px 18px 0 }
+h2 { font-size:16px; margin:0; font-weight:600 }
+.tag { display:inline-block; padding:1px 6px; font-size:12px; border-radius:5px; font-weight:normal; vertical-align:middle }
+.meta { margin-bottom:10px; min-height:28px }
+#clear { font-size:12px; flex:none; padding:4px 6px; color:var(--accent) }
+.choice { display:flex; align-items:center; gap:10px; border-radius:9px; padding:8px 12px; border:1px solid var(--line); margin-top:6px; cursor:pointer }
+.choice:hover { background:#fafaff }
+.choice:has(:checked) { background:#f6f5ff; border-color:#a69fe3 }
+.choice input { accent-color:var(--accent); width:16px; height:16px; margin:0; flex:none }
+.choice small { margin-left:auto; color:#686b79 }
+#note { display:block; width:100%; border:1px solid #dedfe8; border-radius:9px; resize:vertical; padding:9px 12px; margin-top:10px; line-height:1.5; min-height:43px; max-height:120px }
+#note:focus { outline:1px solid var(--accent) }
+.bottom { padding:10px 18px 13px }
+.primary { background:var(--accent); color:white; padding-inline:16px }
+.primary:hover:enabled { background:#5044ad }
+.primary:disabled { opacity:.42 }
+.tools { padding-left:6px; gap:14px }
+.tools .send { font-size:21px }
+.record { margin:16px 0 20px 38px; border:1px solid var(--line); border-radius:13px; overflow-wrap:anywhere }
+.record summary { cursor:pointer; padding:10px 14px; font-weight:550 }
+.answer { padding:10px 14px; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.answer p { white-space:pre-wrap }
+.answer b { display:block; margin:3px 0; font-weight:550 }
+#review .answer { padding-inline:0 }
+#review button { float:right; color:var(--accent); font-size:13px }
+.user { overflow-wrap:anywhere }
+@media(max-width:760px) {
+  .nav, .crumb { display:none }
+  header { gap:4px }
+  #tabs { gap:2px; padding:6px }
+  #tabs button { padding:5px 6px }
+  #panel { padding:10px 12px 0 }
+  .choice { flex-wrap:wrap; gap:5px 8px; padding:6px 10px }
+  .bottom { padding:7px 12px 9px }
+  .record { margin-left:0 }
+  .controls { padding-bottom:8px }
+}
+@media(max-height:490px) {
+  .app { height:auto; min-height:100dvh }
+  #card { max-height:none }
+}
+</style>
+<div class="app">
+  <aside class="nav">
+    <div class="brand"><img src="../../apps/web/src/chord.svg" alt="">Chordwork</div>
+    <div class="project"><div class="muted">项目</div><br>⌄　图形学大作业
+      <div class="active"><span id="pending">待回答</span>实验报告</div>
+    </div>
+    <small>问题卡片交互原型<br>仅在本页模拟，刷新后重置。</small>
+  </aside>
+  <main class="conversation">
+    <header>
+      <span class="crumb muted">图形学大作业　/</span><strong>实验报告</strong>
+      <select class="push" id="scene" aria-label="原型场景">
+        <option>原型 · 混合三题</option><option>原型 · 单题</option><option>原型 · 先讨论</option>
+      </select>
+      <button id="reset">重置</button>
+    </header>
+    <div class="timeline"><div class="column" id="history" role="log"></div></div>
+    <div class="column controls">
+      <section id="card" aria-label="待回答的问题">
+        <div id="tabs"></div>
+        <div id="panel">
+          <div id="edit">
+            <div class="meta"><h2 id="title"></h2><span class="tag" id="kind"></span>
+              <button class="push" id="clear">清除选择</button>
+            </div>
+            <div id="options" role="group" aria-labelledby="title"></div>
+            <textarea id="note" rows="1"></textarea>
+          </div>
+          <div id="review"></div>
+        </div>
+        <div class="bottom">
+          <button id="prev">上一步</button>
+          <span class="muted" id="progress" role="status"></span>
+          <button class="primary" id="next"></button>
+        </div>
+      </section>
+      <div class="composer">
+        <textarea id="chat" aria-label="普通消息" placeholder="直接回复或追问…" rows="1"></textarea>
+        <div class="tools">＋　普通对话 <span class="push">默认权限　⌄　　DeepSeek　⌄</span>
+          <button class="send" id="send" aria-label="发送消息">↑</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const questions = [
+  {id:'format', short:'封面', title:'封面截图用哪种格式？', choices:[
+    ['png','PNG','无损，保留细节'], ['jpg','JPEG','文件更小']
+  ], recommended:'png'},
+  {id:'files', short:'附件', title:'报告附上哪些材料？', multi:true, choices:[
+    ['fps','帧率曲线'], ['shots','渲染截图'], ['logs','测试日志']
+  ]},
+  {id:'author', short:'署名', title:'封面如何署名？', choices:[]}
+];
+let group, index, drafts;
+function add(parent, tag, text='', cls='') {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function message(text, user=false) {
+  if (user) return add($('history'),'div',text,'user');
+  const row = add($('history'),'div','','assistant');
+  const logo = add(row,'img','','mark');
+  logo.src = '../../apps/web/src/chord.svg';
+  logo.alt = 'Chordwork';
+  add(row,'div',text,'markdown');
+}
+function bottom() {
+  const feed = $('history').parentElement;
+  feed.scrollTop = feed.scrollHeight;
+}
+function start(items) {
+  group = items;
+  drafts = new Map(group.map(q => [q.id,{ids:[],text:''}]));
+  $('pending').hidden = $('card').hidden = false;
+  render(0);
+  bottom();
+}
+function answered(q) {
+  const d = drafts.get(q.id);
+  return Boolean(d.ids.length || d.text.trim());
+}
+function update() {
+  const count = group.filter(answered).length;
+  const q = group[index];
+  const selected = q && drafts.get(q.id).ids.length;
+  $('note').placeholder = selected ? '补充说明（可选）' : '输入你的答案';
+  $('clear').hidden = !selected;
+  $('progress').textContent = '已答 ' + count + ' / ' + group.length;
+  group.forEach((item,i) => {
+    $('tabs').children[i].textContent = (answered(item) ? '✓ ' : (i+1)+' ') + item.short;
+  });
+  const submit = !q || group.length === 1;
+  $('next').textContent = submit ? '提交答案' : index+1 === group.length ? '核对答案' : '下一题';
+  $('next').disabled = submit && count !== group.length;
+}
+function answers(parent, editable) {
+  group.forEach((q,i) => {
+    const row = add(parent,'div','','answer');
+    if (editable) add(row,'button',answered(q)?'修改':'去回答').onclick = () => render(i);
+    add(row,'div',q.title,'muted');
+    const d = drafts.get(q.id);
+    const labels = q.choices.filter(([id]) => d.ids.includes(id)).map(([,label]) => label);
+    if (labels.length) add(row,'b',labels.join('、'));
+    if (d.text.trim()) add(row,'p',d.text);
+    if (!answered(q)) add(row,'p','尚未回答');
+  });
+}
+function render(i) {
+  const feed = $('history').parentElement;
+  const atBottom = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 2;
+  index = i;
+  const q = group[i];
+  $('tabs').replaceChildren();
+  $('tabs').hidden = group.length === 1;
+  [...group.map(item => item.short),'核对'].forEach((name,j) => {
+    const tab = add($('tabs'),'button',name);
+    tab.setAttribute('aria-current',String(j === i));
+    tab.onclick = () => render(j);
+  });
+  $('prev').hidden = !i;
+  $('edit').hidden = !q;
+  $('review').replaceChildren();
+  if (!q) answers($('review'),true);
+  else {
+    const d = drafts.get(q.id);
+    $('title').textContent = q.title;
+    $('kind').textContent = !q.choices.length ? '自填' : q.multi ? '可多选' : '单选';
+    $('options').replaceChildren();
+    for (const [id,label,hint] of q.choices) {
+      const row = add($('options'),'label','','choice');
+      const input = add(row,'input');
+      input.type = q.multi ? 'checkbox' : 'radio';
+      input.name = q.id;
+      input.value = id;
+      input.checked = d.ids.includes(id);
+      input.onchange = () => {
+        d.ids = Array.from($('options').querySelectorAll(':checked'), el => el.value);
+        update();
+      };
+      add(row,'span',label);
+      if (q.recommended === id) add(row,'span','推荐','tag');
+      if (hint) add(row,'small',hint);
+    }
+    $('note').value = d.text;
+    $('note').setAttribute('aria-label',q.title+' 自填答案或补充说明');
+    $('note').oninput = () => { d.text = $('note').value; update(); };
+    $('clear').onclick = () => { d.ids = []; render(i); };
+  }
+  update();
+  $('card').scrollTop = 0;
+  if (atBottom) bottom();
+}
+function closeCard(submitted) {
+  $('pending').hidden = $('card').hidden = true;
+  const record = add($('history'),'details','','record');
+  add(record,'summary',group.length+' 个问题 · '+(submitted?'已提交答案':'已在对话中回复'));
+  if (submitted) answers(record,false);
+  else group.forEach(q => add(record,'div',q.title,'answer'));
+  record.open = submitted;
+  drafts.clear();
+  bottom();
+}
+$('prev').onclick = () => render(index-1);
+$('next').onclick = () => {
+  if ($('card').hidden) return;
+  if (group.length > 1 && index < group.length) render(index+1);
+  else if (group.every(answered)) closeCard(true);
+};
+$('chat').oninput = () => { $('send').disabled = !$('chat').value.trim(); };
+$('chat').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('send').click();
+  }
+};
+$('send').onclick = () => {
+  const pending = !$('card').hidden;
+  const sample = $('chat').value.trim() === '为什么推荐 PNG？';
+  if (pending) closeCard(false);
+  message($('chat').value,true);
+  $('chat').value = '';
+  $('chat').oninput();
+  if (pending && sample && $('scene').selectedIndex === 2) {
+    message('PNG 能保留截图中的细线和文字，适合放在报告封面。若提交平台限制文件大小，也可以用 JPEG。');
+    start(questions.slice(0,1));
+  }
+  bottom();
+  $('chat').focus();
+};
+function reset() {
+  const mode = $('scene').selectedIndex;
+  $('history').replaceChildren();
+  message('帮我整理图形学实验报告，用最终关卡截图做封面。',true);
+  message(mode === 2 ? '我建议用 PNG。你可以直接发送下方的示例追问，查看讨论后重新提问的效果。' :
+    mode ? '封面截图已经选好，还需要确定导出格式。' : '报告会按实验目标、渲染方法和性能分析来组织。导出前，请确认封面格式、附件和署名。');
+  $('chat').value = mode === 2 ? '为什么推荐 PNG？' : '';
+  $('chat').oninput();
+  start(mode ? questions.slice(0,1) : questions);
+}
+$('scene').onchange = $('reset').onclick = reset;
+reset();
+</script>
+</html>
