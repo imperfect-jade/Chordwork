@@ -19,7 +19,7 @@ export default function PermissionSelect({ id, value, projectDefault, disabled, 
       id={id}
       aria-label={label}
       className="permissionPicker"
-      title={`${label} · 开启文件访问后，发送消息时会将项目绝对路径提供给所选模型`}
+      title={`${label} · 开启文件访问后，发送消息时会将项目绝对路径和根目录 AGENTS.md（如有）提供给所选模型`}
       value={value}
       disabled={disabled}
       onChange={(e) => change(e.target.value as Props['value'])}

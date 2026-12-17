@@ -60,7 +60,12 @@ export interface FileBaseline {
   verify(): void;
   remove(): void;
 }
+export interface ProjectRules {
+  content: string;
+  version: string;
+}
 export interface ProjectSource {
+  projectRules?(): ProjectRules | undefined;
   deletionTree(path: string):
     | {
         files: string[];
@@ -194,6 +199,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   git?: ProjectAccess['git'];
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
+  projectRules?: ProjectRules;
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
   /** Only a subsequent model response can act on previously returned pages. */

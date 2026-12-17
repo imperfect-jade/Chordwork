@@ -7,6 +7,7 @@ import type {
   TraceSink,
   TurnResult,
 } from '@chordwork/core';
+import { ProjectRulesError } from '@chordwork/core';
 import type { Usage } from '@earendil-works/pi-ai';
 import {
   compact,
@@ -15,6 +16,7 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
 import { fileHistoryContext, resources } from './resources.js';
@@ -39,6 +41,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   let current: Turn | undefined;
   let pending: Promise<TurnResult> | undefined;
   let closed = false;
+  const rules = options.workspace?.projectRules?.content;
+  if (rules && (await containsSecret(rules))) throw new ProjectRulesError();
   const connection = await connect(
     config,
     () => {
@@ -193,6 +197,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         },
     await fileHistoryContext(options.workspace?.fileHistory),
     options.skillBody,
+    rules,
   );
   const web = options.webAccess
     ? await (await import('./web-access.js')).openWebAccess(

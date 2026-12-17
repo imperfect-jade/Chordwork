@@ -9,7 +9,7 @@ import type {
   Turn,
 } from '@chordwork/contracts';
 import { commandApproval } from './command-policy.js';
-import { ChatError } from './error.js';
+import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import type {
@@ -35,6 +35,7 @@ export type { Chat, History, Turn };
 export interface SavedContext extends ContextCheckpoint {
   contextStart: number;
   workspaceAccess: boolean;
+  rulesVersion?: string;
 }
 
 export interface ConversationStore {
@@ -252,9 +253,13 @@ export class Conversations {
     if (!useFiles && input.maxRequests !== undefined)
       throw new ChatError(400, '请先开启项目文件权限');
     const contextStart = saved?.chat.contextStart ?? 0;
+    const access = useFiles && project ? this.access?.(project) : undefined;
+    const rules = access?.files.projectRules?.();
     const persisted = this.store.context(chatId);
     const checkpoint =
-      persisted?.contextStart === contextStart && persisted.workspaceAccess === useFiles
+      persisted?.contextStart === contextStart &&
+      persisted.workspaceAccess === useFiles &&
+      persisted.rulesVersion === rules?.version
         ? persisted
         : undefined;
     const { history, omitted } = selectContext(
@@ -307,8 +312,8 @@ export class Conversations {
     }
     let task: FileTask | undefined;
     if (useFiles) {
-      if (!this.access || !project) throw new ChatError(400, '无法打开项目文件');
-      const { files, selectShell, git, prepareGitOperation, editGitIndex } = this.access(project);
+      if (!access || !project) throw new ChatError(400, '无法打开项目文件');
+      const { files, selectShell, git, prepareGitOperation, editGitIndex } = access;
       turn.changes = [];
       const confirm: NonNullable<Parameters<typeof prepareFiles>[4]> = async (request, signal) => {
         if (job.commandActive || job.approval) throw new ChatError(409, '另一个操作正在等待处理');
@@ -332,6 +337,7 @@ export class Conversations {
         confirm,
         (version, bytes) => this.store.capture(chatId, version, bytes),
       );
+      if (rules) workspace.projectRules = rules;
       if (input.frameReport) {
         const path = input.frameReport;
         const { text, version } = files.read(path);
@@ -858,7 +864,10 @@ export class Conversations {
       if (result.status === 'failed') turn.error = reasons[result.reason];
     } catch (error) {
       turn.status = 'failed';
-      turn.error = turn.webAccess && error instanceof ChatError ? error.message : reasons.provider;
+      turn.error =
+        error instanceof ProjectRulesError || (turn.webAccess && error instanceof ChatError)
+          ? error.message
+          : reasons.provider;
     } finally {
       clearTimeout(job.idle);
       clearTimeout(job.flush);
@@ -873,7 +882,14 @@ export class Conversations {
       try {
         const context =
           compacted && !job.stopped && (turn.status === 'completed' || compacted.through < sequence)
-            ? { ...compacted, contextStart: chat.contextStart ?? 0, workspaceAccess: !!task }
+            ? {
+                ...compacted,
+                contextStart: chat.contextStart ?? 0,
+                workspaceAccess: !!task,
+                ...(task?.workspace.projectRules
+                  ? { rulesVersion: task.workspace.projectRules.version }
+                  : {}),
+              }
             : undefined;
         this.publish(job, context);
         trace?.finish(chat.updated);

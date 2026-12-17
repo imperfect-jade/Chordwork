@@ -48,7 +48,8 @@ export default function ProjectSettings(props: Props) {
             change={props.changeDefault}
           />
           <small>
-            修改对跟随项目的会话生效。开启文件访问后，发送消息会向模型提供项目绝对路径。
+            修改对跟随项目的会话生效。开启文件访问后，发送消息会向模型提供项目绝对路径和根目录
+            AGENTS.md（如有）。
           </small>
         </dd>
         <dt>项目默认命令审批{project.sandboxRequired && ' · 强制离线沙箱'}</dt>

@@ -301,6 +301,7 @@ test('T60 a split text turn uses one summary request and restores its complete t
 
 test('T26/T64 file compaction obeys the request limit and is isolated by access and directory identity', async (t) => {
   const root = projectTemp('cw-compact-files-');
+  let summaries = 0;
   const mock = await modelServer((body) => {
     const last = body.messages.at(-1);
     if (last.role === 'tool') return { parts: ['file-answer-private'] };
@@ -311,7 +312,8 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     if (input === 'read the fixture') return { tool: 'read', args: { path: 'fixture.txt' } };
     if (input.startsWith('budget-exhausted') || input.startsWith('compact-now'))
       return { input: 6500, parts: ['finished-reply'] };
-    if (input.includes('<conversation>')) return { parts: ['file-summary-private'] };
+    if (input.includes('<conversation>'))
+      return { parts: [++summaries === 1 ? 'file-summary-private' : 'rebuilt-summary'] };
     return { parts: ['reply'] };
   });
   const { web, cli, close } = await serve();
@@ -329,6 +331,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     createFolder: true,
     defaultPermission: 'read-only',
   });
+  writeFileSync(join(dir, 'AGENTS.md'), 'rules-before-change');
   writeFileSync(join(dir, 'fixture.txt'), 'raw-file-private');
   const chatId = crypto.randomUUID();
   let version = 0;
@@ -382,6 +385,11 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   await send('continued after moving', 'read-only', 1);
   assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /file-summary-private/);
 
+  writeFileSync(join(moved, 'AGENTS.md'), 'rules-after-change');
+  await send('continue under updated rules', 'read-only', 1);
+  const updated = JSON.stringify(mock.requests.at(-1).body.messages);
+  assert.match(updated, /rules-after-change/);
+  assert.doesNotMatch(updated, /file-summary-private|rules-before-change/);
   mkdirSync(dir);
   const replacement = { projectId: project.id, root: dir, bindingVersion: 1 };
   const preview = await web.previewRebind(replacement);

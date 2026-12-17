@@ -46,6 +46,7 @@ export function resources(
   beforeCompact?: BeforeCompact,
   fileHistory?: string,
   skillBody?: string,
+  rules?: string,
 ): ResourceLoader {
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
@@ -111,7 +112,9 @@ export function resources(
     getSkills: () => ({ skills: [], diagnostics: [] }),
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getAgentsFiles: () => ({
+      agentsFiles: cwd && rules ? [{ path: 'AGENTS.md', content: rules }] : [],
+    }),
     getSystemPrompt: () => instructions,
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [],

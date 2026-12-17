@@ -2275,7 +2275,7 @@ test('T156 only authorized project turns send the verified root to Pi', async (t
   await run();
   const absolute = root.replaceAll('\\', '/');
   assert.equal(promptCwd(requests[0]), absolute);
-  assert.doesNotMatch(JSON.stringify(requests[0].body), /untrusted-instructions-marker/);
+  assert.match(JSON.stringify(requests[0].body), /untrusted-instructions-marker/);
   await web.setPermission({ chatId: input.chatId, mode: 'none' });
   await runTurn(cli, {
     ...input,
@@ -3155,4 +3155,48 @@ test('T229 Windows CLI, client and Pi share local Git history without leaking ol
     JSON.stringify(diagnostics),
     /private-history-marker|private-title-marker|remove old value|old\.txt/,
   );
+});
+
+test('root rules follow authorized turns, edits and removal without replaying read tools', async (t) => {
+  const { root, web, cli, input, run, requests } = await directoryTurn(t, () => ({
+    parts: ['ok'],
+  }));
+  const path = join(root, 'AGENTS.md');
+  writeFileSync(join(root, '..', 'AGENTS.md'), 'outside-project-rules');
+  writeFileSync(join(root, 'src', 'AGENTS.md'), 'unrelated-subtree-rules');
+  const first = crypto.randomUUID(),
+    second = crypto.randomUUID();
+  writeFileSync(path, first);
+  await run();
+  const next = (version) =>
+    runTurn(cli, { ...input, id: crypto.randomUUID(), version, input: 'continue' });
+  await next(1);
+  writeFileSync(path, second);
+  await next(2);
+  rmSync(path);
+  await next(3);
+  assert.equal(requests.length, 4);
+  for (const [i, r] of requests.entries()) {
+    const body = JSON.stringify(r.body);
+    assert.doesNotMatch(body, /outside-project-rules|unrelated-subtree-rules/);
+    assert.equal(body.split(first).length - 1, i < 2 ? 1 : 0);
+    assert.equal(body.split(second).length - 1, i === 2 ? 1 : 0);
+  }
+  assert.ok(!JSON.stringify(await web.history(input.chatId)).includes(first));
+});
+
+test('unsafe root rules block the request without sending partial instructions', async (t) => {
+  const { root, run, requests } = await directoryTurn(t, () => ({ parts: ['ok'] }));
+  writeFileSync(join(root, 'AGENTS.md'), 'api_key=exampleCredentialForTest');
+  const failed = await run();
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /AGENTS/);
+  assert.equal(requests.length, 0);
+});
+
+test('oversized project rules fail before the model receives a truncated rule', async (t) => {
+  const { root, run, requests } = await directoryTurn(t, () => ({ parts: ['ok'] }));
+  writeFileSync(join(root, 'AGENTS.md'), 'a'.repeat(32769));
+  await assert.rejects(run(), { status: 413 });
+  assert.equal(requests.length, 0);
 });

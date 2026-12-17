@@ -16,6 +16,8 @@
 
 沿用 [Codex 的工作目录上下文](https://github.com/openai/codex/blob/8b7448bd1489ccff187abb4d59a35809f9fd020d/codex-rs/core/src/context/world_state/environment.rs#L591-L595)。服务每轮核对项目身份，Pi 会话、文件工具和本轮 Shell 以同一项目根为起点。模型收到的 `<cwd>` 使用正斜杠，路径中的标记字符转义。文件工具只接受项目相对路径，审批显示主机原生路径。Pi 的内部配置目录独立于项目。
 
+[项目根规则](context.md)通过 Pi getAgentsFiles 加载，每个授权回合重新读取。规则变化时不使用旧摘要。
+
 Pi 1.10.0 默认在自定义提示中也加入 cwd。通过内置 `before_agent_start` 钩子，无工作区时直接使用宿主提示，独立对话、关闭文件访问的项目回合和工作流讨论都不附加目录。手动输入或历史问答中已有的路径仍可能在模型上下文内。
 
 普通项目在符合要求的 Windows 主机提供按项目和会话策略审批的前台命令。按[Git Bash 优先重构指南](../20-Git-Bash优先重构指南.md)由服务端选定本轮解释器，Pi 只注册对应的命令工具。执行边界见[权限与工作区](policy.md)，其余终端功能及调研见[Shell 命令执行与终端管理调研](../08-Shell命令执行与终端管理调研.md)。
