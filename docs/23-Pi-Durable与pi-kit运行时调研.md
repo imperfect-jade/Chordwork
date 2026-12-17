@@ -75,6 +75,10 @@ Pi 1.10.0 的[多题示例](https://github.com/earendil-works/pi/blob/v1.10.0/pa
 
 建议通过 `preflightResult` 核实追问已入队，再结束原提问等待。仅入队不会唤醒仍在等答案的工具。上表只验证 SDK 时序，解答内容和再次提问由模拟模型预设。实际产品仍需验证跨端竞争、停止、历史重建、模型采纳和界面顺序。详见[交互规格](modules/sessions.md#先讨论再发新卡片)。
 
+#### 普通消息也可直接作答
+
+沿用上述环境，分别发送明确答案附带新要求、部分回答附带追问、委托选择和暂停请求。先用 `steer` 排入原话，再让工具返回中性的 `replied_in_chat`。四组第二次请求中，工具结果后都只出现一次用户原话。部分回答组的脚本另发一张卡片，共 3 次请求，其他组各 2 次，均未调用额外的分类模型。这验证了[普通对话作答](modules/sessions.md#通过普通对话作答)的传递方式。模型回答由脚本预设，真实意图理解和任务暂停效果尚未验证。
+
 ### B. Durable 的跨进程恢复行为
 
 在仓库外独立临时目录安装 `@earendil-works/pi-durable`、`@earendil-works/pi-ai`、`@earendil-works/chord`，全部为 1.10.0，禁用安装脚本。每组使用独立 SQLite 文件和两个 Node 进程。使用 Pi 的 `fauxProvider`，用追加日志记录模型入口和模拟工具入口，计数跨进程保留。设置 `settings.retry.maxRetries = 0`。
