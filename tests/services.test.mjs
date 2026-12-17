@@ -476,3 +476,54 @@ test('Google Ultra uses Pi Interactions with the subscription header', async (t)
     ],
   ]);
 });
+
+test('local model discovery and isolated tool checks need no key or real tools', async (t) => {
+  const mock = await modelServer(
+    (_body, i) =>
+      i === 1
+        ? { parts: ['CHORDWORK_OK'] }
+        : { tool: i === 2 ? 'chordwork_probe' : 'bash', args: { value: 'CHORDWORK_OK' } },
+    ['alpha'],
+  );
+  const app = await serve();
+  t.after(async () => {
+    mock.close();
+    await app.close();
+  });
+  const { client } = app;
+  const data = { ...profile(mock.config.baseUrl), billing: 'local', apiKey: undefined };
+  await assert.rejects(client.catalog({ baseUrl: 'https://example.com' }), { status: 400 });
+  await assert.rejects(client.saveService({ ...data, baseUrl: 'https://example.com' }), {
+    status: 400,
+  });
+  await assert.rejects(client.saveService({ ...data, remember: true }), { status: 400 });
+  assert.deepEqual(await client.catalog({ baseUrl: data.baseUrl }), ['alpha']);
+  const [s] = await client.saveService(data);
+  assert.equal(s.source, 'anonymous');
+  assert.deepEqual(await client.discover(ref(s)), ['alpha']);
+  const input = { ...ref(s), model: 'alpha', confirm: true };
+  assert.equal((await client.testService(input)).ok, true);
+  const probe = { ...input, kind: 'tools' };
+  await assert.rejects(client.testService({ ...probe, confirm: false }), { status: 400 });
+  const result = await client.testService(probe);
+  assert.equal(result.ok, true, result.detail);
+  assert.equal((await client.services())[0].checks.length, 2);
+  assert.equal((await client.testService(probe)).ok, false);
+  assert.equal(mock.requests.length, 3);
+  assert.ok(mock.requests.every((r) => !r.authorization));
+  assert.deepEqual(
+    mock.requests[1].body.tools.map((tool) => tool.function.name),
+    ['chordwork_probe'],
+  );
+  assert.equal((await client.services())[0].checks.find((c) => !c.kind).ok, true);
+});
+test('switching to Coding Plan requires its own explicit credential', async (t) => {
+  const app = await serve();
+  t.after(() => app.close());
+  const data = profile('https://example.com/v1');
+  const [s] = await app.client.saveService(data);
+  await assert.rejects(
+    app.client.saveService({ ...data, billing: 'plan', previous: ref(s), apiKey: undefined }),
+    { status: 400 },
+  );
+});

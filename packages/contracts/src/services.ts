@@ -42,10 +42,15 @@ export const serviceActionSchema = profileRef.extend({
 export const catalogSchema = z.strictObject({
   protocol,
   baseUrl: address,
-  apiKey: saveServiceSchema.shape.apiKey.unwrap(),
+  apiKey: saveServiceSchema.shape.apiKey,
 });
-export const checkServiceSchema = profileRef.extend({ model: name, confirm: z.literal(true) });
+export const checkServiceSchema = profileRef.extend({
+  kind: z.literal('tools').optional(),
+  model: name,
+  confirm: z.literal(true),
+});
 export const reportSchema = z.object({
+  kind: z.literal('tools').optional(),
   model: name,
   at: z.int(),
   elapsed: z.int(),
@@ -59,7 +64,7 @@ export const serviceSchema = profileRef.extend({
   ...fields,
   enabled: z.boolean(),
   accountProvider: accountProvider.optional(),
-  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy', 'oauth']),
+  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy', 'anonymous', 'oauth']),
   checks: z.array(reportSchema),
 });
 export const serviceViewSchema = serviceSchema.extend({ hasKey: z.boolean() });

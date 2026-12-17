@@ -30,7 +30,7 @@
 | POST /v1/services/actions | 启用、停用或移除。移除时清理对应系统凭据 |
 | POST /v1/services/catalog | 用表单内的根地址和密钥读取候选模型，查询不创建服务，不保存密钥 |
 | POST /v1/services/discover | 主动请求指定根地址下的 GET /models，列出候选 ID。禁止跟随重定向，不自动导入或改变选择 |
-| POST /v1/services/check | 显式确认后只测试指定模型。一次固定短句请求，输出上限为配置与 64 的较小值。记录时间、延迟、文本和用量回报。配置改变后丢弃旧结果 |
+| POST /v1/services/check | 显式确认后只测试指定模型。默认一次固定短句请求，输出上限为配置与 64 的较小值。kind 为 tools 时改为一次模拟工具请求，上限为配置与 128 的较小值。分别保存最近结果。记录时间、延迟、文本和用量回报。配置改变后丢弃旧结果 |
 
 保存和刷新清单均不向供应商发送请求。检查使用真实 Pi 传输链，联调使用本机模拟端点。通过检查仅证明短文本请求成功，工具、图片和工作流能力须单独核验。
 
@@ -50,7 +50,11 @@
 | [OpenRouter](https://openrouter.ai/developers) | `https://openrouter.ai/api/v1` |
 | [Ollama](https://docs.ollama.com/api/openai-compatibility)、[LM Studio](https://lmstudio.ai/docs/developer/openai-compat)、[vLLM](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/) | 本机回环地址 `http://127.0.0.1`，依次使用端口 11434、1234、8000，均追加 `/v1` |
 
-本地预设默认使用本地计费标记，不自动启动或探测服务。当前传输要求非空密钥，未开启认证的本地服务可手填占位值 `local`，不要填写云端密钥。
+本地预设默认使用本地计费标记，不自动启动或探测服务。使用 127.0.0.1 或 [::1] 的 Chat Completions 和 Responses 连接可选择本地计费并留空密钥，不勾选记住密钥。新建的免密连接不发送 Authorization，不能自动读取其他服务的凭据。已保存密钥时留空仍保留原密钥。模型列表使用兼容接口 GET /models，未提供此接口的服务可手动输入模型 ID。
+
+Coding Plan 预设采用锁定的 Pi 目录中的 GLM 国内与国际、千问 Token Plan 国内与国际、Kimi Coding 端点。默认选择专用套餐 Key。更改计费来源须重新提供适用凭据。只使用指定端点，不自动切换到按量接口。请核对套餐接受的客户端、地域与模型。应用不推断剩余额度。
+
+“测文本”和“测工具”均需显式确认。工具测试使用 Pi completeSimple、固定的 chordwork_probe 定义和单次请求预算，仅验证模型能否按要求返回一次调用及其参数。没有工具执行器，不包含项目文件或历史。未通过可能与模型、网关、指令遵循或输出上限有关。用量未知不表示免费。
 
 1. 核对地址再输入密钥。远程地址要求 HTTPS。本机 HTTP 使用 `127.0.0.1` 或 `[::1]`。不要附加 `/chat/completions`、查询参数或密钥。
 2. 手填模型或部署 ID，最多 100 个。点击「读取模型列表」会把密钥发送到所填地址的 `GET /models`。若服务不提供清单或要求不同的认证方式，可直接手填。列表中的模型可能不支持文本对话。

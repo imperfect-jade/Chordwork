@@ -24,7 +24,7 @@ const usage = `Chordwork
   services login <openai|google-ai-ultra>
   services [--refresh] | services add --stdin | services edit <服务 ID> --stdin
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
-  services test <服务 ID> <模型 ID> --live   可能计费
+  services test|test-tools <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny

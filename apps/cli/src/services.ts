@@ -14,14 +14,22 @@ function showServices(list: ServiceView[]) {
   console.log('API 服务');
   if (!list.length) console.log('  未添加');
   for (const s of list) {
-    const state = !s.enabled ? '已停用' : s.hasKey ? '已配置' : '缺少密钥';
+    const state = !s.enabled
+      ? '已停用'
+      : s.source === 'anonymous'
+        ? '本地免密'
+        : s.hasKey
+          ? '已配置'
+          : '缺少密钥';
     console.log(
       clean(
         `  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.source === 'oauth' ? '订阅登录' : `${s.billing} · ${s.protocol ?? 'chat-completions'}`} · ${s.baseUrl}`,
       ),
     );
     for (const model of s.models) {
-      const report = s.checks.find((c) => c.model === model);
+      const report = s.checks.find((c) => c.model === model && !c.kind);
+      const tool = s.checks.find((c) => c.model === model && c.kind === 'tools');
+      if (tool) console.log(clean(`    ${model} · 工具 · ${tool.detail}`));
       console.log(
         clean(
           `    ${model}  ${report ? `${report.detail} · ${new Date(report.at).toLocaleString()}` : '未测试'}`,
@@ -114,8 +122,18 @@ export async function manage(client: ChatClient, args: string[], json: boolean) 
   const s = (await client.services()).find((s) => s.id === id);
   if (!s) throw new Error('请使用 services 查看服务 ID');
   const ref = { id: s.id, revision: s.revision };
-  if (action === 'test' && model && flag === '--live' && args.length === 4) {
-    const result = await client.testService({ ...ref, model, confirm: true });
+  if (
+    (action === 'test' || action === 'test-tools') &&
+    model &&
+    flag === '--live' &&
+    args.length === 4
+  ) {
+    const result = await client.testService({
+      ...ref,
+      model,
+      ...(action === 'test-tools' ? { kind: 'tools' as const } : {}),
+      confirm: true,
+    });
     console.log(json ? JSON.stringify(result) : clean(`${result.detail} · ${result.elapsed} ms`));
     if (!result.ok) process.exitCode = 1;
   } else if (action === 'discover' && args.length === 2) {

@@ -1,17 +1,18 @@
-import type { PiConnection } from '@chordwork/adapters';
+import { type PiConnection, probeToolCall } from '@chordwork/adapters';
 import { type CheckReport, discoveredSchema } from '@chordwork/contracts';
 import { ChatError } from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 
 export async function listRemoteModels(
   baseUrl: string,
-  secret: string,
+  secret: string | undefined,
   protocol?: PiConnection['protocol'],
 ) {
   try {
     const response = await fetch(`${baseUrl}${protocol === 'anthropic' ? '/v1' : ''}/models`, {
-      headers:
-        protocol === 'anthropic'
+      headers: !secret
+        ? {}
+        : protocol === 'anthropic'
           ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' }
           : protocol === 'gemini'
             ? { 'x-goog-api-key': secret }
@@ -39,7 +40,7 @@ export async function listRemoteModels(
     const ids = discoveredSchema.parse(
       data.map((m) => (protocol === 'gemini' ? m?.name?.replace(/^models\//, '') : m?.id)),
     );
-    return [...new Set(ids.filter((id) => !id.includes(secret)))].sort();
+    return [...new Set(ids.filter((id) => !secret || !id.includes(secret)))].sort();
   } catch (error) {
     if (error instanceof ChatError) throw error;
     throw new ChatError(502, '无法读取模型列表，可手动填写模型 ID');
@@ -103,5 +104,36 @@ export async function testConnection(config: PiConnection): Promise<CheckReport>
     text,
     usage,
     detail: status && !ok ? `HTTP ${status} · ${detail}` : detail,
+  };
+}
+
+export async function testTools(config: PiConnection): Promise<CheckReport> {
+  const start = Date.now();
+  let status = 0;
+  const signal = AbortSignal.timeout(30000);
+  const { ok, usage } = await probeToolCall(
+    {
+      ...config,
+      onResponseStatus: (value) => {
+        status = value;
+      },
+    },
+    signal,
+  ).catch(() => ({ ok: false, usage: false }));
+  return {
+    kind: 'tools',
+    model: config.model,
+    at: Date.now(),
+    elapsed: Date.now() - start,
+    ok,
+    usage,
+    text: false,
+    detail: ok
+      ? '工具调用格式验证通过'
+      : signal.aborted
+        ? '工具测试超时'
+        : status >= 400
+          ? diagnostic(status)
+          : '未收到符合要求的工具调用',
   };
 }

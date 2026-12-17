@@ -49,7 +49,15 @@ type Props = {
 };
 
 function state(s: ServiceView) {
-  return !s.enabled ? '已停用' : !s.hasKey ? '缺少密钥' : s.source === 'demo' ? '演示' : '已配置';
+  return !s.enabled
+    ? '已停用'
+    : s.source === 'anonymous'
+      ? '本地免密'
+      : !s.hasKey
+        ? '缺少密钥'
+        : s.source === 'demo'
+          ? '演示'
+          : '已配置';
 }
 
 function Resources({
@@ -143,19 +151,25 @@ function Details({
   locked,
   selected,
 }: DetailsProps) {
+  const [tools, setTools] = useState(false);
   const [testing, setTesting] = useState('');
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const editable = s.source === 'session' || s.source === 'keyring';
-  const usable = s.enabled && s.hasKey;
+  const editable = s.source === 'anonymous' || s.source === 'session' || s.source === 'keyring';
+  const usable = s.enabled && (s.hasKey || s.source === 'anonymous');
 
   async function apply(action: 'disable' | 'enable' | 'remove' | 'test') {
     setBusy(true);
     setError('');
     try {
       if (action === 'test') {
-        await client.testService({ ...refOf(s), model: testing, confirm: true });
+        await client.testService({
+          ...refOf(s),
+          model: testing,
+          ...(tools ? { kind: 'tools' as const } : {}),
+          confirm: true,
+        });
         update(await client.services());
       } else update(await client.serviceAction({ ...refOf(s), action }));
       setRemove(false);
@@ -196,7 +210,7 @@ function Details({
       {editable && (
         <div className="actions">
           <button type="button" disabled={busy} className="outline" onClick={() => edit()}>
-            {s.hasKey ? '编辑服务' : '补充密钥'}
+            {s.hasKey || s.source === 'anonymous' ? '编辑服务' : '补充密钥'}
           </button>
           <button
             type="button"
@@ -254,10 +268,13 @@ function Details({
           {error}
         </p>
       )}
-      {s.source !== 'demo' && <small>试调只验证短文本请求，工具调用和图片能力需另行验证。</small>}
+      {s.source !== 'demo' && (
+        <small>每次只测试一项。工具检测只验证返回格式，不执行工具。图片能力未检测。</small>
+      )}
       {s.models.map((name) => {
         const item = models.find((m) => m.service === s.id && m.name === name);
-        const report = s.checks.find((c) => c.model === name);
+        const report = s.checks.find((c) => c.model === name && !c.kind);
+        const tool = s.checks.find((c) => c.model === name && c.kind === 'tools');
         const active = item && selected?.key === item.key;
         return (
           <div className="serviceModel" key={name}>
@@ -270,12 +287,28 @@ function Details({
                     type="button"
                     className="linkButton"
                     onClick={() => {
+                      setTools(false);
                       setTesting(name);
                       setRemove(false);
                       setError('');
                     }}
                   >
-                    测试
+                    测文本
+                  </button>
+                )}
+                {s.source !== 'demo' && (
+                  <button
+                    type="button"
+                    className="linkButton"
+                    disabled={!usable || busy}
+                    onClick={() => {
+                      setTools(true);
+                      setTesting(name);
+                      setRemove(false);
+                      setError('');
+                    }}
+                  >
+                    测工具
                   </button>
                 )}
                 <button
@@ -298,9 +331,21 @@ function Details({
               </div>
             ) : (
               <small>
-                {s.source === 'demo' ? '仅回显输入' : !usable ? '当前不可用' : '尚未测试'}
+                {s.source === 'demo' ? '仅回显输入' : !usable ? '当前不可用' : '文本未测试'}
               </small>
             )}
+            {s.source !== 'demo' &&
+              (tool ? (
+                <div className="report">
+                  <span className={tool.ok ? 'success' : 'danger'}>工具 · {tool.detail}</span>
+                  <small>
+                    {new Date(tool.at).toLocaleString()} · {tool.elapsed} ms ·{' '}
+                    {tool.usage ? '已报告用量' : '用量未知'}
+                  </small>
+                </div>
+              ) : (
+                <small>工具调用未测试</small>
+              ))}
             {testing === name && (
               <div className="confirmation">
                 <strong>
@@ -308,7 +353,8 @@ function Details({
                   确认发送一次测试请求？
                 </strong>
                 <p>
-                  向 {s.label} 的 {name} 发送固定短句，最多输出 {Math.min(s.maxTokens, 64)}{' '}
+                  向 {s.label} 的 {name} 发送{tools ? '模拟工具定义和固定指令' : '固定短句'}
+                  ，最多输出 {Math.min(s.maxTokens, tools ? 128 : 64)}{' '}
                   token，可能计费。不发送对话或文件。
                 </p>
                 <footer>
@@ -457,7 +503,7 @@ export default function Services({
             {filtered.map((m) => {
               const report = list
                 .find((s) => s.id === m.service)
-                ?.checks.find((c) => c.model === m.name);
+                ?.checks.find((c) => !c.kind && c.model === m.name);
               return (
                 <button
                   type="button"
@@ -568,7 +614,7 @@ export default function Services({
                         {s.label}
                         <small>
                           {s.models.length} 个模型 ·{' '}
-                          {s.enabled && s.hasKey
+                          {s.enabled && (s.hasKey || s.source === 'anonymous')
                             ? s.source === 'oauth'
                               ? '订阅账户'
                               : billing[s.billing]

@@ -19,14 +19,21 @@ import {
   serviceSchema,
 } from '@chordwork/contracts';
 import { ChatError } from '@chordwork/core';
-import { listRemoteModels, testConnection } from './test-connection.js';
+import { listRemoteModels, testConnection, testTools } from './test-connection.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 32);
 const protocolKey = (s: Pick<ServiceRecord, 'protocol'>) =>
   s.protocol && s.protocol !== 'chat-completions' ? [s.protocol] : [];
 const reference = (s: ServiceRecord) => hash(JSON.stringify([s.id, ...protocolKey(s), s.baseUrl]));
-const editable = (s: ServiceRecord) => s.source === 'session' || s.source === 'keyring';
+const editable = (s: ServiceRecord) =>
+  s.source === 'anonymous' || s.source === 'session' || s.source === 'keyring';
 
+function allowsAnonymous(base: string, protocol: ServiceRecord['protocol']) {
+  return (
+    ['127.0.0.1', '[::1]'].includes(new URL(base).hostname) &&
+    (!protocol || protocol === 'chat-completions' || protocol === 'responses')
+  );
+}
 function normalize(value: string) {
   try {
     const url = new URL(value);
@@ -73,6 +80,7 @@ function connection(s: ServiceRecord, model: string, key: string): PiConnection 
   return {
     baseUrl: s.baseUrl,
     protocol: s.protocol,
+    anonymous: s.source === 'anonymous',
     apiKey: key,
     model,
     contextWindow: s.contextWindow,
@@ -188,7 +196,13 @@ export class Services {
   ) {
     for (const raw of store.loadServices()) {
       const s = serviceSchema.parse(raw);
-      if (!editable(s) || normalize(s.baseUrl) !== s.baseUrl) throw new Error('模型服务配置无效');
+      if (
+        (s.source === 'anonymous' &&
+          (s.billing !== 'local' || !allowsAnonymous(s.baseUrl, s.protocol))) ||
+        !editable(s) ||
+        normalize(s.baseUrl) !== s.baseUrl
+      )
+        throw new Error('模型服务配置无效');
       this.records.set(s.id, s);
       if (s.source === 'keyring') {
         try {
@@ -240,7 +254,7 @@ export class Services {
 
   available() {
     return this.list()
-      .filter((s) => s.enabled && s.hasKey)
+      .filter((s) => s.enabled && (s.hasKey || s.source === 'anonymous'))
       .flatMap((s) => s.models.map((m) => modelInfo(s, m)));
   }
 
@@ -255,6 +269,8 @@ export class Services {
         info,
         config: { ...connection(service, info.name, 'managed'), account: session.account },
       };
+    if (service?.source === 'anonymous')
+      return { info, config: connection(service, info.name, 'local') };
     if (service && secret) return { info, config: connection(service, info.name, secret) };
   }
 
@@ -290,7 +306,8 @@ export class Services {
     }
     if (next) {
       this.records.set(next.id, next);
-      if (secret) this.keys.set(next.id, secret);
+      if (next.source === 'anonymous') this.keys.delete(next.id);
+      else if (secret) this.keys.set(next.id, secret);
     } else if (old) {
       this.records.delete(old.id);
       this.keys.delete(old.id);
@@ -312,12 +329,14 @@ export class Services {
     const secret =
       input.apiKey ??
       (old &&
+      old.billing === billing &&
       old.baseUrl === baseUrl &&
       (old.protocol ?? 'chat-completions') === (input.protocol ?? 'chat-completions')
         ? this.keys.get(old.id)
         : undefined);
-    if (!secret) throw new ChatError(400, '需要输入 API 密钥。变更协议或接口地址时不能沿用原密钥');
-    if (secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))
+    if (!secret && (remember || billing !== 'local' || !allowsAnonymous(baseUrl, input.protocol)))
+      throw new ChatError(400, '需要输入 API 密钥。变更计费来源、协议或接口地址时不能沿用原密钥');
+    if (secret && secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))
       throw new ChatError(400, '请勿在服务名称、接口地址或模型 ID 中填写密钥');
     const next: ServiceRecord = {
       id: old?.id ?? randomUUID(),
@@ -330,7 +349,7 @@ export class Services {
       maxTokens,
       contextWindow,
       tokenField,
-      source: remember ? 'keyring' : 'session',
+      source: !secret ? 'anonymous' : remember ? 'keyring' : 'session',
       enabled: old?.enabled ?? true,
       checks: [],
     };
@@ -354,13 +373,21 @@ export class Services {
     );
   }
 
-  async catalog(input: { protocol?: ServiceRecord['protocol']; baseUrl: string; apiKey: string }) {
-    return listRemoteModels(normalize(input.baseUrl), input.apiKey, input.protocol);
+  async catalog(input: {
+    protocol?: ServiceRecord['protocol'];
+    baseUrl: string;
+    apiKey?: string | undefined;
+  }) {
+    const base = normalize(input.baseUrl);
+    if (!input.apiKey && !allowsAnonymous(base, input.protocol))
+      throw new ChatError(400, '需要输入 API 密钥');
+    return listRemoteModels(base, input.apiKey, input.protocol);
   }
   async discover(input: Pick<ServiceRecord, 'id' | 'revision'>) {
     const s = this.current(input);
     const secret = this.keys.get(s.id);
-    if (!s.enabled || !secret || !editable(s)) throw new ChatError(409, '服务未启用或凭据不可用');
+    if (!s.enabled || (!secret && s.source !== 'anonymous') || !editable(s))
+      throw new ChatError(409, '服务未启用或凭据不可用');
     const ids = await listRemoteModels(s.baseUrl, secret, s.protocol);
     this.current(input);
     return ids;
@@ -375,11 +402,14 @@ export class Services {
     if (this.testing.has(key)) throw new ChatError(409, '该模型正在测试');
     this.testing.add(key);
     try {
-      const report = await testConnection(config);
+      const report = await (input.kind === 'tools' ? testTools(config) : testConnection(config));
       const latest = this.current(input);
       const updated = {
         ...latest,
-        checks: [...latest.checks.filter((c) => c.model !== input.model), report],
+        checks: [
+          ...latest.checks.filter((c) => c.model !== input.model || c.kind !== input.kind),
+          report,
+        ],
       };
       if (editable(updated)) this.store.storeService(s.id, serviceSchema.parse(updated));
       this.records.set(s.id, updated);

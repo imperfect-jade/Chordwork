@@ -195,7 +195,7 @@ export class ChatClient {
   async catalog(data: {
     protocol?: import('@chordwork/contracts').SaveService['protocol'];
     baseUrl: string;
-    apiKey: string;
+    apiKey?: string;
   }) {
     return discoveredSchema.parse(await (await this.request('services/catalog', data)).json());
   }

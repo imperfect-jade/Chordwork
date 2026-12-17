@@ -42,6 +42,19 @@ const presets = [
   ['Claude', 'https://api.anthropic.com', '国际服务'],
   ['Gemini', 'https://generativelanguage.googleapis.com/v1beta', '国际服务'],
   ['OpenRouter', 'https://openrouter.ai/api/v1', '国际服务'],
+  ['智谱 GLM · 国内', 'https://open.bigmodel.cn/api/coding/paas/v4', 'Coding Plan'],
+  ['Z.AI GLM · 国际', 'https://api.z.ai/api/coding/paas/v4', 'Coding Plan'],
+  [
+    '千问 Token Plan · 国内',
+    'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+    'Coding Plan',
+  ],
+  [
+    'Qwen Token Plan · 国际',
+    'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1',
+    'Coding Plan',
+  ],
+  ['Kimi Coding', 'https://api.kimi.com/coding/v1', 'Coding Plan'],
   ['自定义中转', '', '自定义与本地'],
   ['Ollama', 'http://127.0.0.1:11434/v1', '自定义与本地'],
   ['LM Studio', 'http://127.0.0.1:1234/v1', '自定义与本地'],
@@ -84,6 +97,7 @@ export const protocols = {
 export const billing = { metered: '按量 API', plan: '专用套餐 Key', local: '本地服务' };
 export const sources = {
   oauth: '订阅登录',
+  anonymous: '本地免密',
   session: '仅本次启动',
   keyring: '系统凭据库',
   demo: '本机演示',
@@ -136,11 +150,14 @@ export function ServiceForm({
   );
   const local = base.startsWith('http://127.0.0.1:') || base.startsWith('http://[::1]:');
   const [payment, setPayment] = useState<SaveService['billing']>(
-    original?.billing ?? (local ? 'local' : 'metered'),
+    original?.billing ?? (preset?.[2] === 'Coding Plan' ? 'plan' : local ? 'local' : 'metered'),
   );
   const [visible, setVisible] = useState(false);
+  const optional =
+    local && payment === 'local' && (protocol === 'chat-completions' || protocol === 'responses');
   const keep =
     original?.hasKey &&
+    original.billing === payment &&
     (original.protocol ?? 'chat-completions') === protocol &&
     base.trim() === original.baseUrl;
   const models = Array.from(
@@ -170,7 +187,11 @@ export function ServiceForm({
       const result =
         keep && !secret && original
           ? await client.discover(refOf(original))
-          : await client.catalog({ protocol, baseUrl: base, apiKey: secret });
+          : await client.catalog({
+              protocol,
+              baseUrl: base,
+              ...(secret ? { apiKey: secret } : {}),
+            });
       setCatalog(result);
       if (!result.length) setError('没有读取到候选模型，请手动填写模型 ID');
     } catch (e) {
@@ -257,7 +278,11 @@ export function ServiceForm({
             <select
               name="billing"
               value={payment}
-              onChange={(e) => setPayment(e.target.value as SaveService['billing'])}
+              onChange={(e) => {
+                setPayment(e.target.value as SaveService['billing']);
+                setSecret('');
+                setCatalog([]);
+              }}
             >
               {Object.entries(billing).map(([id, text]) => (
                 <option key={id} value={id}>
@@ -297,8 +322,14 @@ export function ServiceForm({
             name="key"
             maxLength={4096}
             autoComplete="off"
-            required={!keep}
-            placeholder={keep ? '已配置，留空保留原密钥' : '输入此地址对应的 API Key'}
+            required={!keep && !optional}
+            placeholder={
+              optional && !keep
+                ? '本地免密可留空'
+                : keep
+                  ? '已配置，留空保留原密钥'
+                  : '输入此地址对应的 API Key'
+            }
             value={secret}
             onChange={(e) => {
               setSecret(e.target.value);
@@ -310,6 +341,7 @@ export function ServiceForm({
           <label className="remember">
             <input
               name="remember"
+              disabled={optional && !secret && !keep}
               type="checkbox"
               defaultChecked={original?.source === 'keyring'}
             />
@@ -320,8 +352,18 @@ export function ServiceForm({
             {visible ? '隐藏密钥' : '显示密钥'}
           </button>
         </div>
-        {local && <small>本地服务若未开启认证，可填写占位值 local。请勿使用云端密钥。</small>}
+        {local && (
+          <small>
+            先启动本地服务。使用本地计费和 OpenAI 协议时，未启用认证可留空。请勿使用云端密钥。
+          </small>
+        )}
         <small>不勾选时，密钥仅本次启动有效。取消勾选将移除已记住的密钥。</small>
+        {payment === 'plan' && (
+          <small>
+            仅填写对应地域与套餐的专用密钥。请核对服务商允许的客户端，额度未知。若无法列出模型，请手动填写套餐支持的
+            ID。
+          </small>
+        )}
         <h3>选择模型</h3>
         <div className="row modelHeader">
           <label htmlFor="service-models">模型或部署 ID · {models.length} / 100</label>
@@ -329,7 +371,7 @@ export function ServiceForm({
             type="button"
             className="linkButton"
             onClick={() => void load()}
-            disabled={!base || (!secret && (!keep || !original?.enabled))}
+            disabled={!base || (!optional && !secret && (!keep || !original?.enabled))}
           >
             <Download />
             读取模型列表
@@ -396,7 +438,7 @@ export function ServiceForm({
         <small>
           {original && !original.enabled && !secret
             ? '启用服务后才能用已保存的密钥读取列表。'
-            : '读取列表会向上方地址发送带密钥的模型列表请求。保存不会调用模型。'}
+            : '读取列表仅向上方地址发送请求。保存不会调用模型。'}
         </small>
         <details>
           <summary>高级参数</summary>

@@ -1,4 +1,5 @@
 import type { RequestTrace } from '@chordwork/core';
+import { RequestBudget } from '@chordwork/core';
 import {
   type FetchFunction,
   InMemoryCredentialStore,
@@ -10,9 +11,11 @@ import { streamSimple as interactions } from '@earendil-works/pi-ai/api/google-i
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import { streamSimple as responses } from '@earendil-works/pi-ai/api/openai-responses';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { Type } from 'typebox';
 import { endpoints, type PiAccount } from './account.js';
 import type { PiTrace } from './trace.js';
 export interface PiConnection {
+  anonymous?: boolean;
   account?: PiAccount;
   protocol?: 'chat-completions' | 'responses' | 'anthropic' | 'gemini' | undefined;
   baseUrl: string;
@@ -146,19 +149,21 @@ export async function connect(
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          ...(authorization
-            ? { Authorization: authorization }
-            : protocol === 'anthropic'
-              ? {
-                  'x-api-key': apiKey,
-                  'anthropic-version': '2023-06-01',
-                  ...(request.headers.has('anthropic-beta')
-                    ? { 'anthropic-beta': request.headers.get('anthropic-beta') ?? '' }
-                    : {}),
-                }
-              : protocol === 'gemini'
-                ? { 'x-goog-api-key': apiKey }
-                : { Authorization: `Bearer ${apiKey}` }),
+          ...(config.anonymous
+            ? {}
+            : authorization
+              ? { Authorization: authorization }
+              : protocol === 'anthropic'
+                ? {
+                    'x-api-key': apiKey,
+                    'anthropic-version': '2023-06-01',
+                    ...(request.headers.has('anthropic-beta')
+                      ? { 'anthropic-beta': request.headers.get('anthropic-beta') ?? '' }
+                      : {}),
+                  }
+                : protocol === 'gemini'
+                  ? { 'x-goog-api-key': apiKey }
+                  : { Authorization: `Bearer ${apiKey}` }),
         },
       });
       config.onResponseStatus?.(response.status);
@@ -254,4 +259,46 @@ export async function connect(
   const model = modelRuntime.getModel(provider, id);
   if (!model) throw new Error('Selected model unavailable');
   return { modelRuntime, model };
+}
+
+// Only parse a model response. No Agent session or executable tools are registered.
+export async function probeToolCall(config: PiConnection, signal: AbortSignal) {
+  validate(config);
+  const budget = new RequestBudget(1);
+  const { modelRuntime, model } = await connect(config, () => ({
+    compacting: false,
+    reserve: () => budget.reserve(),
+    usage: () => {},
+  }));
+  const message = await modelRuntime.completeSimple(
+    model,
+    {
+      messages: [
+        {
+          role: 'user',
+          content: 'Call chordwork_probe exactly once with value CHORDWORK_OK.',
+          timestamp: Date.now(),
+        },
+      ],
+      tools: [
+        {
+          name: 'chordwork_probe',
+          description: 'Return a fixed test value',
+          parameters: Type.Object({ value: Type.String() }, { additionalProperties: false }),
+        },
+      ],
+    },
+    { signal, maxTokens: Math.min(128, config.maxTokens) },
+  );
+  const calls = message.content.filter((part) => part.type === 'toolCall');
+  const call = calls[0];
+  return {
+    ok:
+      message.stopReason === 'toolUse' &&
+      calls.length === 1 &&
+      call?.name === 'chordwork_probe' &&
+      call.arguments.value === 'CHORDWORK_OK' &&
+      Object.keys(call.arguments).length === 1,
+    usage: message.usage.totalTokens > 0,
+  };
 }
