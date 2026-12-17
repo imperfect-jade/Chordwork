@@ -3202,3 +3202,63 @@ test('oversized project rules fail before the model receives a truncated rule', 
   await assert.rejects(run(), { status: 413 });
   assert.equal(requests.length, 0);
 });
+
+test('T47 T51 scoped rules gate sibling calls and changed versions before writes', async (t) => {
+  const path = 'src/new.txt';
+  const write = { tool: 'write', args: { path, content: 'once' } };
+  const { root, dir, run, requests } = await directoryTurn(
+    t,
+    (_, n) => {
+      if (n === 1) return { calls: [{ tool: 'read', args: { path: 'src/input.txt' } }, write] };
+      if (n === 2) {
+        if (existsSync(join(root, path))) return { parts: ['premature'] };
+        writeFileSync(join(dir, 'AGENTS.md'), 'new-rule-marker');
+        return write;
+      }
+      if (n === 3) return write;
+      return { parts: ['done'] };
+    },
+    true,
+  );
+  writeFileSync(join(dir, 'input.txt'), 'ok');
+  writeFileSync(join(dir, 'AGENTS.md'), 'old-rule-marker');
+  const result = await run();
+  assert.equal(result.status, 'completed');
+  assert.doesNotMatch(JSON.stringify(requests[0].body), /old-rule-marker/);
+  assert.match(JSON.stringify(requests[1].body), /old-rule-marker/);
+  assert.match(JSON.stringify(requests[2].body), /new-rule-marker/);
+  assert.doesNotMatch(JSON.stringify(requests[2].body), /old-rule-marker/);
+  assert.equal(readFileSync(join(root, path), 'utf8'), 'once');
+  assert.deepEqual(
+    result.tools.map((x) => x.state),
+    ['completed', 'conflict', 'conflict', 'completed'],
+  );
+});
+
+test('T51 move checks both directories and rechecks after approval', async (t) => {
+  const move = { tool: 'move', args: { source: 'src/old.txt', destination: 'out/new.txt' } };
+  const { root, dir, web, input, requests } = await directoryTurn(
+    t,
+    (_, n) => (n <= 2 ? move : { parts: ['done'] }),
+    true,
+  );
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(dir, 'old.txt'), 'old');
+  writeFileSync(join(root, 'out', 'new.txt'), 'new');
+  writeFileSync(join(dir, 'AGENTS.md'), 'source-rule-test');
+  const file = join(root, 'out', 'AGENTS.md');
+  writeFileSync(file, 'target-rule-test');
+  const result = await runTurn(web, input, () => {
+    writeFileSync(file, 'changed-rule-test');
+    return true;
+  });
+  assert.match(JSON.stringify(requests[1].body), /source-rule-test/);
+  assert.match(JSON.stringify(requests[1].body), /target-rule-test/);
+  assert.match(JSON.stringify(requests[2].body), /changed-rule-test/);
+  assert.equal(readFileSync(join(dir, 'old.txt'), 'utf8'), 'old');
+  assert.equal(readFileSync(join(root, 'out', 'new.txt'), 'utf8'), 'new');
+  assert.deepEqual(
+    result.tools.map((x) => x.state),
+    ['conflict', 'conflict'],
+  );
+});

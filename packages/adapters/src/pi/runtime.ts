@@ -212,6 +212,10 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       window: config.contextWindow,
       output: config.maxTokens,
       rules: options.workspace?.projectRules?.version,
+      scope: options.workspace?.scopedRules,
+      unsafe: () => {
+        if (current) current.failure = 'rules';
+      },
       report: (m) => {
         if (!current) return;
         current.manifest = m;

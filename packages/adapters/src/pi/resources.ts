@@ -13,6 +13,7 @@ import {
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
 } from '@earendil-works/pi-coding-agent';
+import { containsSecret } from '../sensitive.js';
 import { hiddenHistoryPath } from './review.js';
 
 // Prioritize recent recoveries, even when the original edit is outside the retained Pi history.
@@ -79,6 +80,8 @@ export function resources(
     window: number;
     output: number;
     rules?: string | undefined;
+    scope?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['scopedRules'];
+    unsafe: () => void;
     report: (m: Manifest) => void;
   },
 ): ResourceLoader {
@@ -90,6 +93,31 @@ export function resources(
     handlers.set('context_with_system', [
       async (event) => {
         const { messages } = event as ContextWithSystemEvent;
+        const versions: string[] = [];
+        const scope = budget?.scope;
+        if (scope) {
+          const rows = scope.snapshot();
+          if (scope.dynamic) {
+            for (const row of rows)
+              if ((await containsSecret(row.content)) || (await containsSecret(row.path))) {
+                budget.unsafe();
+                return { messages };
+              }
+            const system = messages.find((m) => m.role === 'system');
+            if (!system) {
+              budget.unsafe();
+              return { messages };
+            }
+            system.sections = {
+              ...system.sections,
+              project_context: rows.length
+                ? `<project_context>\nApply each AGENTS.md only within its directory. More specific rules refine parent rules. No new permissions.\n${JSON.stringify(rows.map(({ path, content }) => ({ path, content })))}\n</project_context>`
+                : null,
+            };
+          }
+          versions.push(...rows.map((r) => `rule:${r.path}@${r.version}`));
+          scope.accept(rows);
+        }
         const index = messages.findLastIndex((message) => message.role === 'user');
         const snapshot = readTask?.();
         const taskContext = snapshot?.required;
@@ -126,12 +154,13 @@ export function resources(
             window,
             limit,
             used: 0,
-            rules,
+            rules: scope ? scope.snapshot().find((r) => r.path === 'AGENTS.md')?.version : rules,
             revision: snapshot?.revision,
             included: [
               'instructions',
               'conversation',
-              ...(rules ? ['rules'] : []),
+              ...versions,
+              ...(rules && !scope ? ['rules'] : []),
               ...(taskContext ? ['task'] : []),
               ...(skillBody ? ['skill'] : []),
             ],

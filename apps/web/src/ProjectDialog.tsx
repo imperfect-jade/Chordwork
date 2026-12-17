@@ -331,7 +331,8 @@ export default function ProjectDialog({
               </fieldset>
               {!rebind && defaultPermission !== 'none' && (
                 <small>
-                  开启文件访问后，发送消息会向模型提供项目绝对路径和根目录 AGENTS.md（如有）。
+                  开启文件访问后，发送消息会向模型提供项目绝对路径和根目录及所访问文件沿途的
+                  AGENTS.md（如有）。
                 </small>
               )}
               {picking && <small role="status">请在执行主机弹出的系统窗口中选择文件夹。</small>}

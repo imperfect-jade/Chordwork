@@ -13,6 +13,7 @@ import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
+import { ruleScope } from './rules.js';
 import type {
   AgentSession,
   ContextCheckpoint,
@@ -135,6 +136,7 @@ function selectContext(
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
   budget: '已达到本轮请求上限',
+  rules: '目录 AGENTS.md 安全检查未通过，未发送本次请求',
   'provider-context': '服务商拒绝了超出上下文限制的请求，请核对模型和端点的实际窗口。未自动重试。',
   'compression-budget': '当前请求额度不足以压缩历史并继续，请增加本轮请求额度或缩小输入。',
   context: '当前窗口容不下指令、规则、任务、工具及保留的历史，请缩小范围或换用更大窗口',
@@ -336,6 +338,7 @@ export class Conversations {
           this.queuePublish(job);
         }
       };
+      const scope = ruleScope(files, rules);
       const { workspace, recordCommand } = prepareFiles(
         files,
         editable,
@@ -346,7 +349,9 @@ export class Conversations {
         },
         confirm,
         (version, bytes) => this.store.capture(chatId, version, bytes),
+        scope,
       );
+      workspace.scopedRules = scope;
       if (rules) workspace.projectRules = rules;
       const tasks = taskTools(
         chat,
@@ -940,6 +945,7 @@ export class Conversations {
       try {
         const context =
           compacted &&
+          !task?.workspace.scopedRules?.dynamic &&
           !turn.taskUpdates?.length &&
           !job.stopped &&
           (turn.status === 'completed' || compacted.through < sequence)

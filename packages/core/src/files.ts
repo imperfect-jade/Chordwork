@@ -1,5 +1,6 @@
 import type { CommandRecord, FileChange, TextFile, Turn } from '@chordwork/contracts';
 import { ChatError } from './error.js';
+import type { ruleScope } from './rules.js';
 import type { RequestBudget } from './runtime.js';
 import type {
   CommandChanges,
@@ -168,6 +169,7 @@ export function prepareFiles(
     signal: AbortSignal,
   ) => Promise<void>,
   capture?: (version: string, bytes: Uint8Array) => void,
+  scope?: ReturnType<typeof ruleScope>,
 ) {
   const cwd = project.checkAvailable();
   const observed = new Map<string, Observation>();
@@ -255,6 +257,7 @@ export function prepareFiles(
   }
   function open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
     if (!editable && mode !== 'read') throw new ChatError(403, '目录只读');
+    scope?.check([path], mode !== 'read');
     const seen = observed.get(path);
     const expected = seen?.version;
     if (mode === 'edit' && !expected) throw new ChatError(403, '请先用 read 读取要编辑的文件');
@@ -318,6 +321,7 @@ export function prepareFiles(
           );
           signal.throwIfAborted();
         }
+        scope?.check([path]);
         const saved = project.save(path, after, expected ?? null, identity);
         pending.delete(path);
         observed.set(path, {
@@ -355,6 +359,7 @@ export function prepareFiles(
   if (editable)
     workspace.mkdir = (path, signal) => {
       signal.throwIfAborted();
+      scope?.check([path]);
       project.ensureDirectory(path, (change) => {
         const edit = directory(change, false);
         record([...changes.values()], [edit]);
@@ -403,6 +408,7 @@ export function prepareFiles(
   if (editable && confirm && capture) {
     workspace.transfer = async (operation, source, destination, signal) => {
       signal.throwIfAborted();
+      scope?.check([source, destination]);
       const move = operation === 'move';
       const transfer = await project.prepareTransfer(source, destination, move);
       const { source: input, target } = transfer;
@@ -424,6 +430,7 @@ export function prepareFiles(
         );
       }
       signal.throwIfAborted();
+      scope?.check([source, destination]);
       input.verify();
       target?.verify();
       const parent = destination.slice(0, Math.max(0, destination.lastIndexOf('/')));
@@ -465,6 +472,10 @@ export function prepareFiles(
     workspace.remove = async (path, signal) => {
       signal.throwIfAborted();
       const tree = project.deletionTree(path);
+      const affected = tree
+        ? [path, ...tree.files, ...tree.directories.map((d) => d.path)]
+        : [path];
+      scope?.check(affected);
       if (tree) {
         const manifest: NonNullable<NonNullable<Turn['fileApproval']>['tree']> = [];
         const originals = new Map<string, FileBaseline>();
@@ -493,6 +504,7 @@ export function prepareFiles(
           signal,
         );
         signal.throwIfAborted();
+        scope?.check(affected);
         tree.verify();
         for (const file of originals.values()) file.verify();
         for (const [child, file] of originals) {
@@ -532,6 +544,7 @@ export function prepareFiles(
       );
       signal.throwIfAborted();
       if (copy && !previous) capture(version, copy);
+      scope?.check(affected);
       deletion.remove();
       publishFile(path, deletion, null, null);
       return changes.has(path)

@@ -499,11 +499,11 @@ export class ProjectFiles {
     }
   }
 
-  projectRules() {
-    const content = this.readForDiff('AGENTS.md')?.replace(/^\uFEFF/, '');
+  projectRules(path = 'AGENTS.md') {
+    const content = this.readForDiff(path)?.replace(/^\uFEFF/, '');
     if (!content?.trim()) return;
     if (Buffer.byteLength(content) > 32768)
-      throw new ChatError(413, '项目根目录 AGENTS.md 超过 32 KiB，请精简后再发送');
+      throw new ChatError(413, '项目目录 AGENTS.md 超过 32 KiB，请精简后再发送');
     return { content, version: digest(content) };
   }
 

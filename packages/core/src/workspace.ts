@@ -65,7 +65,7 @@ export interface ProjectRules {
   version: string;
 }
 export interface ProjectSource {
-  projectRules?(): ProjectRules | undefined;
+  projectRules?(path?: string): ProjectRules | undefined;
   deletionTree(path: string):
     | {
         files: string[];
@@ -200,6 +200,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   projectRules?: ProjectRules;
+  scopedRules?: ReturnType<typeof import('./rules.js').ruleScope>;
   taskContext?: () => {
     required: string | undefined;
     revision: number | undefined;
