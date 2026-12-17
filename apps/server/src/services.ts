@@ -113,6 +113,7 @@ function connection(s: ServiceRecord, model: string, key: string): PiConnection 
     model,
     contextWindow,
     maxTokens,
+    autoOutput: s.limits.find((v) => v.model === model)?.maxTokens === undefined,
     tokenField: s.tokenField,
   };
 }

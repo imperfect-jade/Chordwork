@@ -53,13 +53,31 @@ export type RuntimeEvent =
     }
   | { type: 'compaction'; state: 'started' | 'completed' | 'failed' }
   | { type: 'cache-usage'; input: number; read: number }
+  | {
+      type: 'context-blocked';
+      estimated: number;
+      window: number;
+      output: number;
+      shortfall: number;
+      automatic: boolean;
+    }
   | { type: 'context-usage'; used: number | null; capacity: number }
   | { type: 'context-checkpoint'; checkpoint: ContextCheckpoint };
 
 export type TurnResult =
   | { status: 'completed'; text: string }
   | { status: 'cancelled' }
-  | { status: 'failed'; reason: 'budget' | 'provider' | 'truncated' | 'compaction' | 'context' };
+  | {
+      status: 'failed';
+      reason:
+        | 'budget'
+        | 'provider'
+        | 'truncated'
+        | 'compaction'
+        | 'context'
+        | 'provider-context'
+        | 'compression-budget';
+    };
 
 export type TraceSink = (record: RequestTrace | ToolTrace) => void;
 

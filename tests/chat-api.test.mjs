@@ -199,7 +199,7 @@ test('T60 native compaction resumes with the private summary and recent turns af
     i === 8
       ? { status: 503 }
       : {
-          input: i === 4 || i === 7 ? 6500 : 400,
+          input: i === 4 || i === 7 ? 11000 : 400,
           parts: [i === 5 ? 'private-summary-marker' : `reply-${i}`],
         },
   );
@@ -209,6 +209,7 @@ test('T60 native compaction resumes with the private summary and recent turns af
     await service.close();
     rmSync(root, { force: true, recursive: true });
   });
+  mock.config.contextWindow = 12000;
   const model = await setupSmallWindow(service.web, mock);
   const [profile] = await service.web.services();
   const first = message(model);
@@ -230,9 +231,9 @@ test('T60 native compaction resumes with the private summary and recent turns af
         requests: 1,
         usage: { input: 400, output: 4, cacheRead: 0, cacheWrite: 0 },
       });
-      assert.equal(turns.at(-1).usage.input, 6900);
+      assert.equal(turns.at(-1).usage.input, 11400);
       assert.ok(turns.at(-1).contextUsage.used < 6500);
-      assert.equal(turns.at(-1).contextUsage.capacity, 8192);
+      assert.equal(turns.at(-1).contextUsage.capacity, 12000);
     }
   }
   assert.equal(mock.requests.length, 5);
@@ -271,7 +272,7 @@ test('T60 native compaction resumes with the private summary and recent turns af
 test('T60 a split text turn uses one summary request and restores its complete text', async (t) => {
   const longReply = `reply-start ${'long answer '.repeat(1450)} reply-end`;
   const mock = await modelServer((_, i) => ({
-    input: i === 2 ? 6500 : 400,
+    input: i === 2 ? 11000 : 400,
     parts: [i === 2 ? longReply : i === 3 ? 'split-summary' : 'reply'],
   }));
   const { web, close } = await serve();
@@ -279,6 +280,7 @@ test('T60 a split text turn uses one summary request and restores its complete t
     mock.close();
     await close();
   });
+  mock.config.contextWindow = 12000;
   const model = await setupSmallWindow(web, mock);
   const first = { ...message(model), input: 'old-request-marker' };
   await collect(web, first, () => web.send(first));
@@ -312,7 +314,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
         : last.content.map((part) => part.text).join('');
     if (input === 'read the fixture') return { tool: 'read', args: { path: 'fixture.txt' } };
     if (input.startsWith('budget-exhausted') || input.startsWith('compact-now'))
-      return { input: 13000, parts: ['finished-reply'] };
+      return { input: 16000, parts: ['finished-reply'] };
     if (input.includes('<conversation>'))
       return { parts: [++summaries === 1 ? 'file-summary-private' : 'rebuilt-summary'] };
     return { parts: ['reply'] };
@@ -326,7 +328,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     rmSync(root, { force: true, recursive: true });
   });
   // Leave room for the tool table and output while testing post-response compaction.
-  mock.config.contextWindow = 14000;
+  mock.config.contextWindow = 17500;
   const model = await setupSmallWindow(web, mock);
   const dir = join(root, 'project');
   const project = await web.createProject({

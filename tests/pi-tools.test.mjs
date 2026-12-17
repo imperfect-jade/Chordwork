@@ -670,3 +670,51 @@ test('T302 compact retained history before a mandatory task would overflow', asy
     ['compaction', 'chat'],
   );
 });
+
+test('T311 T312 automatic output shrinks on the wire, manual limits block before billing', async (t) => {
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(() => mock.close());
+  for (const autoOutput of [false, true]) {
+    const budget = new RequestBudget(1);
+    const session = await createPiRuntime({
+      ...mock.config,
+      contextWindow: 12288,
+      maxTokens: 4096,
+      autoOutput,
+      tokenField: 'max_tokens',
+    }).open({
+      instructions: 'Test',
+      budget,
+      workspace: {
+        ...projectWorkspace({}, false),
+        taskContext: () => ({
+          revision: 1,
+          required: 'x'.repeat(16000),
+          optional: [{ ref: 'optional', text: 'do-not-send' }],
+        }),
+      },
+    });
+    t.after(() => session.close());
+    const rows = [];
+    const result = await session.run(
+      'continue',
+      () => {},
+      (r) => rows.push(r),
+    );
+    const last = rows.at(-1);
+    assert.equal(last.manifest.used, 0);
+    if (!autoOutput) {
+      assert.equal(result.reason, 'context');
+      assert.equal(last.state, 'blocked');
+      assert.equal(budget.remaining, 1);
+      assert.equal(mock.requests.length, 0);
+    } else {
+      assert.equal(result.status, 'completed');
+      assert.equal(mock.requests.length, 1);
+      const body = mock.requests[0].body;
+      assert.equal(body.max_tokens, last.manifest.output);
+      assert.ok(body.max_tokens >= 512 && body.max_tokens < 4096);
+      assert.doesNotMatch(JSON.stringify(body), /do-not-send/);
+    }
+  }
+});

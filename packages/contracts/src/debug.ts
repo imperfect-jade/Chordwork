@@ -25,6 +25,11 @@ const request = z.object({
   manifest: z
     .object({
       estimated: count,
+      room: count.optional(),
+      requested: count.optional(),
+      automatic: z.boolean().optional(),
+      beforeCompression: count.optional(),
+      shortfall: count.optional(),
       output: count,
       window: count,
       limit: count,

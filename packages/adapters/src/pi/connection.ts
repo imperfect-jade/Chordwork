@@ -23,6 +23,7 @@ export interface PiConnection {
   model: string;
   contextWindow: number;
   maxTokens: number;
+  autoOutput?: boolean;
   tokenField?: 'auto' | 'max_tokens' | 'max_completion_tokens';
   onResponseStatus?: (status: number) => void;
   compaction?: { reserveTokens: number; keepRecentTokens: number };
@@ -215,14 +216,28 @@ export async function connect(
           ? {
               onPayload: async (payload: unknown, m: typeof model) => {
                 const replacement = await options?.onPayload?.(payload, m);
-                sizes = trace.measure(replacement ?? payload);
+                const body = replacement ?? payload;
+                sizes = trace.measure(body);
+                const params = body as {
+                  max_tokens?: number;
+                  max_completion_tokens?: number;
+                  max_output_tokens?: number;
+                  generationConfig?: { maxOutputTokens?: number };
+                };
+                const actual =
+                  params.max_tokens ??
+                  params.max_completion_tokens ??
+                  params.max_output_tokens ??
+                  params.generationConfig?.maxOutputTokens;
+                if (manifest && typeof actual === 'number' && Number.isSafeInteger(actual))
+                  manifest.output = actual;
                 return replacement;
               },
             }
           : {}),
         maxRetries: 0,
         cacheRetention: 'none',
-        maxTokens: Math.min(options?.maxTokens ?? maxTokens, maxTokens),
+        maxTokens: Math.min(options?.maxTokens ?? maxTokens, manifest?.output ?? maxTokens),
         ...(reportCache || trace
           ? {
               onProviderStreamEvent: (data, model) => {

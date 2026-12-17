@@ -9,12 +9,14 @@ import type {
   TurnResult,
 } from '@chordwork/core';
 import { ProjectRulesError } from '@chordwork/core';
-import type { Usage } from '@earendil-works/pi-ai';
+import { isContextOverflow, normalizeContext, type Usage } from '@earendil-works/pi-ai';
+import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
+import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import {
   compact,
+  convertToLlm,
   createAgentSession,
   DEFAULT_COMPACTION_SETTINGS,
-  estimateTokens,
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
@@ -144,7 +146,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
           ),
           keepRecentTokens: Math.min(
             DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
-            Math.floor(config.contextWindow / 2),
+            Math.floor(config.contextWindow / 3),
           ),
         });
   const settingsManager = SettingsManager.inMemory({
@@ -206,17 +208,37 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     rules,
     options.workspace?.taskContext,
     {
+      model: config.autoOutput === undefined ? undefined : connection.model,
       window: config.contextWindow,
       output: config.maxTokens,
       rules: options.workspace?.projectRules?.version,
       report: (m) => {
         if (!current) return;
         current.manifest = m;
-        if (
-          (m.included.includes('task') || m.rules || options.skillBody) &&
-          m.estimated + m.output > m.window
-        )
+        m.beforeCompression = current.beforeCompression;
+        m.requested = m.output;
+        m.automatic = !!config.autoOutput;
+        const available = Math.min(m.room ?? Infinity, m.window - m.estimated);
+        if (available >= m.output) return;
+        if (config.autoOutput && available >= Math.min(512, m.output)) {
+          m.output = available;
+        } else if (
+          config.autoOutput !== undefined ||
+          m.included.includes('task') ||
+          m.rules ||
+          options.skillBody
+        ) {
+          m.shortfall = (config.autoOutput ? Math.min(512, m.output) : m.output) - available;
           current.failure = 'context';
+          current.emit({
+            type: 'context-blocked',
+            estimated: m.estimated,
+            window: m.window,
+            output: m.output,
+            shortfall: m.shortfall,
+            automatic: !!config.autoOutput,
+          });
+        }
       },
     },
   );
@@ -269,7 +291,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       current.finishedReply = message.stopReason === 'stop';
       if (message.stopReason === 'length') current.failure = 'truncated';
       if (message.stopReason === 'error' || message.stopReason === 'aborted')
-        current.failure ??= 'provider';
+        current.failure ??= isContextOverflow(message) ? 'provider-context' : 'provider';
     } else if (event.type === 'compaction_start') {
       current.compacting = true;
       current.emit({ type: 'compaction', state: 'started' });
@@ -288,27 +310,41 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
 
   async function preparePrompt(input: string, turn: Turn) {
     const required = options.workspace?.taskContext?.().required;
-    if (sequence !== undefined && (rules || required) && options.history?.length) {
-      const base =
-        64 +
-        Math.ceil(
-          (session.systemPrompt.length +
-            JSON.stringify(customTools).length +
-            input.length +
-            (required?.length ?? 0) +
-            (options.skillBody?.length ?? 0)) /
-            4,
-        ) +
-        config.maxTokens;
-      const prior = session.messages.reduce(
-        (n, m) => (m.role === 'system' ? n : n + 8 + estimateTokens(m)),
-        0,
-      );
-      if (base < config.contextWindow && base + prior > config.contextWindow) {
+    if (
+      sequence !== undefined &&
+      (config.autoOutput !== undefined || rules || required || options.skillBody) &&
+      options.history?.length
+    ) {
+      const user = {
+        role: 'user' as const,
+        content: [input, required, options.skillBody].filter(Boolean).join('\n'),
+        timestamp: Date.now(),
+      };
+      const preview = (history: boolean) =>
+        normalizeContext({
+          systemPrompt: session.systemPrompt,
+          tools: customTools.map(({ name, description, parameters }) => ({
+            name,
+            description,
+            parameters,
+          })),
+          messages: history
+            ? [...convertToLlm(session.messages.filter((m) => m.role !== 'system')), user]
+            : [user],
+        });
+      const minimum = config.autoOutput ? Math.min(512, config.maxTokens) : config.maxTokens;
+      const full = preview(true);
+      const room = clampMaxTokensToContext(connection.model, full, config.maxTokens);
+      if (
+        room < config.maxTokens &&
+        clampMaxTokensToContext(connection.model, preview(false), config.maxTokens) >= minimum
+      ) {
         if (budget.remaining < 2 || compactionBudget?.remaining === 0) {
-          turn.failure = 'budget';
+          if (room >= minimum) await session.prompt(input, { expandPromptTemplates: false });
+          else turn.failure = 'compression-budget';
           return;
         }
+        turn.beforeCompression = estimateContextTokens(full).tokens;
         try {
           await session.compact();
         } catch {
@@ -403,6 +439,7 @@ function captureCheckpoint(
 }
 
 class Turn {
+  beforeCompression?: number;
   manifest?: RequestTrace['manifest'];
   newThought = true;
   cancelled = false;

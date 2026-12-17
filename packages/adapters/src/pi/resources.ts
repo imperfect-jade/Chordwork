@@ -1,7 +1,11 @@
 import type { RevertedChange } from '@chordwork/core';
+import { type Api, type Model, normalizeContext } from '@earendil-works/pi-ai';
+import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
+import { estimateContextTokens, estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import {
   type BeforeAgentStartEvent,
   type ContextWithSystemEvent,
+  convertToLlm,
   createExtensionRuntime,
   type Extension,
   estimateTokens,
@@ -40,7 +44,7 @@ export function selectExtras(candidates: { ref: string; text: string }[], manife
   const seen = new Set<string>();
   const selected = [];
   for (const { ref, text } of candidates) {
-    const cost = Math.ceil(text.length / 4) + 8;
+    const cost = estimateTextTokens(text) + 8;
     if (seen.has(text)) {
       manifest.omitted.push(`${ref}:duplicate`);
       continue;
@@ -71,6 +75,7 @@ export function resources(
   rules?: string,
   readTask?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['taskContext'],
   budget?: {
+    model?: Model<Api> | undefined;
     window: number;
     output: number;
     rules?: string | undefined;
@@ -106,13 +111,17 @@ export function resources(
           });
         if (budget) {
           const { window, output, rules } = budget;
-          const estimated = messages.reduce((n, m) => n + estimateTokens(m) + 8, 32);
-          const limit = Math.max(
-            0,
-            Math.min(800, Math.floor(window * 0.1), window - output - estimated),
-          );
+          const transcript = normalizeContext({ messages: convertToLlm(messages) });
+          const estimated = budget.model
+            ? estimateContextTokens(transcript).tokens
+            : messages.reduce((n, m) => n + estimateTokens(m) + 8, 32);
+          const room = budget.model
+            ? clampMaxTokensToContext(budget.model, transcript, window)
+            : window - estimated;
+          const limit = Math.max(0, Math.min(800, Math.floor(window * 0.1), room - output));
           const manifest: Manifest = {
             estimated,
+            room: Math.max(0, room),
             output,
             window,
             limit,

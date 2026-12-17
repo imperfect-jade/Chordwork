@@ -135,6 +135,8 @@ function selectContext(
 const reasons = {
   provider: '模型请求失败，请检查连接、密钥和额度',
   budget: '已达到本轮请求上限',
+  'provider-context': '服务商拒绝了超出上下文限制的请求，请核对模型和端点的实际窗口。未自动重试。',
+  'compression-budget': '当前请求额度不足以压缩历史并继续，请增加本轮请求额度或缩小输入。',
   context: '当前窗口容不下指令、规则、任务、工具及保留的历史，请缩小范围或换用更大窗口',
   truncated: '回复达到输出上限',
   compaction: '上下文压缩未完成',
@@ -891,6 +893,8 @@ export class Conversations {
               input: event.input + (turn.cacheUsage?.input ?? 0),
               read: event.read + (turn.cacheUsage?.read ?? 0),
             };
+          } else if (event.type === 'context-blocked') {
+            turn.error = `本次请求未发送。窗口 ${event.window}，必选输入估算 ${event.estimated}，${event.automatic ? '自动输出最低需要' : '手动输出预留'} ${event.automatic ? Math.min(512, event.output) : event.output}，还差 ${event.shortfall} Token。请${event.automatic ? '缩小输入或选择更大窗口' : '降低输出上限或恢复自动配置'}。`;
           } else if (event.type === 'context-usage') {
             turn.contextUsage = { used: event.used, capacity: event.capacity };
           } else if (event.type === 'compaction') {
@@ -915,7 +919,7 @@ export class Conversations {
       turn.status = result.status;
       if (result.status === 'completed') turn.answer = result.text;
 
-      if (result.status === 'failed') turn.error = reasons[result.reason];
+      if (result.status === 'failed') turn.error ??= reasons[result.reason];
     } catch (error) {
       turn.status = 'failed';
       turn.error =
