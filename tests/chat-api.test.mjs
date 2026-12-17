@@ -349,6 +349,20 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     return events.at(-1);
   }
   const first = await send('read the fixture');
+  await cli.setTask({
+    chatId,
+    version,
+    bindingVersion: 0,
+    revision: 0,
+    reviewed: false,
+    task: {
+      goal: 'pinned-through-compaction',
+      constraints: '',
+      acceptance: '',
+      pending: '',
+      verified: '',
+    },
+  });
   if (!liveShell) assert.equal(first.shellNotice, '测试环境未启用前台命令');
   assert.match(JSON.stringify(mock.requests[1].body.messages), /raw-file-private/);
   const filler = ' project context'.repeat(475);
@@ -365,6 +379,8 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   assert.equal(mock.requests.length, 7);
   await send('same directory');
   assert.match(JSON.stringify(mock.requests[7].body.messages), /file-summary-private/);
+  assert.match(JSON.stringify(mock.requests[7].body.messages), /pinned-through-compaction/);
+  assert.doesNotMatch(JSON.stringify(mock.requests[6].body.messages), /pinned-through-compaction/);
   assert.doesNotMatch(JSON.stringify(mock.requests[7].body.messages), /raw-file-private/);
 
   await cli.setPermission({ chatId, mode: 'none' });
@@ -395,6 +411,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   const preview = await web.previewRebind(replacement);
   assert.equal(preview.sameDirectory, false);
   await web.rebindProject(replacement, preview.confirmation);
+  assert.equal((await web.history(chatId)).chat.task, undefined);
   await cli.setPermission({ chatId, mode: 'read-only', bindingVersion: 2 });
   await send('continued after replacement', 'read-only', 2);
   assert.doesNotMatch(

@@ -9,6 +9,7 @@ import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
+import { projectTemp } from './support/project-temp.mjs';
 
 const uuid = () => crypto.randomUUID();
 
@@ -79,8 +80,9 @@ async function setup(t, reply = () => ({ parts: ['回答'] }), picker) {
     mock.close();
     rmSync(root, { recursive: true, force: true });
   });
-  async function start() {
+  async function start(beforeOpen) {
     await stop?.();
+    beforeOpen?.();
     const api = new ChatApi(
       join(root, 'app.sqlite'),
       { baseUrl, model, apiKey },
@@ -370,4 +372,63 @@ test('legacy project rows gain no ongoing file permission on upgrade', async (t)
   assert.equal((await client.projects())[0].defaultPermission, 'none');
   await client.setPermission({ projectId: id, mode: 'read-only' });
   assert.equal((await client.projects())[0].defaultPermission, 'read-only');
+});
+
+test('pinned project tasks survive restart and reject stale edits without leaking to other chats', async (t) => {
+  const { web, project, message, mock, restart, root } = await setup(t);
+  const dir = projectTemp('cw-task-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const p = await web.createProject({
+    ...project(),
+    root: dir,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  const first = { ...message(), projectId: p.id, permission: 'read-only' };
+  await complete(web, first);
+  const change = {
+    chatId: first.chatId,
+    version: 1,
+    bindingVersion: 0,
+    revision: 0,
+    reviewed: false,
+    task: {
+      goal: 'unique-pinned-goal',
+      constraints: 'no schema change',
+      pending: 'check output',
+      acceptance: 'suite green',
+      verified: '',
+    },
+  };
+  await web.setTask(change);
+  await assert.rejects(web.setTask(change), { status: 409 });
+  const { cli } = await restart(() => {
+    const db = new DatabaseSync(join(root, 'app.sqlite'));
+    db.prepare(
+      "UPDATE turns SET data=json_set(data,'$.status','running','$.answer','') WHERE id=?",
+    ).run(first.id);
+    db.close();
+  });
+  assert.equal((await cli.history(first.chatId)).chat.task.goal, change.task.goal);
+  assert.equal((await cli.history(first.chatId)).turns[0].status, 'interrupted');
+  assert.equal(mock.requests.length, 1);
+  await complete(cli, { ...first, id: uuid(), version: 1, input: 'continue' });
+  assert.match(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
+  assert.match(JSON.stringify(mock.requests.at(-1).body), /interrupted/);
+  await complete(cli, { ...first, id: uuid(), chatId: uuid() });
+  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
+  await cli.setPermission({ chatId: first.chatId, mode: 'none' });
+  await complete(cli, {
+    ...first,
+    id: uuid(),
+    version: 2,
+    permission: 'none',
+    input: 'without files',
+  });
+  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal|unverified/);
+  await cli.setPermission({ chatId: first.chatId, mode: 'read-only' });
+  await cli.setTask({ ...change, revision: 1, version: 3, task: null, reviewed: true });
+  await complete(cli, { ...first, id: uuid(), version: 3, input: 'next' });
+  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
+  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unverified/);
 });

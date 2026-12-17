@@ -200,6 +200,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   /** Verified host root of this authorized project turn, absent for synthetic workspaces. */
   readonly cwd?: string;
   projectRules?: ProjectRules;
+  taskContext?: string;
   editable: boolean;
   open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile;
   /** Only a subsequent model response can act on previously returned pages. */

@@ -198,6 +198,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     await fileHistoryContext(options.workspace?.fileHistory),
     options.skillBody,
     rules,
+    options.workspace?.taskContext,
   );
   const web = options.webAccess
     ? await (await import('./web-access.js')).openWebAccess(

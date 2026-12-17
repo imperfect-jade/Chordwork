@@ -55,6 +55,7 @@ import {
   sendSchema,
   serviceActionSchema,
   shellChangeSchema,
+  taskChangeSchema,
   transferSchema,
   webSettingSchema,
 } from '@chordwork/contracts';
@@ -339,6 +340,10 @@ export class ChatApi {
         if (key && !this.services.resolve(key)) throw new ChatError(409, '审查模型不可用');
         this.store.setReviewer(key);
         this.broadcast({ type: 'models' });
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/task') {
+        this.projects.setTask(parse(taskChangeSchema, data));
         return reply(res, { ok: true });
       }
       if (path === '/v1/shell') {

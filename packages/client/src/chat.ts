@@ -51,6 +51,7 @@ import {
   type ShellChange,
   searchResultSchema,
   servicesSchema,
+  type TaskChange,
   textFileSchema,
   tokenSchema,
   turnSchema,
@@ -103,6 +104,7 @@ export type {
   ServiceCheck,
   ServiceView,
   ShellChange,
+  TaskChange,
   TextFile,
   ToolTrace,
   Turn,
@@ -242,6 +244,9 @@ export class ChatClient {
   }
   async setReviewer(key: string | null) {
     await this.request('reviewer', { key });
+  }
+  async setTask(change: TaskChange) {
+    await this.request('task', change);
   }
   async setShell(change: ShellChange) {
     await this.request('shell', change);
@@ -446,3 +451,5 @@ export class ChatClient {
     if (!signal.aborted) throw new Error('服务连接中断');
   }
 }
+
+export { pendingReviews } from '@chordwork/contracts';

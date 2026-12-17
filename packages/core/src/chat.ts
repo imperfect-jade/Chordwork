@@ -8,6 +8,7 @@ import type {
   SendInput,
   Turn,
 } from '@chordwork/contracts';
+import { pendingReviews } from '@chordwork/contracts';
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
@@ -36,6 +37,7 @@ export interface SavedContext extends ContextCheckpoint {
   contextStart: number;
   workspaceAccess: boolean;
   rulesVersion?: string;
+  taskRevision?: number;
 }
 
 export interface ConversationStore {
@@ -259,7 +261,8 @@ export class Conversations {
     const checkpoint =
       persisted?.contextStart === contextStart &&
       persisted.workspaceAccess === useFiles &&
-      persisted.rulesVersion === rules?.version
+      persisted.rulesVersion === rules?.version &&
+      persisted.taskRevision === saved?.chat.taskRevision
         ? persisted
         : undefined;
     const { history, omitted } = selectContext(
@@ -273,6 +276,9 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
+      task: saved?.chat.task,
+      taskRevision: saved?.chat.taskRevision,
+      reviewedThrough: saved?.chat.reviewedThrough,
       approval,
       shellPreference: saved?.chat.shellPreference ?? input.initialShell,
       permission,
@@ -338,6 +344,13 @@ export class Conversations {
         (version, bytes) => this.store.capture(chatId, version, bytes),
       );
       if (rules) workspace.projectRules = rules;
+      const reviews = pendingReviews(chat, saved?.turns ?? []);
+      if (chat.task || reviews.length)
+        workspace.taskContext = JSON.stringify({
+          pinnedByUser: chat.task,
+          unverified: reviews.slice(-5),
+          earlierUnverified: Math.max(0, reviews.length - 5),
+        });
       if (input.frameReport) {
         const path = input.frameReport;
         const { text, version } = files.read(path);
@@ -886,6 +899,7 @@ export class Conversations {
                 ...compacted,
                 contextStart: chat.contextStart ?? 0,
                 workspaceAccess: !!task,
+                ...(chat.taskRevision ? { taskRevision: chat.taskRevision } : {}),
                 ...(task?.workspace.projectRules
                   ? { rulesVersion: task.workspace.projectRules.version }
                   : {}),
