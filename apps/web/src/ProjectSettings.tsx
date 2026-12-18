@@ -1,11 +1,7 @@
-import {
-  type ChatIndex,
-  MAX_REQUEST_LIMIT,
-  type Permission,
-  type Project,
-} from '@chordwork/client';
+import type { ChatIndex, LimitAction, Permission, Project } from '@chordwork/client';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { LimitSelect } from './Limits.js';
 import PermissionSelect, { ApprovalOptions } from './PermissionSelect.js';
 import { folderState } from './ProjectTree.js';
 
@@ -14,14 +10,18 @@ interface Props {
   setPolicy: (scope: 'project' | 'reviewer', value: string) => Promise<void>;
   project: Project;
   permission: Permission | undefined;
-  limit: number;
+
   disabled: boolean;
   notice: string;
   close: () => void;
   recheck: () => void;
   rebind: () => void;
   changeDefault: (value: Permission | 'inherit') => void;
-  setLimit: (limit: number) => void;
+  setLimit: (
+    scope: LimitAction['scope'],
+    target: string | undefined,
+    requests: LimitAction['requests'],
+  ) => Promise<void>;
 }
 
 export default function ProjectSettings(props: Props) {
@@ -88,31 +88,16 @@ export default function ProjectSettings(props: Props) {
           </select>
           <small>仅帮我批准时调用。不同连接没有接收授权时转人工，费用按连接计费。</small>
         </dd>
-        {props.permission && props.permission !== 'none' && (
-          <>
-            <dt>
-              <label htmlFor="project-request-limit">每轮模型请求上限</label>
-            </dt>
-            <dd>
-              <select
-                id="project-request-limit"
-                value={props.limit}
-                onChange={(e) => props.setLimit(Number(e.target.value))}
-              >
-                <option value={0}>不限次数</option>
-                {Array.from({ length: MAX_REQUEST_LIMIT }, (_, i) => i + 1).map((limit) => (
-                  <option value={limit} key={limit}>
-                    {limit} 次
-                  </option>
-                ))}
-              </select>
-              <small>
-                本浏览器对此项目生效，含上下文摘要。
-                {props.limit ? '达到上限会停止本轮。' : '任务可持续请求并产生费用，随时可停止。'}
-              </small>
-            </dd>
-          </>
-        )}
+        <dt>每轮模型请求上限</dt>
+        <dd>
+          <LimitSelect
+            scope="project"
+            target={project.id}
+            index={props.index}
+            change={props.setLimit}
+            disabled={disabled}
+          />
+        </dd>
         <dt>工作文件夹 · {folderState[project.status]}</dt>
         <dd>{project.root}</dd>
         <dt>执行主机</dt>

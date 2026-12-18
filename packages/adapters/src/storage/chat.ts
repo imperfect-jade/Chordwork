@@ -12,7 +12,13 @@ import type {
   SavedContext,
   Turn,
 } from '@chordwork/core';
-import { Personalization } from '@chordwork/core';
+import {
+  ChatError,
+  type LimitAction,
+  type LimitBook,
+  limitKey,
+  Personalization,
+} from '@chordwork/core';
 import { recordedLines } from '../patch.js';
 import { containsSecret } from '../sensitive.js';
 import { knowledge, knowledgeTables } from './knowledge.js';
@@ -43,6 +49,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
         UPDATE model_services SET data=json_set(json_remove(data,'$.contextWindow','$.maxTokens'),'$.limits',json('[]'),'$.revision',json_extract(data,'$.revision')+1)
           WHERE json_type(data,'$.limits') IS NULL;
+        CREATE TABLE IF NOT EXISTS request_limits(scope TEXT PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
         CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
@@ -315,6 +322,31 @@ export class ChatStore implements ConversationStore, ProjectStore {
       updated = true;
     }
     return updated;
+  }
+
+  limits(): LimitBook {
+    return Object.fromEntries(
+      this.db
+        .prepare('SELECT scope,data FROM request_limits')
+        .all()
+        .map((row) => [String(row.scope), JSON.parse(String(row.data))]),
+    );
+  }
+
+  setLimit(action: LimitAction) {
+    const { scope, id, requests, revision } = action;
+    if (id && (scope === 'project' ? !this.findProject(id) : !this.findChat(id)))
+      throw new ChatError(404, '找不到额度设置对象');
+    const key = limitKey(scope, id);
+    if ((this.limits()[key]?.revision ?? 0) !== revision)
+      throw new ChatError(409, '额度设置已变更，请刷新后确认');
+    this.db.prepare('INSERT OR REPLACE INTO request_limits VALUES(?,?)').run(
+      key,
+      JSON.stringify({
+        revision: revision + 1,
+        requests: requests === 'inherit' ? undefined : requests,
+      }),
+    );
   }
 
   save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext) {

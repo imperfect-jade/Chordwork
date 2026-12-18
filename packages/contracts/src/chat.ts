@@ -11,6 +11,34 @@ const id = z.uuid();
 const count = z.int().nonnegative();
 export const MAX_REQUEST_LIMIT = 100;
 const maxRequests = z.int().min(1).max(MAX_REQUEST_LIMIT);
+const limitSource = z.enum(['global', 'project', 'chat']);
+const limitSetting = z.strictObject({
+  revision: count,
+  requests: maxRequests.nullable().optional(),
+});
+const limitBook = z.record(z.string(), limitSetting);
+export type LimitBook = z.infer<typeof limitBook>;
+export const limitAction = z
+  .strictObject({
+    scope: limitSource,
+    id: id.optional(),
+    revision: count,
+    requests: z.union([maxRequests, z.null(), z.literal('inherit')]),
+  })
+  .refine((a) => (a.scope === 'global' ? !a.id && a.requests !== 'inherit' : !!a.id));
+export type LimitAction = z.infer<typeof limitAction>;
+export function limitKey(scope: LimitAction['scope'], id?: string) {
+  return scope === 'global' ? scope : `${scope}:${id}`;
+}
+export function effectiveLimit(book: LimitBook = {}, projectId?: string, chatId?: string) {
+  for (const source of ['chat', 'project', 'global'] as const) {
+    const target = source === 'chat' ? chatId : source === 'project' ? projectId : undefined;
+    if (source !== 'global' && !target) continue;
+    const value = book[limitKey(source, target)]?.requests;
+    if (value !== undefined) return { source, value };
+  }
+  return { source: 'global' as const, value: null };
+}
 const usage = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
 const key = z.string().regex(/^[a-f0-9]{32}$/);
 export const modelSchema = z.object({
@@ -246,6 +274,7 @@ export const turnSchema = z.object({
     .optional(),
   skill: skillRef.optional(),
   memoryRefs: z.array(z.string()).optional(),
+  limitSource: z.union([limitSource, z.literal('turn')]).optional(),
   requests: count.optional(),
   frameReport: z
     .object({ path: reportPath, version: fileVersion, pluginVersion: z.string() })
@@ -309,6 +338,7 @@ export const turnSchema = z.object({
 });
 export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
 export const indexSchema = z.object({
+  limits: limitBook.optional(),
   webEnabled: z.boolean().optional(),
   webSessions: z.array(id).optional(),
   reviewer: key.optional(),

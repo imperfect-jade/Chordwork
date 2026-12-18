@@ -782,16 +782,34 @@ test('CLI attaches to a pending Web question and resumes without creating anothe
   assert.fail('no pending question');
 });
 
-test('P0 T326 standalone request limit rejected before HTTP', async (t) => {
-  const app = await serve();
+test('T326 standalone request limit persists across restarts, explicit limits cannot raise it', async (t) => {
+  const root = projectTemp('cw-limit-');
+  const path = join(root, 'limits.db');
+  let app = await serve(path);
   const mock = await modelServer(() => ({ parts: ['ok'] }));
   t.after(async () => {
     await app.close();
     await mock.close();
+    rmSync(root, { recursive: true, force: true });
   });
+  await app.web.setLimit({ scope: 'global', revision: 0, requests: 1 });
+  await app.close();
+  app = await serve(path);
   const model = await setupModel(app.cli, mock);
-  await assert.rejects(app.web.send({ ...message(model), maxRequests: 1 }), /文件权限/);
+  const first = message(model);
+  await assert.rejects(app.web.send({ ...first, maxRequests: 2 }), { status: 409 });
   assert.equal(mock.requests.length, 0);
+  const result = (await collect(app.web, first, () => app.cli.send(first))).at(-1);
+  assert.equal(result.limitSource, 'global');
+  assert.equal(result.maxRequests, 1);
+  assert.equal(result.status, 'completed');
+  await app.cli.setLimit({ scope: 'global', revision: 1, requests: null });
+  await app.web.send(first);
+  assert.equal(mock.requests.length, 1);
+  const second = { ...message(model), maxRequests: 2 };
+  const last = (await collect(app.cli, second, () => app.web.send(second))).at(-1);
+  assert.equal(last.limitSource, 'turn');
+  assert.equal(last.maxRequests, 2);
 });
 
 test('P0 T329 standalone compaction bypasses the last request limit', async (t) => {

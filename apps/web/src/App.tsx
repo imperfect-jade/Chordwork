@@ -26,6 +26,7 @@ import { ChangePill } from './Changes.js';
 import { ApprovalCard } from './Commands.js';
 import { useConversationDrag } from './conversation-drag.js';
 import type { GitView } from './GitReview.js';
+import { Limits } from './Limits.js';
 import PermissionSelect, { ApprovalOptions } from './PermissionSelect.js';
 import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
@@ -330,6 +331,13 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           )}
           {project && <span className="slash">/</span>}
           <strong>{c.chat?.title ?? '新对话'}</strong>
+          <Limits
+            chat={c.id}
+            project={c.projectId}
+            index={c.index}
+            change={c.setLimit}
+            disabled={!inputReady || c.legacy !== null}
+          />
           {discussion && <span className="phase">需求讨论</span>}
           {project && (
             <div className="headerActions">
@@ -456,6 +464,24 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             <p className="error">
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
+          )}
+          {c.legacy !== null && (c.stored || !c.validLegacy) && (
+            <div role="alert" className="error">
+              本浏览器旧上限 {c.oldLimit === null ? '不限' : c.legacy}，服务端项目设置{' '}
+              {c.stored?.requests === undefined ? '跟随上级' : (c.stored.requests ?? '不限')}。
+              <button type="button" disabled={c.setting} onClick={c.keepServer}>
+                保留服务端设置
+              </button>
+              {c.validLegacy && (
+                <button
+                  type="button"
+                  disabled={c.setting}
+                  onClick={() => void c.setLimit('project', c.projectId, c.oldLimit)}
+                >
+                  采用旧上限
+                </button>
+              )}
+            </div>
           )}
           {c.question && (
             <QuestionsPanel
@@ -756,7 +782,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       type="button"
                       title="发送消息"
                       aria-label="发送消息"
-                      disabled={!c.draft.trim() || !inputReady}
+                      disabled={
+                        !c.draft.trim() || !inputReady || (!c.question && c.legacy !== null)
+                      }
                       onClick={submit}
                     >
                       <ArrowUp size={20} />
@@ -824,7 +852,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               ? (c.permission ?? projectSettings.defaultPermission)
               : projectSettings.defaultPermission
           }
-          limit={c.getLimit(projectSettings.id)}
           disabled={
             !inputReady ||
             c.index.chats.some((chat) => chat.projectId === projectSettings.id && chat.running)
@@ -839,7 +866,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           index={c.index}
           setPolicy={(scope, value) => c.setPolicy(scope, value, projectSettings)}
           changeDefault={(value) => void c.changePermission('project', value, projectSettings)}
-          setLimit={(value) => c.setLimit(projectSettings.id, value)}
+          setLimit={c.setLimit}
         />
       )}
       {action && (

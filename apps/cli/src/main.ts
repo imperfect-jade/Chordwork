@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ChatClient, getHealth, localAddress, SERVER_PORT_FILE } from '@chordwork/client';
+import {
+  ChatClient,
+  effectiveLimit,
+  getHealth,
+  limitKey,
+  localAddress,
+  SERVER_PORT_FILE,
+} from '@chordwork/client';
 import { fileCommand, fileUsage } from './files.js';
 import { gitCommand, gitUsage } from './git.js';
 import { changeApproval, chatPermission, flags, getProject, projectCommand } from './projects.js';
@@ -10,6 +17,7 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
+  limits global|project|chat [项目或会话 ID] [次数|unlimited|inherit]
   memory [--stdin] | status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
   projects | projects show <项目 ID>
   projects add <名称> <工作文件夹绝对路径> [--create] [--sandbox-required] [--move 对话ID] [--permission 模式]
@@ -60,6 +68,7 @@ async function main() {
     return;
   }
   const valid =
+    command === 'limits' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
     (command === 'reviewer' && args.length === 2) ||
@@ -101,6 +110,40 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'limits') {
+    if (id !== 'global' && id !== 'project' && id !== 'chat') throw new Error(usage);
+    const target = id === 'global' ? undefined : input;
+    const value = id === 'global' ? input : rest[0];
+    if ((id !== 'global' && !target) || rest.length > (id === 'global' ? 0 : 1))
+      throw new Error(usage);
+    let index = await client.index();
+    const project =
+      id === 'project'
+        ? target
+        : id === 'chat'
+          ? index.chats.find((c) => c.id === target)?.projectId
+          : undefined;
+    if (id === 'chat' && !index.chats.some((c) => c.id === target)) throw new Error('找不到会话');
+    if (id === 'project' && !(await client.projects()).some((p) => p.id === target))
+      throw new Error('找不到项目');
+    if (value !== undefined) {
+      if (!['inherit', 'unlimited'].includes(value) && !/^\d+$/.test(value)) throw new Error(usage);
+      await client.setLimit({
+        scope: id,
+        id: target,
+        revision: index.limits?.[limitKey(id, target)]?.revision ?? 0,
+        requests: value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
+      });
+      index = await client.index();
+    }
+    const limit = effectiveLimit(index.limits, project, id === 'chat' ? target : undefined);
+    console.log(
+      json
+        ? JSON.stringify(limit)
+        : `每轮请求 ${limit.value ?? '不限'} · ${{ global: '全局', project: '项目', chat: '会话' }[limit.source]}`,
+    );
+    return;
+  }
   if (command === 'memory') {
     let body = '';
     if (id === '--stdin') {

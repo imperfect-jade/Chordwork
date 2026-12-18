@@ -17,10 +17,14 @@ export type {
   TextFile,
 } from '@chordwork/contracts';
 export {
+  effectiveLimit,
   gitEditSchema,
   gitIndexEditSchema,
   gitQuerySchema,
   gitVersionSchema,
+  type LimitAction,
+  type LimitBook,
+  limitKey,
   type QuestionReply,
   type Questions,
   questionsSchema,

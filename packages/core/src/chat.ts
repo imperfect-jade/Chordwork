@@ -10,6 +10,7 @@ import type {
   SendInput,
   Turn,
 } from '@chordwork/contracts';
+import { effectiveLimit, type LimitBook } from '@chordwork/contracts';
 
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
@@ -60,6 +61,7 @@ export interface ConversationStore {
   traces?: { begin(turn: string): { write: TraceSink; finish(ended: number): void } | undefined };
   capture(chatId: string, version: string, bytes: Uint8Array): void;
   findProject(id: string): ProjectRecord | undefined;
+  limits(): LimitBook;
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
@@ -74,6 +76,7 @@ type Open = (
   discussion: boolean,
   task: FileTask | undefined,
   context: {
+    budget: RequestBudget;
     memory?: SessionOptions['memory'];
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
@@ -230,7 +233,9 @@ export class Conversations {
         previous.input !== input.input ||
         previous.skill?.id !== input.skillId ||
         previous.frameReport?.path !== input.frameReport ||
-        previous.maxRequests !== input.maxRequests ||
+        (previous.limitSource && previous.limitSource !== 'turn'
+          ? undefined
+          : previous.maxRequests) !== input.maxRequests ||
         previous.permission !== input.permission ||
         previous.initialApproval !== input.initialApproval ||
         previous.approvalMode !== input.approvalMode ||
@@ -287,8 +292,10 @@ export class Conversations {
     if (input.skillId !== skill?.id || (skill?.scope === 'project' && !useFiles))
       throw new ChatError(403, '未授权使用此 Skill');
     if (input.frameReport && !useFiles) throw new ChatError(403, '帧时间报告需要项目文件读取权限');
-    if (!useFiles && input.maxRequests !== undefined)
-      throw new ChatError(400, '请先开启项目文件权限');
+    const limit = effectiveLimit(this.store.limits(), project?.id, chatId);
+    if (input.maxRequests !== undefined && limit.value !== null && input.maxRequests > limit.value)
+      throw new ChatError(409, '本轮次数不能超过当前有效上限，请先调整额度设置');
+    const maxRequests = input.maxRequests ?? limit.value ?? undefined;
     const contextStart = saved?.chat.contextStart ?? 0;
     const access = useFiles && project ? this.access?.(project) : undefined;
     const rules = access?.files.projectRules?.();
@@ -339,13 +346,14 @@ export class Conversations {
       initialShell: input.initialShell,
       approvalMode: input.approvalMode,
       initialApproval: input.initialApproval,
-      maxRequests: input.maxRequests,
+      maxRequests,
+      limitSource: input.maxRequests === undefined ? limit.source : 'turn',
       answer: '',
       status: 'running',
       error: null,
       usage: null,
     };
-    const job: Job = { chat, turn, budget: new RequestBudget(input.maxRequests ?? null) };
+    const job: Job = { chat, turn, budget: new RequestBudget(maxRequests ?? null) };
     if (webAccess) {
       job.web = new AbortController();
       job.webMode = project && !chat.workflow ? effective : 'ask';
@@ -989,6 +997,7 @@ export class Conversations {
       if (job.prepareShell) await job.prepareShell();
       if (job.stopped) return;
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
+        budget: job.budget,
         memory,
         sequence,
         checkpoint,

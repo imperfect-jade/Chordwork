@@ -40,6 +40,7 @@ import {
   gitPreviewRequest,
   gitRequestSchema,
   gitResultSchema,
+  limitAction,
   limitQuery,
   loginQuery,
   loginSchema,
@@ -148,7 +149,7 @@ export class ChatApi {
         if (!selected) throw new ChatError(409, '模型不可用');
         return openDirectSession({
           connection: selected.config,
-          maxRequests: task ? task.budget : null,
+          maxRequests: continuity.budget,
           ...(task ? { workspace: task.workspace } : {}),
           history,
           discussion,
@@ -340,6 +341,11 @@ export class ChatApi {
         return reply(res, result);
       }
       const data = await body(req);
+      if (path === '/v1/limits') {
+        this.store.setLimit(parse(limitAction, data));
+        this.broadcast({ type: 'projects' });
+        return reply(res, { ok: true });
+      }
       if (path === '/v1/approvals') {
         this.projects.setApproval(parse(approvalChangeSchema, data));
         return reply(res, { ok: true });
@@ -554,6 +560,7 @@ export class ChatApi {
       if (path === '/v1/services') return reply(res, this.services.list());
       if (path === '/v1/conversations')
         return reply(res, {
+          limits: this.store.limits(),
           chats: this.store.list(),
           webEnabled: this.store.webEnabled(),
           webSessions: this.store.webSessions(),

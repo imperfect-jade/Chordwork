@@ -3348,3 +3348,29 @@ test('P0 T328 accepted answer survives in history but not in the next model cont
   assert.equal(requests.length, 2);
   assert.ok(!JSON.stringify(requests[1].body.messages).includes(marker));
 });
+
+test('T326/T338 CLI and Web inherit per-turn limits independently of file permissions', async (t) => {
+  const { web, cli, command, id, input } = await directoryTurn(t, () => ({ parts: ['ok'] }));
+  await web.setLimit({ scope: 'global', revision: 0, requests: 4 });
+  const edit = { scope: 'project', id, revision: 0, requests: 2 };
+  await cli.setLimit(edit);
+  await assert.rejects(web.setLimit({ ...edit, requests: 6 }), { status: 409 });
+  await web.setPermission({ projectId: id, mode: 'none' });
+  const body = { ...input, maxRequests: undefined, permission: 'none' };
+  const first = await runTurn(web, body);
+  assert.equal(first.maxRequests, 2);
+  assert.equal(first.limitSource, 'project');
+  const target = ['limits', 'chat', input.chatId];
+  assert.deepEqual(await command([...target, 'unlimited']), { source: 'chat', value: null });
+  await web.setLimit({ ...edit, revision: 1, requests: 3 });
+  const next = await runTurn(cli, { ...body, id: crypto.randomUUID(), version: 1 });
+  assert.equal(next.maxRequests, undefined);
+  assert.equal(next.limitSource, 'chat');
+  assert.deepEqual(await command([...target, 'inherit']), { source: 'project', value: 3 });
+  assert.deepEqual(await command(['limits', 'project', id, 'inherit']), {
+    source: 'global',
+    value: 4,
+  });
+  await assert.rejects(cli.setLimit(edit), { status: 409 });
+  assert.equal((await cli.history(first.chatId)).turns[0].maxRequests, 2);
+});

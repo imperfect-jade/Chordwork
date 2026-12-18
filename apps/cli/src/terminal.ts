@@ -274,7 +274,7 @@ export async function exchange(
       : undefined;
   if (shownMode && shownMode !== permission)
     throw new Error('权限已从其他入口变更，请用 /history 或 /project 刷新后发送');
-  if (requests && (!permission || permission === 'none')) throw new Error('请先开启项目文件权限');
+
   if (
     initialShell !== undefined &&
     initialShell !== 'auto' &&
