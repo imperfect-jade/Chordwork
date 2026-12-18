@@ -16,6 +16,10 @@ export async function modelServer(reply, ids = []) {
     requests.push({ path: req.url, authorization: req.headers.authorization, body });
     const response = await reply(body, requests.length);
     if (res.destroyed) return;
+    if (response.disconnect) {
+      res.destroy();
+      return;
+    }
     if (response.status) {
       res.writeHead(response.status, response.headers).end('Sensitive provider diagnostic');
       return;

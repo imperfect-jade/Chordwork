@@ -347,6 +347,7 @@ export class Conversations {
       approvalMode: input.approvalMode,
       initialApproval: input.initialApproval,
       maxRequests,
+      requests: 0,
       limitSource: input.maxRequests === undefined ? limit.source : 'turn',
       answer: '',
       status: 'running',
@@ -357,7 +358,6 @@ export class Conversations {
     if (webAccess) {
       job.web = new AbortController();
       job.webMode = project && !chat.workflow ? effective : 'ask';
-      turn.requests = 0;
     }
     let task: FileTask | undefined;
     if (useFiles) {
@@ -552,7 +552,6 @@ export class Conversations {
               this.runCommand(job, prepare, recordCommand, request, options);
           }
         };
-      turn.requests = 0;
       task = { workspace, budget: job.budget };
     }
     this.store.save(chat, turn);
@@ -826,7 +825,10 @@ export class Conversations {
             job.budget,
             combined,
             (event) => {
-              if (event.type === 'request') job.turn.requests = (job.turn.requests ?? 0) + 1;
+              if (event.type === 'request') {
+                job.turn.requests = (job.turn.requests ?? 0) + 1;
+                this.publish(job);
+              }
               if (event.type === 'usage') {
                 review.usage = addUsage(event, review.usage);
                 job.turn.usage = addUsage(event, job.turn.usage);
@@ -1046,6 +1048,8 @@ export class Conversations {
               turn.memoryRefs = [...new Set([...(turn.memoryRefs ?? []), ...event.memoryRefs])];
             if (turn.requests !== undefined) turn.requests++;
             if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
+            this.publish(job);
+            return;
           } else if (event.type === 'tool' && event.state !== 'started') {
             turn.tools ??= [];
             turn.tools.push({

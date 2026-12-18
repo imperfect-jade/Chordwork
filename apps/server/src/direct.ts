@@ -32,7 +32,6 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
           ask: options.continuity.ask,
           webAccess: options.continuity.webAccess,
           ...(options.continuity.checkpoint ? { checkpoint: options.continuity.checkpoint } : {}),
-          ...(!options.workspace ? { compactionBudget: new RequestBudget(1) } : {}),
         }
       : {}),
     instructions: [

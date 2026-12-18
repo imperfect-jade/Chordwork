@@ -260,3 +260,25 @@ test('T217 split compaction accounts for each stream once even if the second fai
     );
   }
 });
+
+test('T329 failed account authorization does not consume a request', async (t) => {
+  let attempts = 0;
+  const { open } = await setup(t, () => ({ parts: ['unused'] }), {
+    baseUrl: 'https://api.openai.com/v1',
+    account: {
+      provider: 'openai',
+      models: ['explicit-model'],
+      signal: new AbortController().signal,
+      authorize: async () => {
+        attempts++;
+        throw new Error('fixture refused');
+      },
+    },
+  });
+  const events = [];
+  const session = await open(1);
+  const result = await session.run('fixture', (e) => events.push(e));
+  assert.equal(result.status, 'failed');
+  assert.equal(attempts, 1);
+  assert.equal(events.filter((e) => e.type === 'request').length, 0);
+});

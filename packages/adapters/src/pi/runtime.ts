@@ -43,7 +43,7 @@ export function createPiRuntime(connection: PiConnection): AgentRuntime {
 }
 
 async function open(config: PiConnection, options: SessionOptions): Promise<AgentSession> {
-  const { instructions, context, budget, compactionBudget, checkpoint, sequence } = options;
+  const { instructions, context, budget, checkpoint, sequence } = options;
   if (!instructions.trim()) throw new Error('Instructions required');
   let current: Turn | undefined;
   let pending: Promise<TurnResult> | undefined;
@@ -64,7 +64,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
               turn.failure = 'memory';
             if (options.workspace?.knowledge && !options.workspace.knowledge.valid())
               turn.failure = 'dependency';
-            return current === turn && turn.reserve(budget, compactionBudget);
+            return current === turn && turn.reserve(budget);
           },
           usage: turn.usage.bind(turn),
         }
@@ -178,13 +178,13 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     sequence === undefined
       ? undefined
       : async ({ preparation, signal }) => {
-          const remaining = (compactionBudget ?? budget).remaining;
+          const remaining = budget.remaining;
           if (remaining === 0) {
             current?.failCompaction('budget');
             return { cancel: true };
           }
           if (
-            remaining > 1 ||
+            (options.workspace && remaining > 1) ||
             !preparation.isSplitTurn ||
             !preparation.turnPrefixMessages.length ||
             !preparation.messagesToSummarize.length
@@ -373,7 +373,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         room < config.maxTokens &&
         clampMaxTokensToContext(connection.model, preview(false), config.maxTokens) >= minimum
       ) {
-        if (budget.remaining < 2 || compactionBudget?.remaining === 0) {
+        if (budget.remaining < 2) {
           if (room >= minimum) await session.prompt(input, { expandPromptTemplates: false });
           else turn.failure = 'compression-budget';
           return;
@@ -488,10 +488,9 @@ class Turn {
     readonly trace: PiTrace | undefined,
   ) {}
 
-  reserve(budget: SessionOptions['budget'], compactionBudget: SessionOptions['compactionBudget']) {
+  reserve(budget: SessionOptions['budget']) {
     if (this.cancelled || this.failure) return false;
-    const allowance = (this.compacting && compactionBudget) || budget;
-    if (!allowance.reserve()) {
+    if (!budget.reserve()) {
       if (this.compacting) this.failCompaction('budget');
       else this.failure = 'budget';
       return false;

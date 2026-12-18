@@ -41,7 +41,6 @@ export interface SessionOptions {
   checkpoint?: ContextCheckpoint;
   sequence?: number;
   budget: RequestBudget;
-  compactionBudget?: RequestBudget;
   workspace?: TaskWorkspace;
 }
 

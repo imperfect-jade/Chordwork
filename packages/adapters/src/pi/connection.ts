@@ -143,8 +143,11 @@ export async function connect(
         throw new Error('Unexpected model endpoint');
       }
       request.signal.throwIfAborted();
-      if (!grant()) throw new Error('No request grant');
+      account?.signal.throwIfAborted();
       const authorization = account ? await account.authorize() : undefined;
+      request.signal.throwIfAborted();
+      account?.signal.throwIfAborted();
+      if (!grant()) throw new Error('No request grant');
       const response = await fetch(request, {
         signal: account ? AbortSignal.any([request.signal, account.signal]) : request.signal,
         redirect: 'error',

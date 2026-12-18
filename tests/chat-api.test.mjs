@@ -231,7 +231,7 @@ test('T60 native compaction resumes with the private summary and recent turns af
         requests: 1,
         usage: { input: 400, output: 4, cacheRead: 0, cacheWrite: 0 },
       });
-      assert.equal(turns.at(-1).requests, undefined); // P0: standalone requests are not reported
+      assert.equal(turns.at(-1).requests, 2);
       assert.equal(turns.at(-1).usage.input, 11400);
       assert.ok(turns.at(-1).contextUsage.used < 6500);
       assert.equal(turns.at(-1).contextUsage.capacity, 12000);
@@ -685,6 +685,7 @@ test('T130/T315/T322–325 Pi question replies are atomic, scoped and ordered', 
     const turn = e.turn;
     if (turn.status !== 'running') {
       assert.equal(turn.status, 'completed', turn.error);
+      assert.equal(turn.requests, 3);
       assert.equal(turn.questions.length, 2);
       assert.deepEqual(turn.questions[1].response.answers, answers);
       assert.equal(turn.answer.slice(0, turn.questions[1].offset), '先问解释');
@@ -812,7 +813,7 @@ test('T326 standalone request limit persists across restarts, explicit limits ca
   assert.equal(last.maxRequests, 2);
 });
 
-test('P0 T329 standalone compaction bypasses the last request limit', async (t) => {
+test('T329 standalone compaction respects the last request limit', async (t) => {
   const { openDirectSession } = await import('../apps/server/dist/direct.js');
   const mock = await modelServer((_, n) =>
     n === 1 ? { input: 11000, parts: ['report '.repeat(2600)] } : { parts: ['summary'] },
@@ -830,7 +831,22 @@ test('P0 T329 standalone compaction bypasses the last request limit', async (t) 
     if (event.type === 'request') sent.push(event.purpose);
   });
   assert.equal(result.status, 'completed');
-  assert.deepEqual(sent, ['chat', 'compaction']);
-  assert.equal(mock.requests.length, 2);
-  assert.match(JSON.stringify(mock.requests[1].body.messages), /previous/);
+  assert.deepEqual(sent, ['chat']);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('T329 a dropped connection still costs one request, never a fabricated token total', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({ disconnect: true }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const input = { ...message(await setupModel(app.web, mock)), maxRequests: 1 };
+  const turn = (await collect(app.cli, input, () => app.web.send(input))).at(-1);
+  assert.equal(turn.status, 'failed');
+  assert.equal(mock.requests.length, 1);
+  assert.equal(turn.requests, 1);
+  assert.equal(turn.usage, null);
+  assert.equal((await app.web.history(input.chatId)).turns[0].requests, 1);
 });
