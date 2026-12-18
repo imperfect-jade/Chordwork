@@ -2228,13 +2228,13 @@ function promptCwd(request) {
   return /<cwd>\n([^\n]+)\n<\/cwd>/.exec(prompt)?.[1];
 }
 
-test('T181 project turns continue beyond twelve calls by default and respect custom limits', async (t) => {
+test('T181/T337 project turns continue beyond twenty calls by default and respect custom limits', async (t) => {
   const { web, cli, input, requests } = await directoryTurn(t, (_, n) =>
-    n === 14 ? { parts: ['completed'] } : { tool: 'ls', args: { path: 'src' } },
+    n === 22 ? { parts: ['completed'] } : { tool: 'ls', args: { path: 'src' } },
   );
   const turn = await runTurn(web, { ...input, maxRequests: undefined });
   assert.equal(turn.status, 'completed');
-  assert.equal(turn.requests, 14);
+  assert.equal(turn.requests, 22);
   assert.equal(turn.maxRequests, undefined);
   const limited = await runTurn(cli, {
     ...input,
@@ -2244,7 +2244,7 @@ test('T181 project turns continue beyond twelve calls by default and respect cus
   });
   assert.equal(limited.status, 'failed');
   assert.equal(limited.requests, 13);
-  assert.equal(requests.length, 27);
+  assert.equal(requests.length, 35);
   assert.match(limited.error, /请求上限/);
 });
 
@@ -3316,4 +3316,35 @@ test('T313 Pi blocks writes on both sides of a question and executes only a new 
   assert.equal(existsSync(join(root, 'after.txt')), false);
   assert.equal(readFileSync(join(root, 'chosen.txt'), 'utf8'), 'fixture');
   assert.equal(requests.length, 3);
+});
+
+test('P0 T328 accepted answer survives in history but not in the next model context', async (t) => {
+  const { web, cli, input, requests } = await directoryTurn(t, (_, n) =>
+    n === 1
+      ? { tool: 'ask_user', args: { questions: [{ id: 'q', title: '格式', choices: [] }] } }
+      : { parts: ['完成'] },
+  );
+  const marker = 'fixture-answer-T328';
+  let replied = false;
+  for await (const event of cli.events(AbortSignal.timeout(12000))) {
+    if (event.type === 'ready') await web.send({ ...input, maxRequests: 1 });
+    if (event.type !== 'turn') continue;
+    if (event.chat.awaitingReply && !replied) {
+      replied = true;
+      await cli.replyQuestion({
+        chatId: input.chatId,
+        turnId: input.id,
+        id: event.turn.questions[0].id,
+        response: { answers: [{ id: 'q', text: marker, ids: [] }] },
+      });
+    }
+    if (!event.chat.running) break;
+  }
+  const [turn] = (await web.history(input.chatId)).turns;
+  assert.match(turn.error, /请求上限/);
+  assert.equal(turn.questions[0].response.answers[0].text, marker);
+  assert.equal(requests.length, 1);
+  await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 1, input: '继续' });
+  assert.equal(requests.length, 2);
+  assert.ok(!JSON.stringify(requests[1].body.messages).includes(marker));
 });

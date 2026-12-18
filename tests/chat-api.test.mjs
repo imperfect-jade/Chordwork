@@ -231,6 +231,7 @@ test('T60 native compaction resumes with the private summary and recent turns af
         requests: 1,
         usage: { input: 400, output: 4, cacheRead: 0, cacheWrite: 0 },
       });
+      assert.equal(turns.at(-1).requests, undefined); // P0: standalone requests are not reported
       assert.equal(turns.at(-1).usage.input, 11400);
       assert.ok(turns.at(-1).contextUsage.used < 6500);
       assert.equal(turns.at(-1).contextUsage.capacity, 12000);
@@ -779,4 +780,39 @@ test('CLI attaches to a pending Web question and resumes without creating anothe
     return;
   }
   assert.fail('no pending question');
+});
+
+test('P0 T326 standalone request limit rejected before HTTP', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const model = await setupModel(app.cli, mock);
+  await assert.rejects(app.web.send({ ...message(model), maxRequests: 1 }), /文件权限/);
+  assert.equal(mock.requests.length, 0);
+});
+
+test('P0 T329 standalone compaction bypasses the last request limit', async (t) => {
+  const { openDirectSession } = await import('../apps/server/dist/direct.js');
+  const mock = await modelServer((_, n) =>
+    n === 1 ? { input: 11000, parts: ['report '.repeat(2600)] } : { parts: ['summary'] },
+  );
+  t.after(() => mock.close());
+  const session = await openDirectSession({
+    connection: { ...mock.config, contextWindow: 12000 },
+    maxRequests: 1,
+    history: [{ input: 'previous', answer: 'ok', sequence: 1 }],
+    continuity: { sequence: 2 },
+  });
+  t.after(() => session.close());
+  const sent = [];
+  const result = await session.run('summarize', (event) => {
+    if (event.type === 'request') sent.push(event.purpose);
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(sent, ['chat', 'compaction']);
+  assert.equal(mock.requests.length, 2);
+  assert.match(JSON.stringify(mock.requests[1].body.messages), /previous/);
 });
