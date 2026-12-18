@@ -76,8 +76,27 @@ test('T338 browser migration preserves explicit settings and blocks stale overri
   assert.equal(mock.requests.length, 1);
   await second.getByText('采用旧上限').click();
   await first.getByText(/额度 · 3 次/).waitFor();
-  await first.locator('.limitSettings summary').click();
+  await first.locator('.limitSettings > summary').click();
   await first.getByLabel('会话每轮请求上限').selectOption('0');
   await second.getByText(/额度 · 不限（会话）/).waitFor();
   assert.equal((await cli.index()).limits[`chat:${chatId}`].requests, null);
+  await first.getByText(/执行时长 ·/).click();
+  const duration = first
+    .locator('.limitSettings form')
+    .filter({ has: first.getByLabel('项目执行秒数') });
+  await duration.locator('input').fill('300');
+  await duration.getByText('保存').click();
+  await first.getByText(/执行时长 · 300 秒/).waitFor();
+  await first.getByText(/消费上限 ·/).click();
+  const money = first
+    .locator('.limitSettings form')
+    .filter({ has: first.getByLabel('项目消费金额') });
+  await money.locator('select').selectOption('CNY');
+  await money.locator('input').fill('1.25');
+  await money.getByText('保存').click();
+  await first.getByText(/消费上限 · CNY 1.25/).waitFor();
+  const saved = (await cli.index()).limits[`project:${id}`];
+  assert.equal(saved.requests, 3);
+  assert.equal(saved.seconds, 300);
+  assert.deepEqual(saved.amount, { currency: 'CNY', nano: 1250000000 });
 });
