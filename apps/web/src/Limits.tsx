@@ -23,7 +23,7 @@ export function LimitSelect({
     scope: LimitAction['scope'],
     id: string | undefined,
     value: LimitAction['requests'],
-    extra?: Partial<Pick<LimitAction, 'amount' | 'seconds'>>,
+    extra?: Partial<Pick<LimitAction, 'amount' | 'seconds' | 'replyMinutes'>>,
   ) => Promise<void>;
 }) {
   const selected = index.limits?.[limitKey(scope, target)]?.requests;
@@ -81,6 +81,32 @@ export function Limits({
         额度 · {value === null ? '不限' : `${value} 次`}（{labels[source]}）
       </summary>
       <div>
+        <form
+          key={index.limits?.global?.replyMinutes ?? 5}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void change('global', undefined, undefined, {
+              replyMinutes: Number(new FormData(e.currentTarget).get('minutes')),
+            });
+          }}
+        >
+          <label>
+            用户回复等待时间
+            <input
+              name="minutes"
+              type="number"
+              required
+              min={1}
+              max={35791}
+              defaultValue={index.limits?.global?.replyMinutes ?? 5}
+            />{' '}
+            分钟
+          </label>
+          <button type="submit" disabled={disabled}>
+            保存
+          </button>
+        </form>
+        <small>全局设置。新问题到时未答，将保留成果并结束本轮，下一轮回复即可继续。</small>
         <strong>每轮模型请求上限</strong>
         <LimitSelect {...props} scope="global" />
         {project && <LimitSelect {...props} scope="project" target={project} />}

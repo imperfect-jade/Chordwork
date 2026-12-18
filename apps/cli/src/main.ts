@@ -18,6 +18,7 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
+  reply-wait [分钟]
   duration global|project|chat [项目或会话 ID] [秒数|unlimited|inherit]
   spending global|project|chat [项目或会话 ID] [USD=金额|unlimited|inherit]
   limits global|project|chat [项目或会话 ID] [次数|unlimited|inherit]
@@ -72,6 +73,7 @@ async function main() {
   }
   const valid =
     command === 'limits' ||
+    (command === 'reply-wait' && args.length <= 2) ||
     command === 'duration' ||
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
@@ -115,6 +117,20 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'reply-wait') {
+    const row = (await client.index()).limits?.global;
+    if (id !== undefined) {
+      if (!/^\d+$/.test(id)) throw new Error(usage);
+      await client.setLimit({
+        scope: 'global',
+        revision: row?.revision ?? 0,
+        replyMinutes: Number(id),
+      });
+    }
+    const minutes = (await client.index()).limits?.global?.replyMinutes ?? 5;
+    console.log(json ? JSON.stringify({ minutes }) : `用户回复等待时间 ${minutes} 分钟`);
+    return;
+  }
   if (command === 'limits' || command === 'duration' || command === 'spending') {
     if (id !== 'global' && id !== 'project' && id !== 'chat') throw new Error(usage);
     const target = id === 'global' ? undefined : input;
@@ -354,7 +370,7 @@ async function main() {
       confirmFull: options.has('--confirm-full'),
     });
     if (json) console.log(JSON.stringify(turn));
-    if (turn.status !== 'completed') process.exitCode = 1;
+    if (turn.status !== 'completed' && turn.status !== 'paused') process.exitCode = 1;
   } else if (command === 'chat' && tty) {
     await interactive(client, id ?? 'new');
   } else throw new Error('请在交互终端使用 chat，脚本请使用 send 并提供消息');

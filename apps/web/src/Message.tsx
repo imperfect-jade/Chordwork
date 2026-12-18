@@ -79,6 +79,7 @@ const Message = memo(function Message({
     completed: '',
     cancelled: '已停止生成',
     interrupted: '服务中断，未自动重发',
+    paused: '',
   }[turn.status];
   return (
     <article id={`turn-${turn.id}`}>
@@ -151,10 +152,16 @@ const Message = memo(function Message({
                 >
                   {text}
                 </Markdown>
-                {card && card !== pendingQuestion(turn) && <QuestionHistory card={card} />}
+                {card && card !== pendingQuestion(turn) && (
+                  <QuestionHistory
+                    card={card}
+                    paused={turn.status === 'paused' && !card.response}
+                  />
+                )}
               </div>
             );
           })}
+          {turn.handoff && <div className="handoff">{turn.handoff}</div>}
           {turn.shellNotice && <p role="status">{turn.shellNotice}</p>}
           <CommandHistory commands={turn.commands ?? []} />
           {!!turn.changes?.length && (

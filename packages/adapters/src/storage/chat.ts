@@ -345,6 +345,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
       key,
       JSON.stringify({
         ...current,
+        ...(action.replyMinutes !== undefined && { replyMinutes: action.replyMinutes }),
         revision: revision + 1,
         ...(requests !== undefined && { requests: requests === 'inherit' ? undefined : requests }),
         ...(action.seconds !== undefined && {

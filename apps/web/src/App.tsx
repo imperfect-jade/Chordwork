@@ -572,7 +572,9 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                         ? '直接回复或追问…'
                         : discussion
                           ? '与主 Agent 讨论需求…'
-                          : '随心输入'
+                          : latestTurn?.status === 'paused'
+                            ? '回复上方问题或继续讨论…'
+                            : '随心输入'
                   }
                   value={c.draft}
                   onChange={(e) => {

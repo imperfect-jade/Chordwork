@@ -232,7 +232,8 @@ test('T359/T365 execution time excludes user wait and prevents later dispatch', 
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   const store = new ChatStore(':memory:');
   t.after(() => store.close());
-  store.setLimit({ scope: 'global', revision: 0, seconds: 10 });
+  store.setLimit({ scope: 'global', revision: 0, replyMinutes: 15 });
+  store.setLimit({ scope: 'global', revision: 1, seconds: 10 });
   const ready = Promise.withResolvers(),
     end = Promise.withResolvers(),
     finished = Promise.withResolvers();
@@ -284,3 +285,81 @@ test('T359/T365 execution time excludes user wait and prevents later dispatch', 
   assert.match(turn.error, /执行时长/);
   await engine.close();
 });
+
+for (const minutes of [5, 8]) {
+  test(`T359/T361/T366 wait ${minutes} minutes, retain handoff and start a fresh Pi session`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+    const store = new ChatStore(':memory:');
+    t.after(() => store.close());
+    if (minutes !== 5) store.setLimit({ scope: 'global', revision: 0, replyMinutes: minutes });
+    const ready = Promise.withResolvers(),
+      closed = Promise.withResolvers();
+    let opens = 0,
+      stops = 0;
+    const engine = new Conversations(
+      store,
+      async (_key, history, _discussion, _task, ctx) => {
+        opens++;
+        return {
+          async run(input, emit) {
+            if (opens > 1) {
+              ready.resolve({ input, history });
+              return { status: 'completed', text: 'ok' };
+            }
+            emit({ type: 'text', delta: '进展标记' });
+            emit({ type: 'request', purpose: 'chat' });
+            await ctx.ask(
+              [{ id: 'texture', title: '贴图问题', choices: [{ id: 'a', label: '纹理甲' }] }],
+              new AbortController().signal,
+              async () => {},
+            );
+            throw new Error('must not manufacture an answer');
+          },
+          async cancel() {
+            stops++;
+          },
+          async close() {
+            closed.resolve();
+          },
+        };
+      },
+      () => {},
+    );
+    const body = message();
+    const turn = engine.send(body, model);
+    await new Promise((resolve) => setImmediate(resolve));
+    const question = turn.questions[0];
+    assert.equal(question.deadline - question.askedAt, minutes * 60000);
+    store.setLimit({ scope: 'global', revision: minutes === 5 ? 0 : 1, replyMinutes: 2 });
+    t.mock.timers.tick(120000);
+    assert.equal(stops, 0);
+    t.mock.timers.tick(minutes * 60000 - 121000);
+    assert.equal(store.history(body.chatId).chat.awaitingReply, true);
+    t.mock.timers.tick(1000);
+    await closed.promise;
+    t.mock.timers.tick(1000);
+    assert.equal(stops, 1);
+    assert.equal(turn.status, 'paused');
+    assert.equal(turn.requests, 1);
+    assert.equal(turn.executedMs, 0);
+    assert.equal(question.waitedMs, minutes * 60000);
+    assert.equal(question.response, undefined);
+    assert.match(turn.handoff, /贴图问题/);
+    assert.equal(store.history(body.chatId).chat.running, false);
+    await assert.rejects(
+      engine.replyQuestion({
+        chatId: body.chatId,
+        turnId: body.id,
+        id: question.id,
+        response: { message: '旧答案' },
+      }),
+      { status: 409 },
+    );
+    engine.send({ ...body, version: 1, id: crypto.randomUUID(), input: '纹理甲' }, model);
+    const next = await ready.promise;
+    assert.equal(next.input, '纹理甲');
+    assert.match(JSON.stringify(next.history), /进展标记.*贴图问题.*纹理甲/);
+    assert.equal(opens, 2);
+    await engine.close();
+  });
+}

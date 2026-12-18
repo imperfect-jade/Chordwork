@@ -18,6 +18,7 @@ const money = z.strictObject({
 });
 const limitSetting = z.strictObject({
   revision: count,
+  replyMinutes: z.int().positive().optional(),
   requests: maxRequests.nullable().optional(),
   amount: money.nullable().optional(),
   seconds: z.int().positive().optional().nullable(),
@@ -29,13 +30,18 @@ export const limitAction = z
     scope: limitSource,
     id: id.optional(),
     revision: count,
+    replyMinutes: z.int().positive().max(35791).optional(),
     requests: z.union([maxRequests, z.null(), z.literal('inherit')]).optional(),
     seconds: z
       .union([z.int().positive().max(9007199254740), z.null(), z.literal('inherit')])
       .optional(),
     amount: z.union([money, z.null(), z.literal('inherit')]).optional(),
   })
-  .refine((a) => [a.requests, a.amount, a.seconds].filter((x) => x !== undefined).length === 1)
+  .refine(
+    (a) =>
+      [a.requests, a.amount, a.seconds, a.replyMinutes].filter((x) => x !== undefined).length === 1,
+  )
+  .refine((a) => a.replyMinutes === undefined || a.scope === 'global')
   .refine((a) => (a.scope === 'global' ? !a.id && !Object.values(a).includes('inherit') : !!a.id));
 export type LimitAction = z.infer<typeof limitAction>;
 export function limitKey(scope: LimitAction['scope'], id?: string) {
@@ -282,9 +288,18 @@ export const turnSchema = z.object({
   chatId: id,
   input: z.string(),
   answer: z.string(),
+  handoff: z.string().optional(),
   questions: z
     .array(
-      z.object({ id, offset: count, items: questionsSchema, response: responseSchema.optional() }),
+      z.object({
+        id,
+        offset: count,
+        items: questionsSchema,
+        response: responseSchema.optional(),
+        askedAt: count.optional(),
+        deadline: count.optional(),
+        waitedMs: count.optional(),
+      }),
     )
     .optional(),
   thinking: z.string().optional(),
@@ -359,7 +374,7 @@ export const turnSchema = z.object({
   taskUpdates: z.array(managedTask).optional(),
   changes: z.array(fileChangeSchema).optional(),
   recoveries: z.array(fileRecoverySchema).optional(),
-  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
+  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'paused']),
   error: z.string().nullable(),
   usage: usage.nullable(),
   cacheUsage: z.object({ input: count, read: count }).optional(),

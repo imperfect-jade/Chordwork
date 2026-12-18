@@ -118,7 +118,7 @@ interface Job {
   idle?: ReturnType<typeof setTimeout>;
   started?: number;
   deadline?: ReturnType<typeof setTimeout>;
-  stopped?: 'cancelled' | 'timeout' | 'duration';
+  stopped?: 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
   web?: AbortController;
@@ -135,6 +135,42 @@ interface Job {
   approval?: { id: string; resolve: (allow: boolean) => void };
 }
 
+function handoff(turn: Turn) {
+  const steps = turn.taskUpdates?.at(-1)?.steps ?? [];
+  const done = steps.filter((s) => s.state === 'done').map((s) => s.text);
+  const pending = steps
+    .filter((s) => s.state !== 'done' && s.state !== 'cancelled')
+    .map((s) => s.text);
+  const changed = (turn.changes ?? [])
+    .filter((c) => c.applied && !c.applied.undone)
+    .map((c) => c.path);
+  const commands = turn.commands ?? [];
+  const completed = commands.filter((c) => c.state === 'completed' && c.exitCode === 0).length;
+  const tools = turn.tools?.filter((t) => t.state === 'completed').length ?? 0;
+  const q = turn.questions?.at(-1);
+  const minutes =
+    q?.deadline !== undefined && q.askedAt !== undefined ? (q.deadline - q.askedAt) / 60000 : 5;
+  return [
+    `等待回复已满 ${minutes} 分钟，本轮已暂停。`,
+    done.length ? `已完成的步骤：${done.join('、')}` : '',
+    changed.length ? `已保存的文件变更：${changed.join('、')}。请核对差异，保存不代表已验证。` : '',
+    tools ? `已完成 ${tools} 次文件工具操作。` : '',
+    commands.length
+      ? `命令执行成功 ${completed} 项，其余 ${commands.length - completed} 项未确认成功，详见命令记录。`
+      : '',
+    !done.length && !changed.length && !commands.length && !tools
+      ? turn.answer.trim()
+        ? '已保留上方回复，尚无可核实的操作成果。'
+        : '尚无可核实的操作成果。'
+      : '',
+    pending.length ? `尚未完成：${pending.join('、')}` : '',
+    `待确认：${q?.items.map((item) => item.title).join('；')}`,
+    '请在下一条消息中回答或追问。接续前需核对当前文件和权限，不重复已完成或结果未知的操作。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function selectContext(
   turns: Turn[],
   contextStart: number,
@@ -144,7 +180,7 @@ function selectContext(
   const history: ContextTurn[] = [];
   let omitted = 0;
   turns.forEach((turn, index) => {
-    if (turn.status !== 'completed') return;
+    if (turn.status !== 'completed' && turn.status !== 'paused') return;
     const sequence = index + 1;
     if (
       sequence <= contextStart ||
@@ -161,7 +197,12 @@ function selectContext(
         input = 'message' in q.response ? q.response.message : JSON.stringify(q.response.answers);
         offset = q.offset;
       }
-      history.push({ input, answer: turn.answer.slice(offset), sequence });
+      const question = turn.questions?.at(-1);
+      const tail =
+        turn.status === 'paused' && question && !question.response
+          ? [turn.answer.slice(offset), turn.handoff, JSON.stringify(question.items)].join('\n')
+          : turn.answer.slice(offset);
+      history.push({ input, answer: tail, sequence });
     }
   });
   return { history, omitted };
@@ -644,7 +685,15 @@ export class Conversations {
     if (job.stopped || job.question || job.approval || job.commandActive)
       throw new ChatError(409, '当前无法提问');
     const id = crypto.randomUUID();
-    const record = { id, offset: job.turn.answer.length, items };
+    const askedAt = Date.now();
+    const delay = (this.store.limits().global?.replyMinutes ?? 5) * 60000;
+    const record: NonNullable<Turn['questions']>[number] = {
+      id,
+      offset: job.turn.answer.length,
+      items,
+      askedAt,
+      deadline: askedAt + delay,
+    };
     job.turn.questions ??= [];
     job.turn.questions.push(record);
     this.pauseClock(job);
@@ -659,12 +708,18 @@ export class Conversations {
         steer,
       };
     });
+    const timeout = setTimeout(() => {
+      if (job.question?.id === id && !job.question.busy && !record.response)
+        this.stop(job, 'reply-timeout');
+    }, delay);
     const abort = () => this.stop(job, 'cancelled');
     signal.addEventListener('abort', abort, { once: true });
     try {
       this.publish(job);
       return await wait;
     } finally {
+      clearTimeout(timeout);
+      record.waitedMs = Math.max(0, Date.now() - askedAt);
       signal.removeEventListener('abort', abort);
       delete job.chat.awaitingReply;
       delete job.question;
@@ -688,6 +743,10 @@ export class Conversations {
       record.response
     )
       throw new ChatError(409, '问题状态已改变，请查看最新对话');
+    if (record.deadline !== undefined && Date.now() >= record.deadline) {
+      this.stop(job, 'reply-timeout');
+      throw new ChatError(409, '已结束等待，请在下一轮回复');
+    }
     if ('answers' in response) {
       const answers = new Map(response.answers.map((a) => [a.id, a]));
       if (
@@ -709,6 +768,8 @@ export class Conversations {
         await pending.steer(response.message);
       } catch {
         pending.busy = false;
+        if (record.deadline !== undefined && Date.now() >= record.deadline)
+          this.stop(job, 'reply-timeout');
         throw new ChatError(409, '消息未能入队，请重试');
       }
       if (job.stopped || job.question !== pending) throw new ChatError(409, '问题已失效');
@@ -1153,7 +1214,11 @@ export class Conversations {
       this.pauseClock(job);
       clearTimeout(job.idle);
       clearTimeout(job.flush);
-      if (job.stopped) {
+      if (job.stopped === 'reply-timeout') {
+        turn.status = 'paused';
+        turn.error = null;
+        turn.handoff = handoff(turn);
+      } else if (job.stopped) {
         turn.status = job.stopped === 'cancelled' ? 'cancelled' : 'failed';
         turn.error =
           job.stopped === 'duration'

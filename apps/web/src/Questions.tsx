@@ -6,7 +6,7 @@ import {
   type QuestionCard,
   type Questions,
 } from '@chordwork/client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './questions.css';
 
 function Summary({
@@ -38,19 +38,56 @@ function Summary({
   );
 }
 
-export function QuestionHistory({ card }: { card: QuestionCard }) {
+export function QuestionHistory({ card, paused }: { card: QuestionCard; paused: boolean }) {
   const { response, items } = card;
   const answers = response && 'answers' in response ? response.answers : undefined;
   return (
     <>
-      <details className="questionRecord" open={!!answers}>
+      <details className="questionRecord" open={!!answers || paused}>
         <summary>
-          {items.length} 个问题 · {answers ? '已提交答案' : response ? '已在对话中回复' : '已关闭'}
+          {items.length} 个问题 ·{' '}
+          {answers
+            ? '已提交答案'
+            : response
+              ? '已在对话中回复'
+              : paused
+                ? '请在下一轮回复'
+                : '已关闭'}
         </summary>
-        <Summary items={items} answers={answers} />
+        {paused ? (
+          items.map((item) => (
+            <div className="questionRow" key={item.id}>
+              <strong>{item.title}</strong>
+              {item.choices.map((c) => (
+                <div key={c.id}>
+                  {c.label}
+                  {c.hint && ` · ${c.hint}`}
+                </div>
+              ))}
+            </div>
+          ))
+        ) : (
+          <Summary items={items} answers={answers} />
+        )}
       </details>
       {response && 'message' in response && <div className="user">{response.message}</div>}
     </>
+  );
+}
+
+function WaitTime({ card }: { card: QuestionCard }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  if (card.askedAt === undefined || card.deadline === undefined) return null;
+  const elapsed = Math.max(0, Math.floor((now - card.askedAt) / 1000));
+  return (
+    <small className="waitDuration">
+      已等 {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')} · 满{' '}
+      {(card.deadline - card.askedAt) / 60000} 分钟将收尾暂停
+    </small>
   );
 }
 
@@ -149,6 +186,7 @@ export function QuestionsPanel({
           <Summary items={items} answers={answers} edit={select} />
         )}
       </div>
+      <WaitTime card={card} />
       <div className="bottom">
         {index > 0 && (
           <button type="button" className="prev" onClick={() => select(index - 1)}>

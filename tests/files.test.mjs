@@ -3373,4 +3373,8 @@ test('T326/T338 CLI and Web inherit per-turn limits independently of file permis
   });
   await assert.rejects(cli.setLimit(edit), { status: 409 });
   assert.equal((await cli.history(first.chatId)).turns[0].maxRequests, 2);
+  assert.deepEqual(await command(['reply-wait', '8']), { minutes: 8 });
+  assert.equal((await web.index()).limits.global.replyMinutes, 8);
+  await web.setLimit({ scope: 'global', revision: 2, replyMinutes: 5 });
+  assert.deepEqual(await command(['reply-wait']), { minutes: 5 });
 });

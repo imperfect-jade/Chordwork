@@ -113,7 +113,12 @@ function questionSummary(card: QuestionCard) {
           response && 'answers' in response
             ? response.answers.find((v) => v.id === q.id)
             : undefined;
-        return a ? `${q.title}  ${answerText(q, a)}` : q.title;
+        if (a) return `${q.title}  ${answerText(q, a)}`;
+        if (response) return q.title;
+        return [
+          q.title,
+          ...q.choices.map((c, i) => `  ${i + 1}. ${c.label} ${c.hint ?? ''}`.trimEnd()),
+        ].join('\n');
       })
       .join('\n') + (response && 'message' in response ? `\n你  ${response.message}` : ''),
   );
@@ -134,6 +139,9 @@ export async function editAnswers(
     if (!q || !a) return;
     const lines = [
       note,
+      card.deadline !== undefined && card.askedAt !== undefined
+        ? `已等 ${Math.floor(Math.max(0, Date.now() - card.askedAt) / 1000)} 秒，满 ${(card.deadline - card.askedAt) / 60000} 分钟收尾暂停`
+        : '',
       `第 ${index + 1}/${card.items.length} 题  ${q.title}${q.multi ? '（可多选）' : ''}`,
       ...q.choices.map(
         (c, i) =>
@@ -181,7 +189,10 @@ export function printHistory(data: History) {
     for (const q of turn.questions ?? []) {
       console.log(clean(`Pi  ${turn.answer.slice(offset, q.offset)}`));
       console.log(questionSummary(q));
-      if (!q.response) console.log(turn.status === 'running' ? '待回答' : '已关闭');
+      if (!q.response)
+        console.log(
+          turn.status === 'running' ? '待回答' : turn.status === 'paused' ? '下一轮作答' : '已关闭',
+        );
       offset = q.offset;
     }
     if (!offset || offset < turn.answer.length)
@@ -196,7 +207,8 @@ export function printHistory(data: History) {
       if (command.output) console.log(clean(command.output));
       if (command.error) console.log(clean(command.error));
     }
-    if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
+    if (turn.handoff) console.log(clean(turn.handoff));
+    else if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
     for (const line of contextStatus(turn)) console.log(line);
   }
 }
@@ -457,7 +469,11 @@ export async function exchange(
           console.log();
           if (turn.tools?.length || turn.changes?.length) console.log(clean(fileSummary(turn)));
           for (const line of contextStatus(turn)) console.error(line);
-          if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
+          if (turn.handoff) {
+            console.log(clean(turn.handoff));
+            const last = turn.questions?.at(-1);
+            if (last && !last.response) console.log(questionSummary(last));
+          } else if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
         }
         return turn;
       }
