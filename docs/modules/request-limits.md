@@ -8,9 +8,13 @@
 
 ## 当前请求次数设置
 
-Web 顶栏的「额度」展示下一轮次数上限和来源，可设置全局、当前项目和已有会话。CLI 使用 `limits global`、`limits project <项目 ID>`、`limits chat <会话 ID>` 查询，末尾追加 1–100、`unlimited` 或非全局的 `inherit` 可修改。单次 `send --requests` 只能收紧当前有效值。当前回合保留发起时的设置，金额和运行时长尚未生效。
+Web 顶栏的「额度」展示下一轮次数上限和来源，可设置全局、当前项目和已有会话。CLI 使用 `limits global`、`limits project <项目 ID>`、`limits chat <会话 ID>` 查询，末尾追加 1–100、`unlimited` 或非全局的 `inherit` 可修改。单次 `send --requests` 只能收紧当前有效值。当前回合保留发起时的设置，运行时长单独配置。
 
 服务端在 `POST /v1/limits` 按范围、ID 和版本保存。选择项目时迁移本浏览器 `requestLimit:<项目 ID>`，0 表示明确不限。服务端从未保存过项目值时才自动导入。冲突时显示两者，选择其一之前该浏览器不发起该项目新回合。恢复跟随也会保留版本，旧客户端不能自动覆盖。
+
+### 严格消费上限
+
+Web 在额度菜单内按作用范围设置金额，CLI 例如 `spending global USD=2`、`spending project <项目 ID> inherit`、`spending chat <会话 ID> unlimited`。单独修改金额不会改变请求上限。当前按量连接无法证明费用上界，设置严格金额后在发出前拒绝，不将手动价当作供应商承诺。套餐与本地模型不套用按量价格。余额预留逻辑见 `SpendingBudget`，目前仅用模拟上界进行核对。
 
 ## 首版用户设置
 

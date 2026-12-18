@@ -130,3 +130,60 @@ export class RequestBudget {
     return true;
   }
 }
+
+/** Amounts use billionths of one currency. Unknown outcomes retain their reservation. */
+export class SpendingBudget {
+  private readonly holds = new Map<string, number>();
+  private readonly settled = new Set<string>();
+  private used = 0;
+  constructor(
+    readonly currency: string,
+    private cap: number,
+  ) {
+    if (!Number.isSafeInteger(cap) || cap < 0) throw new RangeError('Invalid spending limit');
+  }
+  get balance() {
+    const reserved = [...this.holds.values()].reduce((a, b) => a + b, 0);
+    return {
+      limit: this.cap,
+      used: this.used,
+      reserved,
+      available: this.cap - this.used - reserved,
+    };
+  }
+  reserve(id: string, currency: string, upper: number | undefined) {
+    if (
+      !id ||
+      this.holds.has(id) ||
+      this.settled.has(id) ||
+      currency !== this.currency ||
+      upper === undefined ||
+      !Number.isSafeInteger(upper) ||
+      upper < 0 ||
+      upper > this.balance.available
+    )
+      return false;
+    this.holds.set(id, upper);
+    return true;
+  }
+  settle(id: string, cost: number | undefined) {
+    const held = this.holds.get(id);
+    if (
+      held === undefined ||
+      cost === undefined ||
+      !Number.isSafeInteger(cost) ||
+      cost < 0 ||
+      cost > held
+    )
+      return false;
+    this.holds.delete(id);
+    this.settled.add(id);
+    this.used += cost;
+    return true;
+  }
+  increase(delta: number) {
+    if (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(this.cap + delta))
+      throw new RangeError('Invalid increase');
+    this.cap += delta;
+  }
+}

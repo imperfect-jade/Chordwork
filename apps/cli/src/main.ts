@@ -7,6 +7,7 @@ import {
   getHealth,
   limitKey,
   localAddress,
+  resolveLimit,
   SERVER_PORT_FILE,
 } from '@chordwork/client';
 import { fileCommand, fileUsage } from './files.js';
@@ -17,6 +18,7 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
+  spending global|project|chat [项目或会话 ID] [USD=金额|unlimited|inherit]
   limits global|project|chat [项目或会话 ID] [次数|unlimited|inherit]
   memory [--stdin] | status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
   projects | projects show <项目 ID>
@@ -69,6 +71,7 @@ async function main() {
   }
   const valid =
     command === 'limits' ||
+    command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
     (command === 'reviewer' && args.length === 2) ||
@@ -110,7 +113,7 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
-  if (command === 'limits') {
+  if (command === 'limits' || command === 'spending') {
     if (id !== 'global' && id !== 'project' && id !== 'chat') throw new Error(usage);
     const target = id === 'global' ? undefined : input;
     const value = id === 'global' ? input : rest[0];
@@ -127,14 +130,45 @@ async function main() {
     if (id === 'project' && !(await client.projects()).some((p) => p.id === target))
       throw new Error('找不到项目');
     if (value !== undefined) {
-      if (!['inherit', 'unlimited'].includes(value) && !/^\d+$/.test(value)) throw new Error(usage);
+      const money = /^([A-Z]{3})=(\d+(?:\.\d{1,9})?)$/.exec(value);
+      if (
+        !['inherit', 'unlimited'].includes(value) &&
+        !(command === 'spending' ? money : /^\d+$/.test(value))
+      )
+        throw new Error(usage);
       await client.setLimit({
         scope: id,
         id: target,
         revision: index.limits?.[limitKey(id, target)]?.revision ?? 0,
-        requests: value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
+        ...(command === 'spending'
+          ? {
+              amount:
+                value === 'inherit'
+                  ? 'inherit'
+                  : money
+                    ? { currency: money[1] ?? '', nano: Math.round(Number(money[2]) * 1e9) }
+                    : null,
+            }
+          : {
+              requests:
+                value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
+            }),
       });
       index = await client.index();
+    }
+    if (command === 'spending') {
+      const { source, value } = resolveLimit(
+        index.limits,
+        'amount',
+        project,
+        id === 'chat' ? target : undefined,
+      );
+      console.log(
+        json
+          ? JSON.stringify({ source, value })
+          : `消费上限 ${value ? `${value.currency} ${value.nano / 1e9}` : '不限'} · ${source} · 无费用上界的按量请求在设置上限后会被阻止`,
+      );
+      return;
     }
     const limit = effectiveLimit(index.limits, project, id === 'chat' ? target : undefined);
     console.log(

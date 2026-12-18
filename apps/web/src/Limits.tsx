@@ -4,6 +4,7 @@ import {
   type LimitAction,
   limitKey,
   MAX_REQUEST_LIMIT,
+  resolveLimit,
 } from '@chordwork/client';
 
 const labels = { global: '全局', project: '项目', chat: '会话' };
@@ -22,6 +23,7 @@ export function LimitSelect({
     scope: LimitAction['scope'],
     id: string | undefined,
     value: LimitAction['requests'],
+    extra?: Partial<Pick<LimitAction, 'amount'>>,
   ) => Promise<void>;
 }) {
   const selected = index.limits?.[limitKey(scope, target)]?.requests;
@@ -66,6 +68,12 @@ export function Limits({
 }) {
   const { value, source } = effectiveLimit(index.limits, project, chat);
   const props = { index, change, disabled };
+  const amount = resolveLimit(index.limits, 'amount', project, chat);
+  const targets = [
+    ['global', undefined],
+    ['project', project],
+    ['chat', chat],
+  ] as const;
   return (
     <details className="limitSettings">
       <summary>
@@ -76,7 +84,70 @@ export function Limits({
         <LimitSelect {...props} scope="global" />
         {project && <LimitSelect {...props} scope="project" target={project} />}
         {chat && <LimitSelect {...props} scope="chat" target={chat} />}
-        <small>从下一轮生效，包含压缩与代审。未设消费上限，任务运行可能持续产生费用。</small>
+        <details>
+          <summary>
+            消费上限 ·{' '}
+            {amount.value ? `${amount.value.currency} ${amount.value.nano / 1e9}` : '不限'}（
+            {labels[amount.source]}）
+          </summary>
+          <small>当前按量连接无法证明费用上界，设置上限会阻止按量请求。</small>
+          {targets.map(([scope, id]) => {
+            if (scope !== 'global' && !id) return null;
+            const saved = index.limits?.[limitKey(scope, id)];
+            const current = saved?.amount;
+            return (
+              <form
+                key={`${scope}-${id}-${saved?.revision}`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  const currency = String(data.get('currency'));
+                  const nano = Math.round(Number(data.get('amount')) * 1e9);
+                  void change(scope, id, undefined, {
+                    amount:
+                      currency === 'inherit'
+                        ? 'inherit'
+                        : currency === 'none'
+                          ? null
+                          : { currency, nano },
+                  });
+                }}
+              >
+                {labels[scope]}{' '}
+                <select
+                  name="currency"
+                  defaultValue={
+                    current?.currency ??
+                    (current === null || scope === 'global' ? 'none' : 'inherit')
+                  }
+                >
+                  {scope !== 'global' && <option value="inherit">跟随</option>}
+                  <option value="none">不限</option>
+                  <option>USD</option>
+                  <option>CNY</option>
+                  {current && !['USD', 'CNY'].includes(current.currency) && (
+                    <option>{current.currency}</option>
+                  )}
+                </select>
+                <input
+                  aria-label={`${labels[scope]}消费金额`}
+                  name="amount"
+                  type="number"
+                  step="any"
+                  min="0"
+                  defaultValue={current ? current.nano / 1e9 : ''}
+                />
+                <button disabled={disabled} type="submit">
+                  保存
+                </button>
+              </form>
+            );
+          })}
+        </details>
+        <small>
+          从下一轮生效，包含压缩与代审。
+          {!amount.value && '未设消费上限，任务运行可能持续产生费用。'}
+        </small>
       </div>
     </details>
   );

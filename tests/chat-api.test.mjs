@@ -904,3 +904,27 @@ test('T335/T336 manual prices are scoped, historical and never fill missing cach
   assert.equal(saved.effective[0].price, undefined);
   assert.equal(mock.requests.length, 2);
 });
+
+test('T334 metered estimates never authorize a strict spending cap', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const { web, cli } = app;
+  const model = await setupModel(cli, mock);
+  await web.setLimit({
+    scope: 'global',
+    amount: { currency: 'USD', nano: 2000000000 },
+    revision: 0,
+  });
+  await cli.setLimit({ scope: 'global', requests: 3, revision: 1 });
+  const first = message(model);
+  await assert.rejects(web.send(first), /无法保证消费封顶/);
+  assert.equal(mock.requests.length, 0);
+  await cli.setLimit({ scope: 'global', amount: null, revision: 2 });
+  const result = (await collect(web, first, () => cli.send(first))).at(-1);
+  assert.equal(result.maxRequests, 3);
+  assert.equal(mock.requests.length, 1);
+});

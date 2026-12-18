@@ -338,13 +338,18 @@ export class ChatStore implements ConversationStore, ProjectStore {
     if (id && (scope === 'project' ? !this.findProject(id) : !this.findChat(id)))
       throw new ChatError(404, '找不到额度设置对象');
     const key = limitKey(scope, id);
-    if ((this.limits()[key]?.revision ?? 0) !== revision)
+    const current = this.limits()[key];
+    if ((current?.revision ?? 0) !== revision)
       throw new ChatError(409, '额度设置已变更，请刷新后确认');
     this.db.prepare('INSERT OR REPLACE INTO request_limits VALUES(?,?)').run(
       key,
       JSON.stringify({
+        ...current,
         revision: revision + 1,
-        requests: requests === 'inherit' ? undefined : requests,
+        ...(requests !== undefined && { requests: requests === 'inherit' ? undefined : requests }),
+        ...(action.amount !== undefined && {
+          amount: action.amount === 'inherit' ? undefined : action.amount,
+        }),
       }),
     );
   }

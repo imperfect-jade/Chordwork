@@ -10,7 +10,7 @@ import type {
   SendInput,
   Turn,
 } from '@chordwork/contracts';
-import { effectiveLimit, type LimitBook } from '@chordwork/contracts';
+import { effectiveLimit, type LimitBook, resolveLimit } from '@chordwork/contracts';
 
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
@@ -77,6 +77,7 @@ type Open = (
   task: FileTask | undefined,
   context: {
     budget: RequestBudget;
+    billing: ModelInfo['billing'];
     memory?: SessionOptions['memory'];
     sequence: number;
     checkpoint: ContextCheckpoint | undefined;
@@ -292,7 +293,11 @@ export class Conversations {
     if (input.skillId !== skill?.id || (skill?.scope === 'project' && !useFiles))
       throw new ChatError(403, '未授权使用此 Skill');
     if (input.frameReport && !useFiles) throw new ChatError(403, '帧时间报告需要项目文件读取权限');
-    const limit = effectiveLimit(this.store.limits(), project?.id, chatId);
+    const limits = this.store.limits();
+    const limit = effectiveLimit(limits, project?.id, chatId);
+    const amount = resolveLimit(limits, 'amount', project?.id, chatId);
+    if (amount.value && model.billing !== 'local' && model.billing !== 'plan')
+      throw new ChatError(409, '当前按量连接没有可验证的费用上界，无法保证消费封顶，未发送请求');
     if (input.maxRequests !== undefined && limit.value !== null && input.maxRequests > limit.value)
       throw new ChatError(409, '本轮次数不能超过当前有效上限，请先调整额度设置');
     const maxRequests = input.maxRequests ?? limit.value ?? undefined;
@@ -347,6 +352,8 @@ export class Conversations {
       approvalMode: input.approvalMode,
       initialApproval: input.initialApproval,
       maxRequests,
+      amountLimit: amount.value ?? undefined,
+      amountSource: amount.source,
       requests: 0,
       limitSource: input.maxRequests === undefined ? limit.source : 'turn',
       answer: '',
@@ -800,6 +807,13 @@ export class Conversations {
       if (denied.includes(entry.command)) {
         review.decision = 'deny';
         review.reason = '本轮已拒绝此命令';
+      } else if (
+        job.turn.amountLimit &&
+        reviewer?.model.billing !== 'local' &&
+        reviewer?.model.billing !== 'plan'
+      ) {
+        review.decision = 'ask';
+        review.reason = '代审费用上界未知，请本人确认';
       } else if (!reviewer || job.budget.remaining === 0) {
         review.decision = 'ask';
         review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
@@ -1006,6 +1020,7 @@ export class Conversations {
       if (job.stopped) return;
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         budget: job.budget,
+        billing: chat.model.billing,
         memory,
         sequence,
         checkpoint,

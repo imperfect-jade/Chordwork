@@ -896,3 +896,26 @@ small,
   font: inherit;
   min-width: 120px;
 }
+
+.limitSettings[open] > div {
+  max-height: calc(100dvh - 75px);
+  overflow: auto;
+}
+.limitSettings form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.limitSettings form input {
+  min-width: 0;
+  width: 80px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.limitSettings form select {
+  min-width: 70px;
+}
+.limitSettings form button {
+  flex: none;
+  color: var(--accent);
+}

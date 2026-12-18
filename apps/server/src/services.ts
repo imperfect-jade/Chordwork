@@ -72,6 +72,7 @@ function modelInfo(s: ServiceRecord, name: string): ModelInfo {
         : JSON.stringify([s.baseUrl, name]);
   return {
     key: hash(identity),
+    billing: s.billing,
     name,
     endpoint: s.source === 'demo' ? '本机模拟' : new URL(s.baseUrl).origin,
     label: s.label,

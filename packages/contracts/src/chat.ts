@@ -12,9 +12,14 @@ const count = z.int().nonnegative();
 export const MAX_REQUEST_LIMIT = 100;
 const maxRequests = z.int().min(1).max(MAX_REQUEST_LIMIT);
 const limitSource = z.enum(['global', 'project', 'chat']);
+const money = z.strictObject({
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  nano: z.int().positive(),
+});
 const limitSetting = z.strictObject({
   revision: count,
   requests: maxRequests.nullable().optional(),
+  amount: money.nullable().optional(),
 });
 const limitBook = z.record(z.string(), limitSetting);
 export type LimitBook = z.infer<typeof limitBook>;
@@ -23,18 +28,28 @@ export const limitAction = z
     scope: limitSource,
     id: id.optional(),
     revision: count,
-    requests: z.union([maxRequests, z.null(), z.literal('inherit')]),
+    requests: z.union([maxRequests, z.null(), z.literal('inherit')]).optional(),
+    amount: z.union([money, z.null(), z.literal('inherit')]).optional(),
   })
-  .refine((a) => (a.scope === 'global' ? !a.id && a.requests !== 'inherit' : !!a.id));
+  .refine((a) => [a.requests, a.amount].filter((x) => x !== undefined).length === 1)
+  .refine((a) => (a.scope === 'global' ? !a.id && !Object.values(a).includes('inherit') : !!a.id));
 export type LimitAction = z.infer<typeof limitAction>;
 export function limitKey(scope: LimitAction['scope'], id?: string) {
   return scope === 'global' ? scope : `${scope}:${id}`;
 }
 export function effectiveLimit(book: LimitBook = {}, projectId?: string, chatId?: string) {
+  return resolveLimit(book, 'requests', projectId, chatId);
+}
+export function resolveLimit<K extends Exclude<keyof LimitBook[string], 'revision'>>(
+  book: LimitBook = {},
+  field: K,
+  projectId?: string,
+  chatId?: string,
+) {
   for (const source of ['chat', 'project', 'global'] as const) {
     const target = source === 'chat' ? chatId : source === 'project' ? projectId : undefined;
     if (source !== 'global' && !target) continue;
-    const value = book[limitKey(source, target)]?.requests;
+    const value = book[limitKey(source, target)]?.[field];
     if (value !== undefined) return { source, value };
   }
   return { source: 'global' as const, value: null };
@@ -42,6 +57,7 @@ export function effectiveLimit(book: LimitBook = {}, projectId?: string, chatId?
 const usage = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
 const key = z.string().regex(/^[a-f0-9]{32}$/);
 export const modelSchema = z.object({
+  billing: z.enum(['local', 'plan', 'metered']).optional(),
   key,
   name: z.string(),
   endpoint: z.string(),
@@ -274,6 +290,8 @@ export const turnSchema = z.object({
     .optional(),
   skill: skillRef.optional(),
   memoryRefs: z.array(z.string()).optional(),
+  amountLimit: money.optional(),
+  amountSource: limitSource.optional(),
   limitSource: z.union([limitSource, z.literal('turn')]).optional(),
   costs: z
     .array(

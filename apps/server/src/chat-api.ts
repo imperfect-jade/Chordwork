@@ -147,6 +147,8 @@ export class ChatApi {
       async (key, history, discussion, task, continuity) => {
         const selected = this.services.resolve(key);
         if (!selected) throw new ChatError(409, '模型不可用');
+        if (continuity.billing !== selected.info.billing)
+          throw new ChatError(409, '计费来源已变化，请重新核对');
         return openDirectSession({
           connection: selected.config,
           maxRequests: continuity.budget,

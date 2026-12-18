@@ -68,6 +68,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     scope: LimitAction['scope'],
     target: string | undefined,
     requests: LimitAction['requests'],
+    extra: Partial<Pick<LimitAction, 'amount'>> = {},
   ) {
     setSetting(true);
     setNotice('');
@@ -76,9 +77,11 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         scope,
         id: target,
         requests,
+        ...extra,
         revision: index.limits?.[limitKey(scope, target)]?.revision ?? 0,
       });
       if (
+        requests !== undefined &&
         scope === 'project' &&
         target === projectId &&
         legacy !== null &&
