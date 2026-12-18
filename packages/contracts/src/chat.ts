@@ -20,6 +20,7 @@ const limitSetting = z.strictObject({
   revision: count,
   requests: maxRequests.nullable().optional(),
   amount: money.nullable().optional(),
+  seconds: z.int().positive().optional().nullable(),
 });
 const limitBook = z.record(z.string(), limitSetting);
 export type LimitBook = z.infer<typeof limitBook>;
@@ -29,9 +30,12 @@ export const limitAction = z
     id: id.optional(),
     revision: count,
     requests: z.union([maxRequests, z.null(), z.literal('inherit')]).optional(),
+    seconds: z
+      .union([z.int().positive().max(9007199254740), z.null(), z.literal('inherit')])
+      .optional(),
     amount: z.union([money, z.null(), z.literal('inherit')]).optional(),
   })
-  .refine((a) => [a.requests, a.amount].filter((x) => x !== undefined).length === 1)
+  .refine((a) => [a.requests, a.amount, a.seconds].filter((x) => x !== undefined).length === 1)
   .refine((a) => (a.scope === 'global' ? !a.id && !Object.values(a).includes('inherit') : !!a.id));
 export type LimitAction = z.infer<typeof limitAction>;
 export function limitKey(scope: LimitAction['scope'], id?: string) {
@@ -290,6 +294,9 @@ export const turnSchema = z.object({
     .optional(),
   skill: skillRef.optional(),
   memoryRefs: z.array(z.string()).optional(),
+  seconds: count.optional(),
+  timeSource: limitSource.optional(),
+  executedMs: count.optional(),
   amountLimit: money.optional(),
   amountSource: limitSource.optional(),
   limitSource: z.union([limitSource, z.literal('turn')]).optional(),

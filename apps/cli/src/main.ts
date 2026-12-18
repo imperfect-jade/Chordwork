@@ -18,6 +18,7 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
+  duration global|project|chat [项目或会话 ID] [秒数|unlimited|inherit]
   spending global|project|chat [项目或会话 ID] [USD=金额|unlimited|inherit]
   limits global|project|chat [项目或会话 ID] [次数|unlimited|inherit]
   memory [--stdin] | status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
@@ -71,6 +72,7 @@ async function main() {
   }
   const valid =
     command === 'limits' ||
+    command === 'duration' ||
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
@@ -113,7 +115,7 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
-  if (command === 'limits' || command === 'spending') {
+  if (command === 'limits' || command === 'duration' || command === 'spending') {
     if (id !== 'global' && id !== 'project' && id !== 'chat') throw new Error(usage);
     const target = id === 'global' ? undefined : input;
     const value = id === 'global' ? input : rest[0];
@@ -140,21 +142,40 @@ async function main() {
         scope: id,
         id: target,
         revision: index.limits?.[limitKey(id, target)]?.revision ?? 0,
-        ...(command === 'spending'
+        ...(command === 'duration'
           ? {
-              amount:
-                value === 'inherit'
-                  ? 'inherit'
-                  : money
-                    ? { currency: money[1] ?? '', nano: Math.round(Number(money[2]) * 1e9) }
-                    : null,
-            }
-          : {
-              requests:
+              seconds:
                 value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
-            }),
+            }
+          : command === 'spending'
+            ? {
+                amount:
+                  value === 'inherit'
+                    ? 'inherit'
+                    : money
+                      ? { currency: money[1] ?? '', nano: Math.round(Number(money[2]) * 1e9) }
+                      : null,
+              }
+            : {
+                requests:
+                  value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
+              }),
       });
       index = await client.index();
+    }
+    if (command === 'duration') {
+      const limit = resolveLimit(
+        index.limits,
+        'seconds',
+        project,
+        id === 'chat' ? target : undefined,
+      );
+      console.log(
+        json
+          ? JSON.stringify(limit)
+          : `执行时长 ${limit.value === null ? '不限' : `${limit.value} 秒`} · ${limit.source}`,
+      );
+      return;
     }
     if (command === 'spending') {
       const { source, value } = resolveLimit(

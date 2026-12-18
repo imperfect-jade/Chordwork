@@ -77,6 +77,7 @@ type Open = (
   task: FileTask | undefined,
   context: {
     budget: RequestBudget;
+    canRun: () => boolean;
     billing: ModelInfo['billing'];
     memory?: SessionOptions['memory'];
     sequence: number;
@@ -115,7 +116,9 @@ interface Job {
   session?: AgentSession;
   flush?: ReturnType<typeof setTimeout>;
   idle?: ReturnType<typeof setTimeout>;
-  stopped?: 'cancelled' | 'timeout';
+  started?: number;
+  deadline?: ReturnType<typeof setTimeout>;
+  stopped?: 'cancelled' | 'timeout' | 'duration';
   done?: Promise<void>;
   commandActive?: boolean;
   web?: AbortController;
@@ -295,6 +298,7 @@ export class Conversations {
     if (input.frameReport && !useFiles) throw new ChatError(403, '帧时间报告需要项目文件读取权限');
     const limits = this.store.limits();
     const limit = effectiveLimit(limits, project?.id, chatId);
+    const duration = resolveLimit(limits, 'seconds', project?.id, chatId);
     const amount = resolveLimit(limits, 'amount', project?.id, chatId);
     if (amount.value && model.billing !== 'local' && model.billing !== 'plan')
       throw new ChatError(409, '当前按量连接没有可验证的费用上界，无法保证消费封顶，未发送请求');
@@ -352,6 +356,9 @@ export class Conversations {
       approvalMode: input.approvalMode,
       initialApproval: input.initialApproval,
       maxRequests,
+      seconds: duration.value ?? undefined,
+      timeSource: duration.source,
+      executedMs: 0,
       amountLimit: amount.value ?? undefined,
       amountSource: amount.source,
       requests: 0,
@@ -361,7 +368,11 @@ export class Conversations {
       error: null,
       usage: null,
     };
-    const job: Job = { chat, turn, budget: new RequestBudget(maxRequests ?? null) };
+    const job: Job = {
+      chat,
+      turn,
+      budget: new RequestBudget(maxRequests ?? null, undefined, () => this.canRun(job)),
+    };
     if (webAccess) {
       job.web = new AbortController();
       job.webMode = project && !chat.workflow ? effective : 'ask';
@@ -564,11 +575,44 @@ export class Conversations {
     this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
+    this.resumeClock(job);
     job.done = this.execute(job, history, checkpoint, task, skill?.body);
     return turn;
   }
 
+  private elapsed(job: Job) {
+    return (
+      (job.turn.executedMs ?? 0) +
+      (job.started === undefined ? 0 : Math.max(0, Date.now() - job.started))
+    );
+  }
+  private canRun(job: Job): boolean {
+    if (job.turn.seconds && this.elapsed(job) >= job.turn.seconds * 1000)
+      this.stop(job, 'duration');
+    return !job.stopped;
+  }
+  private pauseClock(job: Job) {
+    job.turn.executedMs = this.elapsed(job);
+    delete job.started;
+    clearTimeout(job.deadline);
+  }
+  private resumeClock(job: Job) {
+    if (job.started !== undefined || !this.canRun(job)) return;
+    job.started = Date.now();
+    if (job.turn.seconds) {
+      const end = job.turn.seconds * 1000;
+      const check = () => {
+        if (!this.canRun(job)) return;
+        job.deadline = setTimeout(check, Math.min(2147483647, end - this.elapsed(job)));
+      };
+      check();
+    }
+  }
   private publish(job: Job, context?: SavedContext) {
+    if (job.started !== undefined) {
+      job.turn.executedMs = this.elapsed(job);
+      job.started = Date.now();
+    }
     this.store.save(job.chat, job.turn, undefined, context);
     this.emit({ type: 'turn', chat: job.chat, turn: job.turn });
   }
@@ -603,6 +647,7 @@ export class Conversations {
     const record = { id, offset: job.turn.answer.length, items };
     job.turn.questions ??= [];
     job.turn.questions.push(record);
+    this.pauseClock(job);
     job.chat.awaitingReply = true;
     clearTimeout(job.idle);
     const wait = new Promise<QuestionReply['response']>((resolve, reject) => {
@@ -623,6 +668,7 @@ export class Conversations {
       signal.removeEventListener('abort', abort);
       delete job.chat.awaitingReply;
       delete job.question;
+      this.resumeClock(job);
       this.watch(job);
     }
   }
@@ -764,6 +810,7 @@ export class Conversations {
     try {
       clearTimeout(job.idle);
       delete job.idle;
+      this.pauseClock(job);
       this.publish(job);
       const allow = await result;
       if (tool?.approval) {
@@ -776,6 +823,7 @@ export class Conversations {
     } finally {
       signal.removeEventListener('abort', abort);
       delete job.approval;
+      this.resumeClock(job);
       this.watch(job);
     }
   }
@@ -928,7 +976,7 @@ export class Conversations {
     job.turn.commands.push(entry);
     try {
       const approved = await this.authorize(job, entry, prepared, options.signal);
-      if (job.stopped || options.signal.aborted) return { state: 'cancelled' } as const;
+      if (!this.canRun(job) || options.signal.aborted) return { state: 'cancelled' } as const;
       if (!approved) {
         entry.state = 'denied';
         throw new ChatError(
@@ -1021,6 +1069,7 @@ export class Conversations {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         budget: job.budget,
         billing: chat.model.billing,
+        canRun: () => this.canRun(job),
         memory,
         sequence,
         checkpoint,
@@ -1101,11 +1150,17 @@ export class Conversations {
           ? error.message
           : reasons.provider;
     } finally {
+      this.pauseClock(job);
       clearTimeout(job.idle);
       clearTimeout(job.flush);
       if (job.stopped) {
-        turn.status = job.stopped === 'timeout' ? 'failed' : 'cancelled';
-        turn.error = job.stopped === 'timeout' ? '连续 120 秒无进展，已停止本轮' : null;
+        turn.status = job.stopped === 'cancelled' ? 'cancelled' : 'failed';
+        turn.error =
+          job.stopped === 'duration'
+            ? '已达到任务执行时长上限，已停止新派发'
+            : job.stopped === 'timeout'
+              ? '连续 120 秒无进展，已停止本轮'
+              : null;
       }
       if (turn.compaction?.state === 'started') turn.compaction.state = 'failed';
       chat.running = false;
@@ -1138,7 +1193,7 @@ export class Conversations {
     }
   }
 
-  private stop(job: Job, reason: 'timeout' | 'cancelled') {
+  private stop(job: Job, reason: NonNullable<Job['stopped']>) {
     if (job.stopped) return;
     job.stopped = reason;
     job.probe?.abort();

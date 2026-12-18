@@ -26,6 +26,13 @@ export default function UsageStrip({
   const occupancy = context && used != null ? used / context.capacity : undefined;
   return (
     <fieldset className="usageStrip" aria-label="对话用量">
+      {latest?.executedMs !== undefined &&
+        (latest.seconds || latest.costs?.[0]?.billing === 'local') && (
+          <span>
+            执行 {Math.floor(latest.executedMs / 1000)}
+            {latest.seconds ? ` / ${latest.seconds}` : ''} 秒
+          </span>
+        )}
       {latest && costSummary(latest) && <span>{costSummary(latest)}</span>}
       {latest?.requests !== undefined && (
         <span title="含摘要请求，每次请求可能计费">

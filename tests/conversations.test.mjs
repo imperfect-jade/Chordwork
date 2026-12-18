@@ -227,3 +227,60 @@ test('a service restart preserves a stopped recovery and flags its outstanding f
   assert.deepEqual(pending, ['second.txt']);
   assert.match(error, /核对/);
 });
+
+test('T359/T365 execution time excludes user wait and prevents later dispatch', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  store.setLimit({ scope: 'global', revision: 0, seconds: 10 });
+  const ready = Promise.withResolvers(),
+    end = Promise.withResolvers(),
+    finished = Promise.withResolvers();
+  let cancellations = 0;
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, _task, ctx) => ({
+      async run() {
+        ready.resolve(ctx);
+        return end.promise;
+      },
+      async cancel() {
+        cancellations++;
+        end.resolve({ status: 'cancelled' });
+      },
+      async close() {
+        finished.resolve();
+      },
+    }),
+    () => {},
+  );
+  const input = message();
+  const turn = engine.send(input, model);
+  const ctx = await ready.promise;
+  t.mock.timers.tick(4000);
+  const reply = ctx.ask(
+    [{ id: 'name', title: '署名', choices: [] }],
+    new AbortController().signal,
+    async () => {},
+  );
+  t.mock.timers.tick(600000);
+  assert.equal(cancellations, 0);
+  assert.equal(turn.executedMs, 4000);
+  await engine.replyQuestion({
+    chatId: input.chatId,
+    turnId: input.id,
+    id: turn.questions[0].id,
+    response: { message: '小张' },
+  });
+  await reply;
+  t.mock.timers.tick(5999);
+  assert.equal(cancellations, 0);
+  t.mock.timers.tick(1);
+  await finished.promise;
+  assert.equal(cancellations, 1);
+  assert.equal(ctx.budget.reserve(), false);
+  assert.equal(turn.executedMs, 10000);
+  assert.equal(turn.requests, 0);
+  assert.match(turn.error, /执行时长/);
+  await engine.close();
+});

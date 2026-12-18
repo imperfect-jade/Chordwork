@@ -10,6 +10,7 @@ interface DirectOptions extends Pick<SessionOptions, 'context' | 'history' | 'wo
     sequence: number;
     checkpoint: SessionOptions['checkpoint'];
     skillBody?: string | undefined;
+    canRun?: SessionOptions['canRun'];
     ask?: SessionOptions['ask'];
     webAccess?: SessionOptions['webAccess'];
   };
@@ -30,6 +31,7 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
           sequence: options.continuity.sequence,
           skillBody: options.continuity.skillBody,
           ask: options.continuity.ask,
+          canRun: options.continuity.canRun,
           webAccess: options.continuity.webAccess,
           ...(options.continuity.checkpoint ? { checkpoint: options.continuity.checkpoint } : {}),
         }

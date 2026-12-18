@@ -84,7 +84,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
   // workspace still need an internal SDK directory, omitted from the prompt.
   const agentDir = '/chordwork';
   const cwd = options.workspace?.cwd ?? agentDir;
-  const active = () => !!current && !current.cancelled && !current.failure;
+  const active = () =>
+    !!current && !current.cancelled && !current.failure && options.canRun?.() !== false;
   const customTools = options.workspace
     ? workspaceTools(cwd, options.workspace, (event) => current?.emit(event), active)
     : [];

@@ -41,6 +41,7 @@ export interface SessionOptions {
   checkpoint?: ContextCheckpoint;
   sequence?: number;
   budget: RequestBudget;
+  canRun?: (() => boolean) | undefined;
   workspace?: TaskWorkspace;
 }
 
@@ -114,6 +115,7 @@ export class RequestBudget {
   constructor(
     limit: number | null,
     private readonly parent?: RequestBudget,
+    private readonly allowed?: () => boolean,
   ) {
     if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0))
       throw new RangeError('Invalid request limit');
@@ -125,7 +127,12 @@ export class RequestBudget {
   }
 
   reserve(): boolean {
-    if (this.#remaining === 0 || (this.parent && !this.parent.reserve())) return false;
+    if (
+      this.allowed?.() === false ||
+      this.#remaining === 0 ||
+      (this.parent && !this.parent.reserve())
+    )
+      return false;
     this.#remaining--;
     return true;
   }
