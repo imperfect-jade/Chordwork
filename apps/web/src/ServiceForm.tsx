@@ -11,11 +11,13 @@ import { explain } from './useChat.js';
 export const limitSources = { pi: 'Pi 目录', endpoint: '服务商', estimate: '估计值' };
 type Override = ServiceView['limits'][number];
 function ModelLimits({
+  metered,
   model,
   info,
   value,
   change,
 }: {
+  metered: boolean;
   model: string;
   info: ServiceView['effective'][number] | undefined;
   value: Override;
@@ -86,9 +88,69 @@ function ModelLimits({
       <small aria-live="polite">
         输入空间约 {remaining.toLocaleString()} Token，包含系统提示、工具和安全余量。
       </small>
-      <button className="linkButton" type="button" onClick={() => change({ model })}>
+      <button
+        className="linkButton"
+        type="button"
+        onClick={() => change({ model, price: value.price })}
+      >
         恢复自动配置
       </button>
+      {metered && (
+        <details>
+          <summary>
+            价格 · {value.price ? '手动设置' : info?.price ? 'Pi 内置' : '价格未知'}
+          </summary>
+          <small>每百万 Token 参考价。留空表示未知，无法保证消费封顶。</small>
+          <div className="fieldGrid">
+            <label>
+              币种
+              <select
+                value={value.price?.currency ?? 'USD'}
+                onChange={(e) =>
+                  change({ ...value, price: { ...value.price, currency: e.target.value } })
+                }
+              >
+                <option>USD</option>
+                <option>CNY</option>
+                {value.price && !['USD', 'CNY'].includes(value.price.currency) && (
+                  <option>{value.price.currency}</option>
+                )}
+              </select>
+            </label>
+            {(['input', 'output', 'cacheRead', 'cacheWrite'] as const).map((key, i) => (
+              <label key={key}>
+                {['输入', '输出', '缓存读取', '缓存写入'][i]}
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={value.price?.[key] ?? ''}
+                  placeholder={String(
+                    (!value.price && info?.price ? info.price[key] : undefined) ?? '未知',
+                  )}
+                  onChange={(e) =>
+                    change({
+                      ...value,
+                      price: {
+                        currency: 'USD',
+                        ...value.price,
+                        [key]: e.target.value ? Number(e.target.value) : undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="linkButton"
+            onClick={() => change({ ...value, price: undefined })}
+          >
+            恢复自动价格
+          </button>
+        </details>
+      )}
       {warning && (
         <p role="alert" className="error">
           {warning}
@@ -344,7 +406,7 @@ export function ServiceForm({
         limits: limits.filter(
           (v) =>
             models.includes(v.model) &&
-            (v.maxTokens !== undefined || v.contextWindow !== undefined),
+            (v.price !== undefined || v.maxTokens !== undefined || v.contextWindow !== undefined),
         ),
         tokenField: protocol === 'chat-completions' ? tokenField : 'auto',
       });
@@ -403,6 +465,7 @@ export function ServiceForm({
               name="billing"
               value={payment}
               onChange={(e) => {
+                setLimits((old) => old.map(({ price: _price, ...v }) => v));
                 setPayment(e.target.value as SaveService['billing']);
                 setSecret('');
                 setCatalog([]);
@@ -581,8 +644,13 @@ export function ServiceForm({
               return (
                 <ModelLimits
                   key={model}
+                  metered={payment === 'metered'}
                   model={model}
-                  info={previous ?? preview.find((v) => v.model === model)}
+                  info={
+                    previous
+                      ? { ...previous, price: preview.find((v) => v.model === model)?.price }
+                      : preview.find((v) => v.model === model)
+                  }
                   value={limits.find((v) => v.model === model) ?? { model }}
                   change={(next) =>
                     setLimits((items) => [...items.filter((v) => v.model !== model), next])

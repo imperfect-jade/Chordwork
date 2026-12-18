@@ -23,10 +23,24 @@ export function automaticOutput(
 }
 const windowSize = z.int().min(8192).max(10000000);
 const outputSize = z.int().min(1).max(1000000);
+const rate = z.number().finite().nonnegative();
+export const manualPrice = z.strictObject({
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  input: rate.optional(),
+  output: rate.optional(),
+  cacheRead: rate.optional(),
+  cacheWrite: rate.optional(),
+});
+export const priceSchema = manualPrice.extend({
+  source: z.enum(['manual', 'pi']),
+  version: z.string(),
+});
+export type ModelPrice = z.infer<typeof priceSchema>;
 const limits = z
   .array(
     z.strictObject({
       model: name,
+      price: manualPrice.optional(),
       contextWindow: windowSize.optional(),
       maxTokens: outputSize.optional(),
     }),
@@ -37,6 +51,7 @@ export const effectiveLimits = z.array(
   z.object({
     model: name,
     source: z.enum(['pi', 'estimate', 'endpoint']),
+    price: priceSchema.optional(),
     capacity: windowSize.optional(),
     ceiling: outputSize.optional(),
     contextWindow: windowSize,

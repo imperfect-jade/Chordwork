@@ -26,13 +26,19 @@ function showServices(list: ServiceView[]) {
         `  ${s.id}  ${s.label} · ${state} · ${s.source} · ${s.source === 'oauth' ? '订阅登录' : `${s.billing} · ${s.protocol ?? 'chat-completions'}`} · ${s.baseUrl}`,
       ),
     );
-    for (const { model, source, contextWindow, maxTokens } of s.effective) {
+    for (const { model, source, contextWindow, maxTokens, price } of s.effective) {
       const override = s.limits.find((v) => v.model === model);
       console.log(
         clean(
           `    ${model} · ${source === 'pi' ? 'Pi 目录' : source === 'endpoint' ? '服务商' : '估计值'} · 窗口 ${contextWindow}（${override?.contextWindow ? '手动' : '自动'}） · 输出 ${maxTokens}（${override?.maxTokens ? '手动' : '自动'}） · 输入空间 ${contextWindow - maxTokens}`,
         ),
       );
+      if (s.billing === 'metered')
+        console.log(
+          price
+            ? `    ${price.source === 'pi' ? 'Pi 内置' : '手动设置'} · ${price.currency}/百万 Token · 输入 ${price.input ?? '未知'} 输出 ${price.output ?? '未知'} 缓存读取 ${price.cacheRead ?? '未知'} 写入 ${price.cacheWrite ?? '未知'}`
+            : '    价格未知',
+        );
       const report = s.checks.find((c) => c.model === model && !c.kind);
       const tool = s.checks.find((c) => c.model === model && c.kind === 'tools');
       if (tool) console.log(clean(`    ${model} · 工具 · ${tool.detail}`));

@@ -826,10 +826,16 @@ export class Conversations {
             combined,
             (event) => {
               if (event.type === 'request') {
+                if (event.cost) {
+                  job.turn.costs ??= [];
+                  job.turn.costs.push({ ...event.cost, purpose: 'review' });
+                }
                 job.turn.requests = (job.turn.requests ?? 0) + 1;
                 this.publish(job);
               }
               if (event.type === 'usage') {
+                const charge = job.turn.costs?.at(-1);
+                if (charge?.purpose === 'review') charge.estimateNano = event.estimateNano;
                 review.usage = addUsage(event, review.usage);
                 job.turn.usage = addUsage(event, job.turn.usage);
               }
@@ -1028,6 +1034,8 @@ export class Conversations {
             turn.thinking =
               (turn.thinking ?? '') + (event.start && turn.thinking ? '\n\n' : '') + event.delta;
           } else if (event.type === 'usage') {
+            const charge = turn.costs?.at(-1);
+            if (charge?.purpose === event.purpose) charge.estimateNano = event.estimateNano;
             turn.usage = addUsage(event, turn.usage);
             if (event.purpose === 'compaction' && turn.compaction)
               turn.compaction.usage = addUsage(event, turn.compaction.usage);
@@ -1046,6 +1054,10 @@ export class Conversations {
           } else if (event.type === 'request') {
             if (event.memoryRefs?.length)
               turn.memoryRefs = [...new Set([...(turn.memoryRefs ?? []), ...event.memoryRefs])];
+            if (event.cost) {
+              turn.costs ??= [];
+              turn.costs.push(event.cost);
+            }
             if (turn.requests !== undefined) turn.requests++;
             if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
             this.publish(job);

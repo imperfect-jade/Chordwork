@@ -46,12 +46,18 @@ export interface SessionOptions {
 
 export type RuntimeEvent =
   | ToolEvent
-  | { type: 'request'; purpose: 'chat' | 'compaction'; memoryRefs?: string[] }
+  | {
+      type: 'request';
+      cost?: NonNullable<import('@chordwork/contracts').Turn['costs']>[number];
+      purpose: 'chat' | 'compaction';
+      memoryRefs?: string[];
+    }
   | { type: 'text'; delta: string }
   | { type: 'thinking'; delta: string; start: boolean }
   | { type: 'activity' }
   | {
       type: 'usage';
+      estimateNano?: number | undefined;
       purpose: 'chat' | 'compaction';
       input: number;
       output: number;

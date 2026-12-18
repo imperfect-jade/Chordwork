@@ -15,6 +15,8 @@ import { Type } from 'typebox';
 import { endpoints, type PiAccount } from './account.js';
 import type { PiTrace } from './trace.js';
 export interface PiConnection {
+  billing?: 'metered' | 'local' | 'plan';
+  price?: import('@chordwork/core').ModelPrice | undefined;
   anonymous?: boolean;
   account?: PiAccount;
   protocol?: 'chat-completions' | 'responses' | 'anthropic' | 'gemini' | undefined;

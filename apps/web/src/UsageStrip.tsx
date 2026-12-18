@@ -1,4 +1,4 @@
-import type { Turn } from '@chordwork/client';
+import { costSummary, type Turn } from '@chordwork/client';
 
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat('zh-CN');
@@ -26,6 +26,7 @@ export default function UsageStrip({
   const occupancy = context && used != null ? used / context.capacity : undefined;
   return (
     <fieldset className="usageStrip" aria-label="对话用量">
+      {latest && costSummary(latest) && <span>{costSummary(latest)}</span>}
       {latest?.requests !== undefined && (
         <span title="含摘要请求，每次请求可能计费">
           本轮请求{' '}

@@ -14,6 +14,7 @@ import {
   approvalNames,
   commandApproval,
   commandFileStatus,
+  costSummary,
   emptyAnswers,
   fileApprovalDetail,
   fullWarning,
@@ -45,6 +46,7 @@ function contextStatus(turn: Turn) {
   if (turn.webAccess) lines.push('MCP · pi-web-access');
   if (turn.skill) lines.push(clean(`Skill · ${turn.skill.name}`));
   if (turn.frameReport) lines.push(clean(`本轮启用帧时间分析 · ${turn.frameReport.path}`));
+  if (costSummary(turn)) lines.push(costSummary(turn));
   if (turn.requests !== undefined)
     lines.push(`本轮请求 ${turn.requests} / ${turn.maxRequests ?? '不限'}`);
   if (turn.omitted) lines.push(`本轮有 ${turn.omitted} 轮历史未纳入模型上下文`);

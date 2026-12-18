@@ -6,6 +6,7 @@ import {
   type PiAccount,
   type PiConnection,
   piLimits,
+  piPrice,
   systemCredentials,
 } from '@chordwork/adapters';
 import {
@@ -98,8 +99,16 @@ function resolveLimit(s: LimitInput, model: string): ServiceView['effective'][nu
       400,
       `窗口 ${contextWindow}，输出 ${maxTokens}，剩余 ${contextWindow - maxTokens} Token。请至少留出 1024 Token 或恢复自动配置`,
     );
+  const price = override?.price
+    ? {
+        ...override.price,
+        source: 'manual' as const,
+        version: hash(JSON.stringify(override.price)),
+      }
+    : piPrice(s.baseUrl, s.protocol, model);
   return {
     model,
+    ...(price && { price }),
     source: endpoint ? 'endpoint' : known ? 'pi' : 'estimate',
     ...known,
     contextWindow,
@@ -107,8 +116,10 @@ function resolveLimit(s: LimitInput, model: string): ServiceView['effective'][nu
   };
 }
 function connection(s: ServiceRecord, model: string, key: string): PiConnection {
-  const { contextWindow, maxTokens } = resolveLimit(s, model);
+  const { contextWindow, maxTokens, price } = resolveLimit(s, model);
   return {
+    billing: s.billing,
+    price: s.billing === 'metered' ? price : undefined,
     baseUrl: s.baseUrl,
     protocol: s.protocol,
     anonymous: s.source === 'anonymous',
@@ -292,7 +303,11 @@ export class Services {
 
   list(): ServiceView[] {
     return [...this.records.values()].map((s) => {
-      const effective = s.models.map((m) => resolveLimit(s, m));
+      const effective = s.models.map((m) => {
+        const info = resolveLimit(s, m);
+        if (s.billing !== 'metered') delete info.price;
+        return info;
+      });
       const first = effective[0];
       if (!first) throw Error('Missing model');
       return {
@@ -382,7 +397,7 @@ export class Services {
         (old.protocol ?? 'chat-completions') !== (input.protocol ?? 'chat-completions'));
     if (input.limits && (maxTokens !== undefined || contextWindow !== undefined))
       throw new ChatError(400, '请仅使用逐模型参数');
-    const limits = changed
+    const limits: ServiceRecord['limits'] = changed
       ? []
       : (input.limits ??
         (maxTokens !== undefined || contextWindow !== undefined
@@ -431,7 +446,10 @@ export class Services {
       baseUrl,
       billing,
       models,
-      limits,
+      limits:
+        billing !== 'metered' || (old && old.billing !== billing)
+          ? limits.map(({ price: _price, ...v }) => v)
+          : limits,
       tokenField,
       source: !secret ? 'anonymous' : remember ? 'keyring' : 'session',
       enabled: old?.enabled ?? true,

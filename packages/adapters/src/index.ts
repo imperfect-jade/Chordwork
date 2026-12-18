@@ -4,7 +4,7 @@ export { loginAccount, type PiAccount } from './pi/account.js';
 export { reviewCommand } from './pi/approval.js';
 export { probeToolCall } from './pi/connection.js';
 export { discoverPiResources, previewMcp, resolvePiSkill } from './pi/discovery.js';
-export { piLimits } from './pi/limits.js';
+export { piLimits, piPrice } from './pi/limits.js';
 export { createPiRuntime, type PiConnection } from './pi/runtime.js';
 export { checkWebAccess } from './pi/web-access.js';
 export { prepareWindowsCommand, projectAccess } from './sandbox/foreground.js';

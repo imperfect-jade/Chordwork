@@ -13,6 +13,7 @@ export type {
   GitVersion,
   HostInfo,
   Listing,
+  ModelPrice,
   SearchResult,
   TextFile,
 } from '@chordwork/contracts';

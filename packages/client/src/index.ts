@@ -257,3 +257,21 @@ export function summarizeChanges(turn: Turn) {
   );
   return { files, directories, added, removed, unknown, incomplete };
 }
+
+export function costSummary(turn: Turn) {
+  const costs = turn.costs ?? [];
+  if (!costs.length) return '';
+  const labels = new Set<string>();
+  const totals = new Map<string, number>();
+  for (const { billing, price, estimateNano } of costs) {
+    if (billing === 'plan') labels.add('套餐余量未知');
+    else if (billing === 'metered') {
+      if (!price || estimateNano === undefined) labels.add('费用未知');
+      else totals.set(price.currency, (totals.get(price.currency) ?? 0) + estimateNano);
+    }
+  }
+  return [
+    ...Array.from(totals, ([currency, total]) => `估算 ${currency} ${total / 1e9}`),
+    ...labels,
+  ].join(' · ');
+}

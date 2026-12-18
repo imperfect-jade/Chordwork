@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { fileChangeSchema, fileRecoverySchema, fileVersion, toolRecordSchema } from './files.js';
 import { gitPlanSchema } from './git.js';
-
 import { approvalModeSchema, bindingVersionSchema, permissionSchema } from './projects.js';
+import { priceSchema } from './services.js';
 
 // Avoid dynamic evaluation when these schemas run under the local UI's CSP.
 z.config({ jitless: true });
@@ -275,6 +275,17 @@ export const turnSchema = z.object({
   skill: skillRef.optional(),
   memoryRefs: z.array(z.string()).optional(),
   limitSource: z.union([limitSource, z.literal('turn')]).optional(),
+  costs: z
+    .array(
+      z.object({
+        model: z.string(),
+        billing: z.enum(['metered', 'plan', 'local']),
+        purpose: z.enum(['chat', 'compaction', 'review']),
+        price: priceSchema.optional(),
+        estimateNano: count.optional(),
+      }),
+    )
+    .optional(),
   requests: count.optional(),
   frameReport: z
     .object({ path: reportPath, version: fileVersion, pluginVersion: z.string() })

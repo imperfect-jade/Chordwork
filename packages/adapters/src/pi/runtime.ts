@@ -9,7 +9,12 @@ import type {
   TurnResult,
 } from '@chordwork/core';
 import { ProjectRulesError } from '@chordwork/core';
-import { isContextOverflow, normalizeContext, type Usage } from '@earendil-works/pi-ai';
+import {
+  calculateCost,
+  isContextOverflow,
+  normalizeContext,
+  type Usage,
+} from '@earendil-works/pi-ai';
 import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
 import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import {
@@ -24,6 +29,7 @@ import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
 import { foregroundTool } from './foreground-tool.js';
 import { knowledgeDefinitions } from './knowledge.js';
+import { piRates } from './limits.js';
 import { questionTool } from './questions.js';
 import { fileHistoryContext, resources } from './resources.js';
 import { taskDefinitions } from './tasks.js';
@@ -66,7 +72,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
               turn.failure = 'dependency';
             return current === turn && turn.reserve(budget);
           },
-          usage: turn.usage.bind(turn),
+          usage: (usage, purpose) => recordUsage(turn, usage, purpose),
         }
       );
     },
@@ -290,6 +296,30 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
     throw error;
   });
   if (options.ask) await session.bindExtensions({ mode: 'rpc' });
+  function recordUsage(turn: Turn, usage: Usage, purpose: 'chat' | 'compaction') {
+    const price = config.price;
+    let estimate: number | undefined;
+    if (
+      price &&
+      !(['input', 'output', 'cacheRead', 'cacheWrite'] as const).some(
+        (field) => usage[field] > 0 && price[field] === undefined,
+      )
+    ) {
+      const rates =
+        price.source === 'pi' ? piRates(config.baseUrl, config.protocol, config.model) : undefined;
+      const cost = rates ?? {
+        input: price.input ?? 0,
+        output: price.output ?? 0,
+        cacheRead: price.cacheRead ?? 0,
+        cacheWrite: price.cacheWrite ?? 0,
+      };
+      estimate = calculateCost(
+        { ...connection.model, cost },
+        { ...usage, cost: { ...usage.cost } },
+      ).total;
+    }
+    turn.usage(usage, purpose, estimate);
+  }
   const unsubscribe = session.subscribe((event) => {
     if (!current) return;
     if (event.type === 'tool_execution_start') current.trace?.start(event.toolCallId);
@@ -309,7 +339,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       // Pi may run several calls from one response sequentially. A read in
       // that batch has not informed the arguments of any sibling call.
       options.workspace?.acceptReads?.();
-      current.usage(message.usage, 'chat');
+      recordUsage(current, message.usage, 'chat');
       current.answer = message.content
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
@@ -403,7 +433,16 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       if (closed || current) throw new Error(closed ? 'Session closed' : 'Session busy');
       if (!input.trim()) throw new Error('Input required');
       const turn = new Turn(
-        emit,
+        (event) => {
+          if (event.type === 'request' && config.billing)
+            event.cost = {
+              model: config.model,
+              billing: config.billing,
+              price: config.price,
+              purpose: event.purpose,
+            };
+          emit(event);
+        },
         trace ? new PiTrace(trace, new Set(customTools.map((t) => t.name))) : undefined,
       );
       current = turn;
@@ -512,9 +551,24 @@ class Turn {
     this.failure = reason;
   }
 
-  usage({ input, output, cacheRead, cacheWrite }: Usage, purpose: 'chat' | 'compaction') {
+  usage(
+    { input, output, cacheRead, cacheWrite }: Usage,
+    purpose: 'chat' | 'compaction',
+    estimate?: number,
+  ) {
     if (input + output + cacheRead + cacheWrite > 0)
-      this.emit({ type: 'usage', purpose, input, output, cacheRead, cacheWrite });
+      this.emit({
+        type: 'usage',
+        purpose,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        ...(estimate !== undefined &&
+          Number.isSafeInteger(Math.round(estimate * 1e9)) && {
+            estimateNano: Math.round(estimate * 1e9),
+          }),
+      });
   }
 
   result(managed: boolean): TurnResult {

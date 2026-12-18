@@ -850,3 +850,57 @@ test('T329 a dropped connection still costs one request, never a fabricated toke
   assert.equal(turn.usage, null);
   assert.equal((await app.web.history(input.chatId)).turns[0].requests, 1);
 });
+
+test('T335/T336 manual prices are scoped, historical and never fill missing cache rates with zero', async (t) => {
+  const app = await serve();
+  const mock = await modelServer((_, i) => ({ parts: ['ok'], cached: i === 2 ? 4 : 0 }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const { web, cli } = app;
+  const profile = {
+    baseUrl: mock.config.baseUrl,
+    models: ['gpt-4o'],
+    billing: 'metered',
+    tokenField: 'auto',
+    label: '代理',
+    apiKey: 'fixture-key',
+    remember: false,
+  };
+  const price = { currency: 'CNY', input: 2, output: 4 };
+  let [saved] = await cli.saveService({ ...profile, limits: [{ model: 'gpt-4o', price }] });
+  assert.equal(saved.effective[0].price.source, 'manual');
+  assert.equal(mock.requests.length, 0);
+  const model = (await cli.index()).models[0];
+  const first = message(model);
+  const a = (await collect(web, first, () => cli.send(first))).at(-1);
+  assert.equal(a.costs[0].price.currency, 'CNY');
+  assert.equal(a.costs[0].estimateNano, 40000);
+  const second = message(model, first.chatId, 1);
+  const b = (await collect(cli, second, () => web.send(second))).at(-1);
+  assert.equal(b.costs[0].estimateNano, undefined);
+  const previous = () => ({ id: saved.id, revision: saved.revision });
+  [saved] = await web.saveService({ ...profile, previous: previous(), limits: [] });
+  assert.equal(saved.effective[0].price, undefined);
+  assert.equal(
+    (await cli.history(first.chatId)).turns[0].costs[0].estimateNano,
+    a.costs[0].estimateNano,
+  );
+  [saved] = await cli.saveService({
+    ...profile,
+    previous: previous(),
+    protocol: 'responses',
+    baseUrl: 'https://api.openai.com/v1',
+  });
+  assert.equal(saved.effective[0].price.source, 'pi');
+  [saved] = await web.saveService({
+    ...profile,
+    previous: previous(),
+    protocol: 'responses',
+    baseUrl: 'https://proxy.invalid/v1',
+    limits: [{ model: 'gpt-4o', price }],
+  });
+  assert.equal(saved.effective[0].price, undefined);
+  assert.equal(mock.requests.length, 2);
+});
