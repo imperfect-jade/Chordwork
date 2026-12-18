@@ -89,12 +89,16 @@
 | [Gemini CLI](https://geminicli.com/docs/reference/configuration/) | 会话轮次、循环检测和上下文压缩分别配置 |
 | [Pydantic AI](https://ai.pydantic.dev/api/usage/) | 分别限制模型轮次、工具调用、Token 和费用。该框架的轮次与本项目实际发送的 HTTP 请求口径有区别 |
 
-## 价格来源与实现建议
+## 价格来源与验证
+
+[按量模型价格](connections.md#按量模型价格)采用 Pi 离线目录与手动覆盖。首版不新增价格爬虫、定时同步服务或单独的价格管理页。
 
 本地核对 Pi 1.10.0 的 `builtinProviders()`，共 1,689 条目录记录。按模型 ID 分组，去掉端点末尾的斜杠后，94 个 ID 在不同端点的输入、输出、缓存读写基础费率中至少有一项不同。另有 136 条记录四项基础费率均为零。该统计仅描述锁定版本的目录，不能证明当前账户的实际价格。
 
-建议复用[现有模型匹配](../../packages/adapters/src/pi/limits.ts)的端点、协议与模型 ID，优先读取 Pi 内置价目并用 `calculateCost` 估算。[连接适配器](../../packages/adapters/src/pi/connection.ts)给自定义模型填入的零费率不能作为免费的依据。严格金额上限仍按[预算规则](policy.md#预算与并行工作流)在发送前检查可证明的费用上界。缓存、分时价格和按次收费的搜索需核对实际计费规则，见 [DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)。
+复用[现有模型匹配](../../packages/adapters/src/pi/limits.ts)的端点、协议与模型 ID，优先用 Pi 的 `calculateCost` 做分项估算。[连接适配器](../../packages/adapters/src/pi/connection.ts)给自定义模型填入的零费率不能作为免费的依据。严格金额上限仍按[预算规则](policy.md#预算与并行工作流)在发送前检查可证明的费用上界。仅有目录估价或手动参考价不保证封顶。缓存、分时价格和按次收费的搜索需核对实际计费规则，见 [DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)。
+
+**离线验证。** 从 Pi 1.10.0 目录按端点、协议和模型 ID 查到官方 `deepseek-flash`，替换为同名模型的虚构中转端点后无匹配。另以模拟费率验证 `calculateCost`，每百万 Token 的输入、输出、缓存读、缓存写单价依次为 2、8、0.2、3，用量依次为 1,000、500、2,000、100，合计 0.0067，标记为估算。未调用供应商，未验证真实价格、账单或设置持久化。
 
 ## 待讨论与验证
 
-价格来源与更新方式、全局初始值、渐进阈值、旧浏览器设置迁移和接续时的新额度待定。先验证单 Agent 和跨端设置，再验证多 Agent 并发。见 T326–T334。
+全局初始值、渐进阈值、旧浏览器设置迁移和接续时的新额度待定。先验证单 Agent 和跨端设置，再验证多 Agent 并发。见 T326–T336。
