@@ -430,6 +430,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setNotice(explain(error));
     }
   }
+  async function takeOverReview(turn: Turn, id: string) {
+    try {
+      await client.takeOverReview({ chatId: turn.chatId, turnId: turn.id, id });
+    } catch (error) {
+      setNotice(explain(error));
+    }
+  }
   const decide = useCallback(
     async (chatId: string, turnId: string, id: string, allow: boolean) => {
       try {
@@ -486,6 +493,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
+    takeOverReview,
     decide,
     loading: (!!id && !data) || (!!projectId && !project),
   };

@@ -440,6 +440,9 @@ export class ChatClient {
     await this.request('files/decision', decision);
   }
 
+  async takeOverReview(data: Omit<CommandDecision, 'allow'>) {
+    await this.request('commands/takeover', data);
+  }
   async decideCommand(decision: CommandDecision) {
     await this.request('commands/decision', decision);
   }

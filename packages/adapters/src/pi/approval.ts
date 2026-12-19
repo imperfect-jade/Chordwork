@@ -48,7 +48,7 @@ export async function reviewCommand(
   signal.throwIfAborted();
   const session = await createPiRuntime(connection).open({
     instructions: instructions(action.execution === 'workspace-write'),
-    budget: new RequestBudget(1, budget, () => budget.remaining > 1),
+    budget: new RequestBudget(1, budget, () => !signal.aborted && budget.remaining > 1),
   });
   const stop = () => {
     void session.cancel();

@@ -106,6 +106,26 @@
 .fileTrace summary {
   cursor: pointer;
 }
+.reviewTakeover {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: #7773c610;
+  color: #555967;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  button {
+    flex: none;
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: #5749c4;
+    background: #7773c616;
+  }
+}
 .commandApproval {
   display: flex;
   flex-direction: column;

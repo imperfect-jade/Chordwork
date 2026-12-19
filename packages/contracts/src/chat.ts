@@ -143,6 +143,7 @@ export const commandDecisionSchema = z.strictObject({
   id,
   allow: z.boolean(),
 });
+export const reviewTakeoverSchema = commandDecisionSchema.omit({ allow: true });
 const commandSchema = z.object({
   id,
   baseline: z.array(z.object({ path: z.string(), version: fileVersion })).optional(),
@@ -154,6 +155,9 @@ const commandSchema = z.object({
   review: z
     .object({
       model: modelSchema.optional(),
+      sent: z.boolean().optional(),
+      currency: z.string().optional(),
+      estimateNano: count.optional(),
       decision: z.enum(['allow', 'deny', 'ask', 'pending']),
       reason: z.string(),
       usage: usage.nullable(),

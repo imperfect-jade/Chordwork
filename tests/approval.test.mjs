@@ -33,17 +33,35 @@ test('T120 independent review sends no tools, runs once and charges the shared r
   assert.equal((await review()).decision, 'ask');
   assert.equal(mock.requests.length, 1);
 });
+test('T121 review timeline separates unknown and estimated costs', () => {
+  const entry = {
+    execution: 'workspace-write',
+    approval: 'reviewer',
+    review: {
+      usage: { input: 12, output: 4 },
+      reason: '允许',
+      sent: true,
+      model: { billing: 'metered', name: 'audit', endpoint: 'fixture' },
+    },
+  };
+  assert.match(commandApproval(entry), /费用未知/);
+  entry.review.currency = 'USD';
+  entry.review.estimateNano = 2500000;
+  assert.match(commandApproval(entry), /估算 USD 0.0025/);
+});
+
 test('T283 a command containing private home paths never reaches the independent reviewer', async (t) => {
   const mock = await modelServer(() => ({ parts: ['unexpected'] }));
   t.after(() => mock.close());
   const result = await reviewCommand(
     mock.config,
     { ...action, command: `echo ${homedir()}/private` },
-    new RequestBudget(1),
+    new RequestBudget(2),
     AbortSignal.timeout(5000),
     () => {},
   );
   assert.equal(result.decision, 'ask');
+  assert.match(result.reason, /身份/);
   assert.equal(mock.requests.length, 0);
 });
 test('T118 malformed reviews and credential-bearing materials never grant permission', async (t) => {
@@ -62,7 +80,7 @@ test('T118 malformed reviews and credential-bearing materials never grant permis
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { ChatClient } from '@chordwork/client';
+import { ChatClient, commandApproval } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { projectTemp } from './support/project-temp.mjs';
@@ -80,12 +98,13 @@ test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and 
   let calls = [];
   let decision = 'allow';
   let risk = 'low';
-  const mock = await modelServer((body) => {
+  let intercept;
+  const mock = await modelServer(async (body) => {
+    if (body.messages.at(-1).role === 'tool') return { parts: ['done'] };
+    if (!body.tools?.length && intercept) await intercept();
     if (!body.tools?.length)
       return { parts: [JSON.stringify({ risk, decision, reason: '模拟独立判断' })] };
-    return body.messages.at(-1).role === 'tool'
-      ? { parts: ['done'] }
-      : { calls: calls.map((args) => ({ tool, args })) };
+    return { calls: calls.map((args) => ({ tool, args })) };
   });
   t.after(async () => {
     mock.close();
@@ -152,13 +171,13 @@ test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and 
     permission: 'workspace-write',
   };
   let version = 0;
-  async function run(mode, commands, manual = false) {
+  async function run(mode, commands, manual = false, maxRequests) {
     calls = commands;
     const id = crypto.randomUUID();
     let handled = false;
     for await (const event of web.events(AbortSignal.timeout(30000))) {
       if (event.type === 'ready')
-        await cli.send({ ...message, id, version: version++, approvalMode: mode });
+        await cli.send({ ...message, id, version: version++, approvalMode: mode, maxRequests });
       if (event.type !== 'turn' || event.turn.id !== id) continue;
       const turn = event.turn;
       const waiting = turn.commands?.find((c) => c.state === 'waiting');
@@ -211,6 +230,35 @@ test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and 
   assert.equal(low.commands[0].approval, 'reviewer');
   assert.equal(low.commands[0].execution, 'escalated');
   assert.equal(low.requests, 3);
+  assert.equal(low.costs.filter((c) => c.purpose === 'review').length, 1);
+  assert.match(commandApproval(low.commands[0]), /本地审查/);
+  const before = mock.requests.length;
+  const limited = await run('review', [elevated('echo limited')], true, 2);
+  assert.equal(limited.requests, 2);
+  assert.equal(mock.requests.length, before + 2);
+  assert.match(limited.commands[0].review.reason, /额度/);
+  assert.equal(limited.commands[0].approval, 'user');
+  intercept = async () => {
+    await cli.setReviewer(dedicated.key);
+    await web.setReviewer(null);
+  };
+  const switched = await run('review', [elevated('echo switched')], true);
+  assert.equal(switched.commands[0].approval, 'user');
+  assert.match(switched.commands[0].review.reason, /切换/);
+  let handover;
+  intercept = async () => {
+    const current = (await cli.history(chatId)).turns.at(-1);
+    handover = { chatId, turnId: current.id, id: current.commands.at(-1).id };
+    await web.takeOverReview(handover);
+  };
+  const taken = await run('review', [elevated('echo taken')], true);
+  assert.equal(taken.requests, 3);
+  assert.equal(taken.commands[0].state, 'denied');
+  assert.match(taken.commands[0].review.reason, /本人接管/);
+  assert.equal(taken.commands[0].review.sent, true);
+  await assert.rejects(cli.takeOverReview(handover), { status: 409 });
+  await assert.rejects(cli.decideCommand({ ...handover, allow: true }), { status: 409 });
+  intercept = undefined;
   risk = 'high';
   const high = await run('review', [elevated('echo low')], true);
   assert.equal(high.commands[0].state, 'denied');
@@ -306,83 +354,140 @@ test('T268 enforced sandbox rejects escalation before preparing the host command
   done.resolve({ status: 'completed', text: 'done' });
 });
 
-test('T117 cancelling a delegated request discards a late allow and cannot create a new approval', async (t) => {
-  const store = new ChatStore(':memory:');
-  t.after(() => store.close());
-  const projectId = crypto.randomUUID(),
-    chatId = crypto.randomUUID(),
-    id = crypto.randomUUID();
-  const model = { key: 'a'.repeat(32), name: 'test', endpoint: 'http://127.0.0.1' };
-  store.findProject = () => ({
-    id: projectId,
-    defaultPermission: 'workspace-write',
-    defaultApproval: 'review',
-  });
-  const ready = Promise.withResolvers(),
-    finish = Promise.withResolvers();
-  let executions = 0;
-  const engine = new Conversations(
-    store,
-    async (_key, _history, _discussion, task) => ({
-      async run() {
-        await task.workspace.command(elevated('build'), {
-          signal: new AbortController().signal,
-          onData() {},
-        });
-        return { status: 'completed', text: 'done' };
+for (const scenario of ['cancel', 'timeout', 'takeover', 'duration', 'cost'])
+  test(`T117/T118/T121/T364 delegated command · ${scenario}`, async (t) => {
+    const timer = new AbortController();
+    if (scenario === 'timeout') t.mock.method(AbortSignal, 'timeout', () => timer.signal);
+    if (scenario === 'duration') t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    const done = Promise.withResolvers(),
+      waiting = Promise.withResolvers();
+    const mock = await modelServer(() => ({
+      parts: [JSON.stringify({ risk: 'low', decision: 'allow', reason: '低风险' })],
+    }));
+    t.after(() => mock.close());
+    const store = new ChatStore(':memory:');
+    t.after(() => store.close());
+    const projectId = crypto.randomUUID(),
+      chatId = crypto.randomUUID(),
+      id = crypto.randomUUID();
+    const model = { key: 'a'.repeat(32), name: 'test', endpoint: 'http://127.0.0.1' };
+    store.findProject = () => ({
+      id: projectId,
+      defaultPermission: 'workspace-write',
+      defaultApproval: 'review',
+    });
+    if (scenario === 'duration') store.setLimit({ scope: 'global', revision: 0, seconds: 10 });
+    const ready = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    let executions = 0;
+    const engine = new Conversations(
+      store,
+      async (_key, _history, _discussion, task) => ({
+        async run() {
+          await task.workspace.command(elevated('build'), {
+            signal: new AbortController().signal,
+            onData() {},
+          });
+          return { status: 'completed', text: 'done' };
+        },
+        async cancel() {},
+        async close() {
+          done.resolve();
+        },
+      }),
+      (event) => {
+        if (event.turn?.commands?.[0]?.state === 'waiting') waiting.resolve();
       },
-      async cancel() {},
-      async close() {},
-    }),
-    () => {},
-    () => ({
-      files: { checkAvailable: () => '/fixture' },
-      selectShell: async () => ({
-        kind: 'bash',
-        prepareCommand: () => ({
-          shell: { kind: 'bash', path: '/bin/bash' },
-          cwd: '/fixture',
-          outputDirectory: '/fixture/dist',
-          host: true,
-          run: async () => {
-            executions++;
-            return { state: 'exited', exitCode: 0 };
-          },
+      () => ({
+        files: { checkAvailable: () => '/fixture' },
+        selectShell: async () => ({
+          kind: 'bash',
+          prepareCommand: () => ({
+            shell: { kind: 'bash', path: '/bin/bash' },
+            cwd: '/fixture',
+            outputDirectory: '/fixture/dist',
+            host: true,
+            run: async () => {
+              executions++;
+              return { state: 'exited', exitCode: 0 };
+            },
+          }),
         }),
       }),
-    }),
-    () => ({
-      model,
-      run: async (_action, _budget, signal) => {
-        ready.resolve(signal);
-        return finish.promise;
+      () => ({
+        model: { ...model, billing: 'metered' },
+        run: async (input, budget, signal, emit) => {
+          if (scenario === 'cost')
+            return reviewCommand(
+              {
+                ...mock.config,
+                billing: 'metered',
+                price: { source: 'manual', version: 'test', currency: 'CNY', input: 2, output: 4 },
+              },
+              input,
+              budget,
+              signal,
+              emit,
+            );
+          ready.resolve(signal);
+          return finish.promise;
+        },
+      }),
+    );
+    const turn = engine.send(
+      {
+        id,
+        chatId,
+        projectId,
+        input: 'build',
+        permission: 'workspace-write',
+        approvalMode: 'review',
+        modelKey: model.key,
+        version: 0,
       },
-    }),
-  );
-  const turn = engine.send(
-    {
-      id,
-      chatId,
-      projectId,
-      input: 'build',
-      permission: 'workspace-write',
-      approvalMode: 'review',
-      modelKey: model.key,
-      version: 0,
-    },
-    model,
-  );
-  const signal = await ready.promise;
-  assert.equal(turn.commands[0].state, 'reviewing');
-  assert.throws(
-    () => engine.decideCommand({ id: turn.commands[0].id, turnId: id, chatId, allow: true }),
-    { status: 409 },
-  );
-  const cancelled = engine.cancel(chatId, id);
-  assert.ok(signal.aborted);
-  finish.resolve({ decision: 'allow', reason: 'too late' });
-  await cancelled;
-  assert.equal(turn.commands[0].state, 'cancelled');
-  assert.equal(executions, 0);
-  await engine.close();
-});
+      model,
+    );
+    if (scenario === 'cost') {
+      await done.promise;
+      assert.equal(executions, 1);
+      assert.equal(mock.requests.length, 1);
+      assert.equal(turn.requests, 1);
+      assert.equal(turn.costs.length, 1);
+      assert.equal(turn.costs[0].purpose, 'review');
+      assert.equal(turn.costs[0].estimateNano, 40000);
+      assert.match(commandApproval(store.history(chatId).turns[0].commands[0]), /估算 CNY 0.00004/);
+      await engine.close();
+      return;
+    }
+    const signal = await ready.promise;
+    assert.equal(turn.commands[0].state, 'reviewing');
+    assert.throws(
+      () => engine.decideCommand({ id: turn.commands[0].id, turnId: id, chatId, allow: true }),
+      { status: 409 },
+    );
+    const ref = { id: turn.commands[0].id, turnId: id, chatId };
+    if (scenario === 'takeover' || scenario === 'timeout') {
+      if (scenario === 'timeout') timer.abort();
+      else engine.takeOverReview(ref);
+      assert.ok(signal.aborted);
+      finish.resolve({ decision: 'allow', reason: 'too late' });
+      await waiting.promise;
+      assert.equal(executions, 0);
+      assert.match(turn.commands[0].review.reason, scenario === 'timeout' ? /超时/ : /接管/);
+      engine.decideCommand({ ...ref, allow: false });
+      assert.throws(() => engine.decideCommand({ ...ref, allow: true }), { status: 409 });
+      await done.promise;
+      assert.equal(executions, 0);
+      await engine.close();
+      return;
+    }
+    if (scenario === 'duration') t.mock.timers.tick(10000);
+    const cancelled = scenario === 'duration' ? done.promise : engine.cancel(chatId, id);
+    assert.ok(signal.aborted);
+    finish.resolve({ decision: 'allow', reason: 'too late' });
+    await cancelled;
+    if (scenario === 'duration') assert.match(turn.error, /执行时长/);
+    assert.equal(turn.commands[0].state, 'cancelled');
+    assert.equal(executions, 0);
+    await engine.close();
+  });

@@ -85,6 +85,10 @@ export class ChatStore implements ConversationStore, ProjectStore {
           }
         }
         for (const command of turn.commands ?? []) {
+          if (command.review?.decision === 'pending') {
+            command.review.decision = 'ask';
+            command.review.reason = '服务中断，代审已失效';
+          }
           if (
             command.state === 'reviewing' ||
             command.state === 'waiting' ||

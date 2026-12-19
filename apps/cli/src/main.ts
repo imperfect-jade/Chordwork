@@ -46,6 +46,7 @@ const usage = `Chordwork
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test|test-tools <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
+  takeover <对话 ID> <回合 ID> <命令 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
   file-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
@@ -88,6 +89,7 @@ async function main() {
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
+    (command === 'takeover' && args.length === 4) ||
     (command === 'reviewer' && args.length === 2) ||
     (['shell', 'permission'].includes(command) && args.length === 3) ||
     (['command', 'file-decision', 'web-decision'].includes(command) &&
@@ -343,6 +345,11 @@ async function main() {
             .map((e) => clean(`${e.kind} · ${e.scope} · ${e.name} · ${e.source} · ${e.id}`))
             .join('\n') || '未发现资源',
     );
+    return;
+  }
+  if (command === 'takeover' && id && input && rest[0]) {
+    await client.takeOverReview({ chatId: id, turnId: input, id: rest[0] });
+    console.log(json ? JSON.stringify({ ok: true }) : '已请求转本人审批，请核对命令后单独决定。');
     return;
   }
   if (['command', 'file-decision', 'web-decision'].includes(command) && id && input && rest[0]) {

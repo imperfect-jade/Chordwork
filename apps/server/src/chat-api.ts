@@ -56,6 +56,7 @@ import {
   recoveryPreviewRequestSchema,
   resourceQuerySchema,
   reviewerSchema,
+  reviewTakeoverSchema,
   saveServiceSchema,
   sendSchema,
   serviceActionSchema,
@@ -356,7 +357,9 @@ export class ChatApi {
       if (path === '/v1/reviewer') {
         const { key } = parse(reviewerSchema, data);
         if (key && !this.services.resolve(key)) throw new ChatError(409, '审查模型不可用');
+        const changed = (this.store.reviewer() ?? null) !== key;
         this.store.setReviewer(key);
+        if (changed) this.engine.reviewerChanged();
         this.broadcast({ type: 'models' });
         return reply(res, { ok: true });
       }
@@ -582,6 +585,10 @@ export class ChatApi {
       }
       if (path === '/v1/files/decision') {
         this.engine.decideFile(parse(commandDecisionSchema, data));
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/commands/takeover') {
+        this.engine.takeOverReview(parse(reviewTakeoverSchema, data));
         return reply(res, { ok: true });
       }
       if (path === '/v1/commands/decision') {

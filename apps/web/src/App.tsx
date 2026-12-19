@@ -134,6 +134,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
       setActionNotice(`无法用 VS Code 打开。${explain(error)}`);
     }
   }
+  const reviewing = c.running?.commands?.find((cmd) => cmd.state === 'reviewing');
   const pendingCommand = c.running?.commands?.find((cmd) => cmd.state === 'waiting');
   const latestTurn = c.turns.at(-1);
   const latestRestorable = c.turns.findLastIndex(
@@ -504,6 +505,20 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               disabled={!inputReady}
               submit={(answers) => void c.reply({ answers })}
             />
+          )}
+          {reviewing && c.running && (
+            <div className="reviewTakeover">
+              <span>独立审查中 · {reviewing.review?.model?.name}</span>
+              <button
+                type="button"
+                disabled={!c.online}
+                onClick={() => {
+                  if (c.running) void c.takeOverReview(c.running, reviewing.id);
+                }}
+              >
+                转本人审批
+              </button>
+            </div>
           )}
           {c.running && (pendingCommand || c.running.fileApproval || c.running.webApproval) ? (
             <ApprovalCard

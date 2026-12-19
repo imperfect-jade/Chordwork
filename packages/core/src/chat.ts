@@ -905,6 +905,24 @@ export class Conversations {
     this.publish(job);
   }
 
+  reviewerChanged() {
+    for (const job of this.jobs.values()) job.reviewStop?.abort('审查模型已切换，请本人确认');
+  }
+  takeOverReview({ chatId, turnId, id }: Omit<CommandDecision, 'allow'>) {
+    const job = this.jobs.get(chatId);
+    const entry = job?.turn.commands?.at(-1);
+    if (
+      !job ||
+      job.stopped ||
+      job.turn.id !== turnId ||
+      entry?.id !== id ||
+      entry.state !== 'reviewing' ||
+      !job.reviewStop ||
+      job.reviewStop.signal.aborted
+    )
+      throw new ChatError(409, '代审已结束或失效');
+    job.reviewStop.abort('已由本人接管本次审批');
+  }
   decideCommand(decision: CommandDecision) {
     this.decide(decision, 'command');
   }
@@ -1033,6 +1051,7 @@ export class Conversations {
       const reviewer = this.reviewer?.(job.chat.model);
       const review: NonNullable<CommandRecord['review']> = {
         model: reviewer?.model,
+        sent: false,
         usage: null,
         decision: 'pending',
         reason: '独立审查中',
@@ -1041,21 +1060,25 @@ export class Conversations {
       if (denied.includes(entry.command)) {
         review.decision = 'deny';
         review.reason = '本轮已拒绝此命令';
+      } else if (!reviewer) {
+        review.decision = 'ask';
+        review.reason = '审查连接不可用或无权接收本项目资料';
       } else if (
         job.turn.amountLimit &&
-        reviewer?.model.billing !== 'local' &&
-        reviewer?.model.billing !== 'plan'
+        reviewer.model.billing !== 'local' &&
+        reviewer.model.billing !== 'plan'
       ) {
         review.decision = 'ask';
         review.reason = '代审费用上界未知，请本人确认';
-      } else if (!reviewer || job.budget.remaining <= 1) {
+      } else if (job.budget.remaining <= 1) {
         review.decision = 'ask';
-        review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
+        review.reason = '审查请求额度不足，保留最后一次回答';
       } else {
         entry.state = 'reviewing';
-        this.publish(job);
         const stop = new AbortController();
         job.reviewStop = stop;
+        let charge: NonNullable<Turn['costs']>[number] | undefined;
+        this.publish(job);
         const timeout = AbortSignal.timeout(30000);
         const combined = AbortSignal.any([signal, stop.signal, timeout]);
         try {
@@ -1074,16 +1097,19 @@ export class Conversations {
             combined,
             (event) => {
               if (event.type === 'request') {
+                review.sent = true;
                 if (event.cost) {
                   job.turn.costs ??= [];
-                  job.turn.costs.push({ ...event.cost, purpose: 'review' });
+                  charge = { ...event.cost, purpose: 'review' };
+                  review.currency = charge.price?.currency;
+                  job.turn.costs.push(charge);
                 }
                 job.turn.requests = (job.turn.requests ?? 0) + 1;
                 this.publish(job);
               }
               if (event.type === 'usage') {
-                const charge = job.turn.costs?.at(-1);
-                if (charge?.purpose === 'review') charge.estimateNano = event.estimateNano;
+                if (charge) charge.estimateNano = event.estimateNano;
+                review.estimateNano = event.estimateNano;
                 review.usage = addUsage(event, review.usage);
                 job.turn.usage = addUsage(event, job.turn.usage);
               }
@@ -1093,11 +1119,18 @@ export class Conversations {
           Object.assign(review, result);
         } catch {
           review.decision = 'ask';
-          review.reason = timeout.aborted ? '独立审查超时' : '独立审查中断或服务不可用';
+          review.reason =
+            job.stopped || signal.aborted
+              ? '本次操作已停止'
+              : stop.signal.aborted && typeof stop.signal.reason === 'string'
+                ? stop.signal.reason
+                : timeout.aborted
+                  ? '独立审查超时'
+                  : '独立审查中断或服务不可用';
         } finally {
           delete job.reviewStop;
         }
-        if (signal.aborted || job.stopped) return false;
+        if (signal.aborted || !this.canRun(job)) return false;
       }
       if (review.decision !== 'ask') {
         entry.approval = 'reviewer';
@@ -1119,7 +1152,8 @@ export class Conversations {
     request: CommandRequest,
     options: CommandOptions,
   ) {
-    if (job.commandActive || job.approval || job.stopped)
+    if (job.budget.remaining === 0) throw new ChatError(409, '本轮请求额度已用完，不能发起命令');
+    if (job.commandActive || job.approval || !this.canRun(job))
       throw new ChatError(409, '当前无法发起另一条前台命令');
     options.signal.throwIfAborted();
     const escalate = request.sandbox_permissions === 'require_escalated';
@@ -1162,7 +1196,8 @@ export class Conversations {
     job.turn.commands.push(entry);
     try {
       const approved = await this.authorize(job, entry, prepared, options.signal);
-      if (!this.canRun(job) || options.signal.aborted) return { state: 'cancelled' } as const;
+      if (!this.canRun(job) || options.signal.aborted || job.budget.remaining === 0)
+        return { state: 'cancelled' } as const;
       if (!approved) {
         entry.state = 'denied';
         throw new ChatError(

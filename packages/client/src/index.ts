@@ -188,7 +188,18 @@ export function commandApproval(command: CommandRecord) {
     scope,
     review.reason,
     model && `${model.label ?? model.endpoint} / ${model.name}`,
-    usage && `审查输入 ${usage.input} · 输出 ${usage.output} · 费用未知`,
+    usage && `审查输入 ${usage.input} · 输出 ${usage.output}`,
+    review.sent === false
+      ? '未发送代审请求'
+      : review.sent || usage
+        ? model?.billing === 'local'
+          ? '本地审查'
+          : model?.billing === 'plan'
+            ? '套餐余量未知'
+            : review.currency && review.estimateNano !== undefined
+              ? `估算 ${review.currency} ${review.estimateNano / 1e9}`
+              : '费用未知'
+        : undefined,
   ]
     .filter(Boolean)
     .join(' · ');

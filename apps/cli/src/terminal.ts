@@ -107,6 +107,9 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
       ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${command.timeout} 秒`
       : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
+    ...(command.state === 'reviewing'
+      ? [`转本人审批可在另一个终端运行 npm run cli -- takeover ${chatId} ${turnId} ${command.id}`]
+      : []),
     ...(command.state === 'waiting'
       ? [`在另一个终端运行 npm run cli -- command ${chatId} ${turnId} ${command.id} allow 或 deny`]
       : []),
