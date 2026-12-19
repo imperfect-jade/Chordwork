@@ -1,3 +1,4 @@
+export * from './loops.js';
 export type {
   FileEntry,
   FileRecovery,
