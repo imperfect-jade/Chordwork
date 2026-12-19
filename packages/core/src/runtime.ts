@@ -41,6 +41,13 @@ export interface SessionOptions {
   checkpoint?: ContextCheckpoint;
   sequence?: number;
   budget: RequestBudget;
+  feedback?:
+    | {
+        observe: (batch: import('./loops.js').FeedbackBatch) => void;
+        notice: () => string | undefined;
+        checking: () => boolean;
+      }
+    | undefined;
   canRun?: (() => boolean) | undefined;
   workspace?: TaskWorkspace;
 }

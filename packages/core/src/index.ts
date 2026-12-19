@@ -1,4 +1,3 @@
-export * from './loops.js';
 export type {
   FileEntry,
   FileRecovery,
@@ -33,6 +32,7 @@ export {
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './error.js';
+export * from './loops.js';
 export * from './memory.js';
 export * from './projects.js';
 export * from './runtime.js';

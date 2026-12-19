@@ -39,11 +39,11 @@ export function taskDefinitions(tasks: Tools, active: () => boolean): ToolDefini
       name: 'update_task',
       label: '维护任务',
       description:
-        'Track multi-step or continuing work only. Skip simple questions and temporary work. Never resume paused work implicitly. Use current revision (initially 0). create archives prior goal only on explicit switch. Quote goal, constraints and acceptance verbatim from current user. amend replaces one exact old clause via replace, otherwise appends. step upserts by text. Use unverified for claimed completion. restore by taskId. Ask if ambiguous. No permissions granted.',
+        'Track multi-step or continuing work only. Skip simple questions and temporary work. Never resume paused work implicitly. Use current revision (initially 0). create archives prior goal only on explicit switch. Quote goal, constraints and acceptance verbatim from current user. amend replaces one exact old clause via replace, otherwise appends. step upserts by text. Use unverified for claimed completion. restore by taskId. Use conflict only for incompatible requirements requiring user guidance. Quote at least two current acceptance clauses in acceptance to halt. Ask if ambiguous. No permissions granted.',
       parameters: T.Object(
         {
           action: T.String({
-            enum: ['create', 'amend', 'pause', 'resume', 'restore', 'end', 'step'],
+            enum: ['create', 'amend', 'pause', 'resume', 'restore', 'end', 'step', 'conflict'],
           }),
           revision: number,
           taskId: T.Optional(number),

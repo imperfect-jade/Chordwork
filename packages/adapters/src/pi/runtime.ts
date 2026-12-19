@@ -66,7 +66,11 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
           manifest: turn.compacting ? undefined : turn.manifest,
           compacting: turn.compacting,
           forcedNotice:
-            !options.workspace && !turn.compacting ? requestNotice(budget.remaining) : undefined,
+            !options.workspace && !turn.compacting
+              ? [requestNotice(budget.remaining), options.feedback?.notice()]
+                  .filter(Boolean)
+                  .join('\n')
+              : undefined,
           reserve: () => {
             if (!turn.compacting && options.memory && !options.memory.valid())
               turn.failure = 'memory';
@@ -237,6 +241,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       rules: options.workspace?.projectRules?.version,
       memory: options.memory,
       scope: options.workspace?.scopedRules,
+      feedback: options.feedback,
       remaining: () => budget.remaining,
       missing: () => {
         if (current) current.failure = 'dependency';

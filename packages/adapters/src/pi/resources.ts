@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RevertedChange } from '@chordwork/core';
 import { type Api, type Model, normalizeContext } from '@earendil-works/pi-ai';
 import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
@@ -14,6 +15,7 @@ import {
   type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
   type ToolCallEvent,
+  type TurnEndEvent,
 } from '@earendil-works/pi-coding-agent';
 import { containsSecret } from '../sensitive.js';
 import { hiddenHistoryPath } from './review.js';
@@ -69,6 +71,29 @@ type BeforeCompact = (
 
 // discovery.ts inventories all four Pi resource types. Only the host-selected snapshot
 // may enter this turn. Never re-import arbitrary code on an SDK reload.
+const inspections = new Set([
+  'read',
+  'ls',
+  'find',
+  'grep',
+  'diff',
+  'get_task',
+  'file_history',
+  'get_knowledge',
+  'search_knowledge',
+]);
+function digest(value: unknown) {
+  const data = JSON.stringify(value, (_, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+  return createHash('sha256').update(data).digest('hex');
+}
 export function requestNotice(n: number) {
   if (n !== 1 && n !== 2 && n !== 5) return;
   const instruction =
@@ -95,6 +120,7 @@ export function resources(
     rules?: string | undefined;
     memory?: import('@chordwork/core').SessionOptions['memory'];
     scope?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['scopedRules'];
+    feedback?: import('@chordwork/core').SessionOptions['feedback'];
     remaining: () => number;
     missing: () => void;
     unsafe: () => void;
@@ -105,12 +131,45 @@ export function resources(
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
+  const feedback = budget?.feedback;
+  if (feedback)
+    handlers.set('turn_end', [
+      async (event) => {
+        const { message, toolResults } = event as TurnEndEvent;
+        if (message.role !== 'assistant' || !toolResults.length) return;
+        const calls = message.content.filter((c) => c.type === 'toolCall');
+        const byId = new Map(toolResults.map((r) => [r.toolCallId, r]));
+        const results = calls.map((c) => byId.get(c.id));
+        if (!calls.length || results.some((r) => !r)) return;
+        const tools = calls.map((c) => c.name);
+        const failed = results.some((r) => r?.isError);
+        const progress = calls.some(
+          (c, i) =>
+            !results[i]?.isError &&
+            ['ask_user', 'edit', 'write', 'move', 'copy', 'delete'].includes(c.name),
+        );
+        feedback.observe({
+          tools,
+          action: digest(calls.map((c) => [c.name, c.arguments])),
+          result: digest(results.map((r) => [r?.isError, r?.content])),
+          kind: progress
+            ? 'progress'
+            : tools.every((t) => inspections.has(t))
+              ? 'observation'
+              : failed
+                ? 'failure'
+                : 'other',
+        });
+      },
+    ]);
   if (interactive || budget) {
     let first: string | undefined;
+    let checked = false;
     handlers.set('message_end', [
       async (event) => {
         const { message } = event as MessageEndEvent;
         if (message.role === 'assistant') {
+          checked = false;
           const ask = message.content.find(
             (part) => part.type === 'toolCall' && part.name === 'ask_user',
           );
@@ -123,6 +182,11 @@ export function resources(
         if (budget?.remaining() === 0)
           return { block: true, reason: '请求额度已用完，禁止执行工具' };
         const call = event as ToolCallEvent;
+        if (feedback?.checking()) {
+          if (checked || !inspections.has(call.toolName))
+            return { block: true, reason: '等待指导期间，每批仅允许一次只读核对。' };
+          checked = true;
+        }
         if (first !== undefined && (call.toolName !== 'ask_user' || call.toolCallId !== first))
           return {
             block: true,
@@ -203,7 +267,7 @@ export function resources(
         if (budget) {
           const { window, output, rules } = budget;
           const n = budget.remaining();
-          const notice = requestNotice(n);
+          const notice = [requestNotice(n), feedback?.notice()].filter(Boolean).join('\n');
           const system = messages.find((m) => m.role === 'system');
           if (notice && system) system.sections = { ...system.sections, request_budget: notice };
           if (n === 1)

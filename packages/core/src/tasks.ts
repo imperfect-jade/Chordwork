@@ -23,6 +23,7 @@ export function taskTools(
   check: () => void,
   save: () => void,
   versionOf: (path: string) => string,
+  conflict?: (clauses: string[]) => void,
 ) {
   const records = history.slice(chat.contextStart ?? 0).flatMap((t) => t.taskUpdates ?? []);
   const latest = new Map(records.map((r) => [r.id, r]));
@@ -191,6 +192,16 @@ export function taskTools(
         if (item) item.state = 'active';
       } else if (item && item.state !== 'ended') {
         switch (action) {
+          case 'conflict': {
+            if (
+              !conflict ||
+              new Set(acceptance).size < 2 ||
+              !acceptance.every((text) => item?.acceptance.some((x) => x.text === text))
+            )
+              throw Error('Quote at least two distinct current acceptance clauses.');
+            conflict(acceptance);
+            return { state: 'blocked' };
+          }
           case 'amend': {
             if (goal) item.goal = source(goal);
             const key = constraints.length ? 'constraints' : 'acceptance';

@@ -336,12 +336,46 @@ export function adjustQuota(lines: QuotaLine[], change: QuotaDecision['change'])
     throw new Error('无效增量');
   return lines.map((q) => (q === line ? { ...q, limit } : q));
 }
+export const loopGuidance = z.strictObject({
+  chatId: id,
+  turnId: id,
+  input: z.string().trim().min(1).max(8000),
+});
+export type LoopGuidance = z.infer<typeof loopGuidance>;
+export const loopDecision = z.strictObject({
+  chatId: id,
+  turnId: id,
+  id,
+  choice: z.enum(['normal', 'intervene']),
+});
+export type LoopDecision = z.infer<typeof loopDecision>;
 export const turnSchema = z.object({
   id,
   chatId: id,
   input: z.string(),
   answer: z.string(),
   handoff: z.string().optional(),
+  loop: z
+    .object({
+      id,
+      state: z.enum([
+        'warn',
+        'stop',
+        'suspect',
+        'paused',
+        'resolved',
+        'normal',
+        'intervene',
+        'conflict',
+        'closed',
+      ]),
+      period: count,
+      tools: z.array(z.string()),
+      checks: count,
+      reason: z.string(),
+      at: count,
+    })
+    .optional(),
   quota: quotaRecord.optional(),
   continuedFrom: id.optional(),
   questions: z

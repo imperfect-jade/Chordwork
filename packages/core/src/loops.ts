@@ -42,7 +42,13 @@ export class LoopMonitor {
     return true;
   }
   observe(batch: FeedbackBatch): LoopSignal | undefined {
-    if (batch.kind === 'progress') {
+    const previousResult = this.history.findLast((p) => p.action === batch.action);
+    const recovered =
+      batch.kind === 'observation' &&
+      previousResult &&
+      (previousResult.kind === 'failure' ||
+        (this.suspect && previousResult.result !== batch.result));
+    if (batch.kind === 'progress' || recovered) {
       this.history = [];
 
       this.acknowledged.clear();

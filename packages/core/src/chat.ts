@@ -19,10 +19,10 @@ import {
   type LimitBook,
   resolveLimit,
 } from '@chordwork/contracts';
-
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
+import { type FeedbackBatch, LoopMonitor } from './loops.js';
 import { type ProjectRecord, requireProjectBinding } from './projects.js';
 import { ruleScope } from './rules.js';
 import type {
@@ -85,6 +85,7 @@ type Open = (
   task: FileTask | undefined,
   context: {
     budget: RequestBudget;
+    feedback: SessionOptions['feedback'];
     canRun: () => boolean;
     billing: ModelInfo['billing'];
     memory?: SessionOptions['memory'];
@@ -126,7 +127,9 @@ interface Job {
   idle?: ReturnType<typeof setTimeout>;
   started?: number;
   deadline?: ReturnType<typeof setTimeout>;
-  stopped?: 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
+  monitor: LoopMonitor;
+  notice?: string;
+  stopped?: 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
   web?: AbortController;
@@ -144,7 +147,7 @@ interface Job {
 }
 
 type Quota = NonNullable<Turn['quota']>;
-function stopQuota(turn: Turn, compression: boolean) {
+function quotaLines(turn: Turn, compression: boolean) {
   const lines: QuotaLine[] = [
     {
       kind: 'requests',
@@ -170,10 +173,14 @@ function stopQuota(turn: Turn, compression: boolean) {
       reserved: 0,
       required: 1,
     });
+  return lines;
+}
+function stopQuota(turn: Turn, compression: boolean) {
+  const lines = quotaLines(turn, compression);
   if (lines.some(blocked)) turn.quota = { offer: crypto.randomUUID(), lines, log: [] };
 }
 
-function handoff(turn: Turn, waiting = false) {
+function handoff(turn: Turn, waiting = false, reason?: string) {
   const steps = turn.taskUpdates?.at(-1)?.steps ?? [];
   const done = steps.filter((s) => s.state === 'done').map((s) => s.text);
   const pending = steps
@@ -191,7 +198,7 @@ function handoff(turn: Turn, waiting = false) {
   return [
     waiting
       ? `等待回复已满 ${minutes} 分钟，本轮已暂停。`
-      : '额度不足，已停止。仅列出已记录的进展，未验证的结果请先核实。',
+      : (reason ?? '额度不足，已停止。仅列出已记录的进展，未验证的结果请先核实。'),
     done.length ? `已完成的步骤：${done.join('、')}` : '',
     changed.length ? `已保存的文件变更：${changed.join('、')}。请核对差异，保存不代表已验证。` : '',
     tools ? `已完成 ${tools} 次文件工具操作。` : '',
@@ -242,7 +249,7 @@ function selectContext(
       const tail =
         turn.status === 'paused' && question && !question.response
           ? [turn.answer.slice(offset), turn.handoff, JSON.stringify(question.items)].join('\n')
-          : turn.status === 'failed'
+          : turn.status === 'failed' || (turn.status === 'paused' && turn.loop && turn.handoff)
             ? (turn.handoff ?? '')
             : turn.answer.slice(offset);
       history.push({ input, answer: tail, sequence });
@@ -341,6 +348,43 @@ export class Conversations {
       this.emit({ type: 'turn', chat, turn: last });
       return last;
     }
+    return this.continueTask(
+      chat,
+      last,
+      quota,
+      model,
+      skill,
+      '继续上一项任务。先核实已完成的步骤和当前文件，不重放已完成或结果未知的操作。',
+    );
+  }
+  guide(
+    data: import('@chordwork/contracts').LoopGuidance,
+    model?: ModelInfo,
+    skill?: NonNullable<Turn['skill']> & { body: string },
+  ) {
+    const saved = this.store.history(data.chatId);
+    const last = saved?.turns.at(-1);
+    if (
+      !saved ||
+      !last ||
+      last.id !== data.turnId ||
+      last.status !== 'paused' ||
+      !last.loop ||
+      !['stop', 'paused', 'intervene', 'conflict'].includes(last.loop.state)
+    )
+      throw new ChatError(409, '原任务已更新，请查看最新对话');
+    const lines = quotaLines(last, false);
+    if (lines.some(blocked)) throw new ChatError(409, '当前任务额度不足');
+    return this.continueTask(saved.chat, last, { lines, log: [] }, model, skill, data.input);
+  }
+  private continueTask(
+    chat: Chat,
+    last: Turn,
+    quota: Quota,
+    model: ModelInfo | undefined,
+    skill: (NonNullable<Turn['skill']> & { body: string }) | undefined,
+    guidance: string,
+  ) {
     if ((chat.contextStart ?? 0) >= chat.version) throw new ChatError(409, '已清除原任务上下文');
     const input: SendInput = {
       chatId: chat.id,
@@ -353,7 +397,7 @@ export class Conversations {
       approvalMode: last.approvalMode,
       skillId: last.skill?.id,
       frameReport: last.frameReport?.path,
-      input: '继续上一项任务。先核实已完成的步骤和当前文件，不重放已完成或结果未知的操作。',
+      input: guidance,
     };
     return this.start(input, model, skill, { last, quota });
   }
@@ -526,6 +570,7 @@ export class Conversations {
       usage: null,
     };
     const job: Job = {
+      monitor: new LoopMonitor(),
       chat,
       turn,
       budget: new RequestBudget(
@@ -586,6 +631,19 @@ export class Conversations {
         check,
         () => this.store.save(chat, turn),
         (path) => files.read(path).version,
+        (clauses) => {
+          if (job.stopped) return;
+          turn.loop = {
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            state: 'conflict',
+            tools: ['update_task'],
+            checks: 0,
+            period: 0,
+            reason: `需要你的指导。以下验收要求被报告为冲突，请确认如何取舍：${clauses.join('；')}`,
+          };
+          this.stop(job, 'loop');
+        },
       );
       workspace.tasks = tasks.tools;
       workspace.taskContext = () => {
@@ -905,6 +963,57 @@ export class Conversations {
     this.publish(job);
   }
 
+  private observe(job: Job, batch: FeedbackBatch) {
+    if (!this.canRun(job) || job.budget.remaining === 0) return;
+    const signal = job.monitor.observe(batch);
+    if (!signal) return;
+    const { tools, state, period } = signal;
+    const names = [...new Set(tools)].join('、');
+    const reason =
+      state === 'stop'
+        ? `重复执行，已停止。${names} 每 ${period} 批重复一次，连续 5 个周期结果未变。`
+        : state === 'warn'
+          ? `${names} 连续 3 个周期结果未变，请根据已有结果换一种方法或结束。`
+          : state === 'resolved'
+            ? '已获得新的进展证据。'
+            : state === 'paused'
+              ? `已暂停，等待指导。${names} 重复失败，额外检查 2 次仍无法确认进展。`
+              : `可能在重复执行。${names} 每 ${period} 批重复一次，失败结果有变化，无法确认是否取得进展。仅核对相关证据，不重复原操作。`;
+    const old = job.turn.loop;
+    job.turn.loop = {
+      ...signal,
+      reason,
+      at: Date.now(),
+      id: old?.state === 'suspect' ? old.id : crypto.randomUUID(),
+    };
+    if (state === 'stop' || state === 'paused') this.stop(job, 'loop');
+    else if (state === 'warn' || state === 'suspect') job.notice = reason;
+    else delete job.notice;
+    this.publish(job);
+  }
+  decideLoop(data: import('@chordwork/contracts').LoopDecision) {
+    const job = this.jobs.get(data.chatId);
+    const loop = job?.turn.loop;
+    if (
+      !job ||
+      job.turn.id !== data.turnId ||
+      !this.canRun(job) ||
+      loop?.state !== 'suspect' ||
+      loop.id !== data.id
+    )
+      throw new ChatError(409, '提示已失效');
+    loop.state = data.choice;
+    loop.at = Date.now();
+    delete job.notice;
+    if (data.choice === 'normal') {
+      job.monitor.acknowledge();
+      loop.reason = '已确认运行正常，继续执行。';
+    } else {
+      loop.reason = '已介入，等待指导。请在下一条消息中说明如何调整。';
+      this.stop(job, 'loop');
+    }
+    this.publish(job);
+  }
   reviewerChanged() {
     for (const job of this.jobs.values()) job.reviewStop?.abort('审查模型已切换，请本人确认');
   }
@@ -1290,6 +1399,11 @@ export class Conversations {
       job.session = await this.open(chat.model.key, history, !!chat.workflow, task, {
         budget: job.budget,
         billing: chat.model.billing,
+        feedback: {
+          observe: (batch) => this.observe(job, batch),
+          notice: () => job.notice,
+          checking: () => job.turn.loop?.state === 'suspect',
+        },
         canRun: () => this.canRun(job),
         memory,
         sequence,
@@ -1343,6 +1457,7 @@ export class Conversations {
               turn.costs ??= [];
               turn.costs.push(event.cost);
             }
+            if (event.purpose === 'chat') delete job.notice;
             if (turn.requests !== undefined) turn.requests++;
             if (event.purpose === 'compaction' && turn.compaction) turn.compaction.requests++;
             this.publish(job);
@@ -1382,7 +1497,12 @@ export class Conversations {
       this.pauseClock(job);
       clearTimeout(job.idle);
       clearTimeout(job.flush);
-      if (job.stopped === 'reply-timeout') {
+      if (turn.loop?.state === 'suspect' || turn.loop?.state === 'warn') turn.loop.state = 'closed';
+      if (job.stopped === 'loop') {
+        turn.status = 'paused';
+        turn.error = null;
+        turn.handoff = handoff(turn, false, turn.loop?.reason);
+      } else if (job.stopped === 'reply-timeout') {
         turn.status = 'paused';
         turn.error = null;
         turn.handoff = handoff(turn, true);

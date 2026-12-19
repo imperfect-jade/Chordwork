@@ -430,6 +430,26 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setNotice(explain(error));
     }
   }
+  async function guide(turn: Turn) {
+    if (!draft.trim() || sending || running || legacy !== null) return;
+    setSending(true);
+    try {
+      await client.guide({ chatId: turn.chatId, turnId: turn.id, input: draft });
+      setDraft('');
+    } catch (error) {
+      setNotice(explain(error));
+    } finally {
+      setSending(false);
+    }
+  }
+  async function decideLoop(turn: Turn, choice: 'normal' | 'intervene') {
+    if (!turn.loop) return;
+    try {
+      await client.decideLoop({ chatId: turn.chatId, turnId: turn.id, id: turn.loop.id, choice });
+    } catch (error) {
+      setNotice(explain(error));
+    }
+  }
   async function takeOverReview(turn: Turn, id: string) {
     try {
       await client.takeOverReview({ chatId: turn.chatId, turnId: turn.id, id });
@@ -493,6 +513,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
+    guide,
+    decideLoop,
     takeOverReview,
     decide,
     loading: (!!id && !data) || (!!projectId && !project),

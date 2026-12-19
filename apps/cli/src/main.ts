@@ -46,6 +46,8 @@ const usage = `Chordwork
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test|test-tools <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
+  guide <对话 ID> <回合 ID> "指导内容"
+  loop <对话 ID> <回合 ID> <提示 ID> normal|intervene
   takeover <对话 ID> <回合 ID> <命令 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
@@ -89,6 +91,8 @@ async function main() {
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
+    (command === 'guide' && args.length === 4) ||
+    (command === 'loop' && args.length === 5 && ['normal', 'intervene'].includes(rest[1] ?? '')) ||
     (command === 'takeover' && args.length === 4) ||
     (command === 'reviewer' && args.length === 2) ||
     (['shell', 'permission'].includes(command) && args.length === 3) ||
@@ -129,6 +133,11 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'guide' && id && input && rest[0]) {
+    const turn = await client.guide({ chatId: id, turnId: input, input: rest[0] });
+    console.log(json ? JSON.stringify(turn) : `已按指导接续，回合 ${turn.id}`);
+    return;
+  }
   if (command === 'quota' && id) {
     const turn = (await client.history(id)).turns.at(-1);
     if (!turn?.quota?.offer) throw new Error('没有待处理的提额请求');
@@ -344,6 +353,24 @@ async function main() {
         : entries
             .map((e) => clean(`${e.kind} · ${e.scope} · ${e.name} · ${e.source} · ${e.id}`))
             .join('\n') || '未发现资源',
+    );
+    return;
+  }
+  if (
+    command === 'loop' &&
+    id &&
+    input &&
+    rest[0] &&
+    (rest[1] === 'normal' || rest[1] === 'intervene')
+  ) {
+    const choice = rest[1];
+    await client.decideLoop({ chatId: id, turnId: input, id: rest[0], choice });
+    console.log(
+      json
+        ? JSON.stringify({ choice })
+        : choice === 'normal'
+          ? '已确认正常'
+          : '已请求停止，请在下一条消息中说明如何调整',
     );
     return;
   }

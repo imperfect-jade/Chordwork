@@ -53,7 +53,7 @@ const readOnlyTools = [
   'update_task',
 ];
 
-async function setup(t) {
+async function setup(t, selectShell) {
   const home = projectTemp('cw-disk-');
   const root = join(home, '游戏');
   mkdirSync(root);
@@ -61,7 +61,7 @@ async function setup(t) {
   mkdirSync(dir);
   const data = join(root, 'private');
   mkdirSync(data);
-  const api = projectApi(join(data, 'chat.sqlite'));
+  const api = projectApi(join(data, 'chat.sqlite'), selectShell);
   const server = createLocalServer(api);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -2017,8 +2017,8 @@ test('an exhausted budget preserves completed writes and their undo records', as
   assert.equal((await cli.readFile(id, path)).text, 'old');
 });
 
-async function directoryTurn(t, respond, editable = false) {
-  const project = await setup(t);
+async function directoryTurn(t, respond, editable = false, selectShell) {
+  const project = await setup(t, selectShell);
   const permission = editable ? 'workspace-write' : 'read-only';
   if (!editable) await project.web.setPermission({ projectId: project.id, mode: permission });
   const mock = await modelServer(respond);
@@ -2246,10 +2246,134 @@ function promptCwd(request) {
   return /<cwd>\n([^\n]+)\n<\/cwd>/.exec(prompt)?.[1];
 }
 
-test('T181/T337 project turns continue beyond twenty calls by default and respect custom limits', async (t) => {
-  const { web, cli, input, requests } = await directoryTurn(t, (_, n) =>
-    n === 22 ? { parts: ['completed'] } : { tool: 'ls', args: { path: 'src' } },
+for (const size of [1, 2])
+  test(`T342 Pi stops repeated read period ${size} with no evaluation request`, async (t) => {
+    const { web, input, requests, dir } = await directoryTurn(t, (_, n) =>
+      n > 10
+        ? { parts: ['unexpected'] }
+        : { tool: 'read', args: { path: 'src/a.ts', offset: 1 + (n % size), limit: 1 } },
+    );
+    writeFileSync(join(dir, 'a.ts'), 'A\nB\n');
+    const result = await runTurn(web, { ...input, maxRequests: undefined });
+    assert.ok(result.tools.every((t) => t.state === 'completed'));
+    assert.equal(requests.length, 5 * size);
+    assert.equal(result.status, 'paused');
+    assert.equal(result.loop.state, 'stop');
+    assert.match(result.handoff, /重复执行，已停止/);
+    assert.deepEqual(
+      requests.flatMap((r, i) =>
+        JSON.stringify(r.body.messages).includes('连续 3 个周期') ? [i] : [],
+      ),
+      [3 * size],
+    );
+  });
+test('T343 multiple calls in a single response share a feedback opportunity; changed reads break a cycle', async (t) => {
+  const { web, input, dir, requests } = await directoryTurn(t, (_, n) => {
+    if (n === 4) writeFileSync(join(dir, 'a.ts'), 'updated');
+    return n <= 5
+      ? {
+          calls: [
+            { tool: 'read', args: { path: 'src/a.ts' } },
+            { tool: 'read', args: { path: 'src/a.ts' } },
+          ],
+        }
+      : { parts: ['done'] };
+  });
+  writeFileSync(join(dir, 'a.ts'), 'original');
+  const turn = await runTurn(web, input);
+  assert.equal(turn.status, 'completed');
+  assert.equal(turn.tools.length, 10);
+  assert.equal(requests.length, 6);
+  assert.deepEqual(
+    requests.flatMap((r, i) =>
+      JSON.stringify(r.body.messages).includes('连续 3 个周期') ? [i] : [],
+    ),
+    [3],
   );
+});
+for (const choice of ['normal', 'intervene', 'silent', 'cancel'])
+  test(`T344/T345/T347/T348 uncertain failures · ${choice}`, { skip: liveShell }, async (t) => {
+    const gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    let runs = 0;
+    const { web, cli, input, requests, command } = await directoryTurn(
+      t,
+      async (_, n) => {
+        if (n === 4) await gate.promise;
+        if (n > 5) return { parts: ['done'] };
+        return n <= 3 || choice === 'normal'
+          ? { tool: 'bash', args: { command: 'npm test' } }
+          : { tool: 'read', args: { path: 'NOT-THERE.md' } };
+      },
+      false,
+      async () => ({
+        kind: 'bash',
+        prepareCommand: () => ({
+          host: false,
+          cwd: '/fixture',
+          shell: { kind: 'bash', path: '/bin/bash' },
+          run: async ({ onData }) => {
+            onData(`failed build ${++runs}`);
+            return { state: 'exited', exitCode: 1 };
+          },
+        }),
+      }),
+    );
+    let ref, last;
+    for await (const event of web.events(AbortSignal.timeout(8000))) {
+      if (event.type === 'ready') await cli.send(input);
+      if (event.type !== 'turn' || event.turn.id !== input.id) continue;
+      last = event.turn;
+      if (last.loop?.state === 'suspect' && !ref) {
+        ref = { chatId: input.chatId, turnId: input.id, id: last.loop.id };
+        assert.equal((await cli.history(input.chatId)).turns[0].loop.id, ref.id);
+        if (choice === 'normal') await command(['loop', ref.chatId, ref.turnId, ref.id, choice]);
+        if (choice === 'intervene') await cli.decideLoop({ ...ref, choice });
+        if (choice === 'cancel') await cli.cancel(input.chatId, input.id);
+        gate.resolve();
+      }
+      if (!event.chat.running) break;
+    }
+    assert.ok(ref);
+    await assert.rejects(web.decideLoop({ ...ref, choice: 'normal' }), { status: 409 });
+    assert.equal(
+      last.status,
+      choice === 'normal' ? 'completed' : choice === 'cancel' ? 'cancelled' : 'paused',
+    );
+    assert.equal(runs, choice === 'normal' ? 5 : 3);
+    if (choice === 'silent') {
+      assert.equal(requests.length, 5);
+      assert.equal(last.loop.checks, 2);
+      assert.match(last.handoff, /等待指导/);
+      const data = { chatId: input.chatId, turnId: input.id, input: '请先核对旧构建' };
+      const resumed = await web.guide(data);
+      assert.equal(resumed.continuedFrom, input.id);
+      assert.equal(resumed.requests, 5);
+      assert.equal(resumed.maxRequests, input.maxRequests);
+      await assert.rejects(cli.guide(data), { status: 409 });
+    }
+  });
+test('T346 explicit conflicting task clauses stop without another model request', async (t) => {
+  const acceptance = ['只导出 PNG', '只导出 JPEG'];
+  const { web, input, requests } = await directoryTurn(t, (_, n) =>
+    n === 1
+      ? { tool: 'update_task', args: { action: 'create', revision: 0, goal: '导出', acceptance } }
+      : n === 2
+        ? { tool: 'update_task', args: { action: 'conflict', revision: 1, acceptance } }
+        : { parts: ['unexpected'] },
+  );
+  const turn = await runTurn(web, { ...input, input: acceptance.join('，') });
+  assert.equal(requests.length, 2);
+  assert.equal(turn.status, 'paused');
+  assert.match(turn.handoff, /需要你的指导.*PNG.*JPEG/);
+});
+test('T181/T337 project turns continue beyond twenty calls by default and respect custom limits', async (t) => {
+  const { web, cli, input, requests, dir } = await directoryTurn(t, (_, n) =>
+    n === 22
+      ? { parts: ['completed'] }
+      : { tool: 'read', args: { path: 'src/a.ts', offset: n, limit: 1 } },
+  );
+  writeFileSync(join(dir, 'a.ts'), Array.from({ length: 40 }, (_, i) => String(i)).join('\n'));
   const turn = await runTurn(web, { ...input, maxRequests: undefined });
   assert.equal(turn.status, 'completed');
   assert.equal(turn.requests, 22);
@@ -3392,9 +3516,12 @@ test('T328 accepted answer survives budget exhaustion and reaches the next model
 });
 
 test('T341/T367 owner grants exactly once across clients and keeps fresh tasks on original limits', async (t) => {
-  const { web, cli, guest, command, input, requests } = await directoryTurn(t, (_, i) =>
-    i <= 20 ? { tool: 'ls', args: { path: 'src' } } : { parts: ['done'] },
+  const { web, cli, guest, command, input, requests, dir } = await directoryTurn(t, (_, i) =>
+    i <= 20
+      ? { tool: 'read', args: { path: 'src/a.ts', offset: i, limit: 1 } }
+      : { parts: ['done'] },
   );
+  writeFileSync(join(dir, 'a.ts'), Array.from({ length: 20 }, (_, i) => String(i)).join('\n'));
   await web.setLimit({ scope: 'global', revision: 0, requests: 20 });
   const first = await runTurn(web, { ...input, maxRequests: undefined });
   const { chatId } = input;

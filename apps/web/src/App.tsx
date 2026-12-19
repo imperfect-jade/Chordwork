@@ -506,6 +506,46 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               submit={(answers) => void c.reply({ answers })}
             />
           )}
+          {latestTurn?.status === 'paused' &&
+            latestTurn.loop &&
+            ['stop', 'paused', 'intervene', 'conflict'].includes(latestTurn.loop.state) && (
+              <div className="loopNotice">
+                在下方输入指导，按原任务剩余额度接续。
+                <button
+                  type="button"
+                  disabled={!c.online || !c.draft.trim() || c.sending || c.legacy !== null}
+                  onClick={() => void c.guide(latestTurn)}
+                >
+                  按指导继续
+                </button>
+              </div>
+            )}
+          {c.running?.loop?.state === 'suspect' && (
+            <section className="loopNotice" aria-label="可能在重复执行">
+              <strong>需要核对进展</strong>
+              <div>
+                {c.running.loop.reason} 已检查 {c.running.loop.checks} / 2 批。
+              </div>
+              <button
+                type="button"
+                disabled={!c.online}
+                onClick={() => {
+                  if (c.running) void c.decideLoop(c.running, 'normal');
+                }}
+              >
+                运行正常，继续
+              </button>
+              <button
+                type="button"
+                disabled={!c.online}
+                onClick={() => {
+                  if (c.running) void c.decideLoop(c.running, 'intervene');
+                }}
+              >
+                介入并暂停
+              </button>
+            </section>
+          )}
           {reviewing && c.running && (
             <div className="reviewTakeover">
               <span>独立审查中 · {reviewing.review?.model?.name}</span>

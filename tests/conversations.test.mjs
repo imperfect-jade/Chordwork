@@ -17,6 +17,55 @@ function message() {
   };
 }
 
+test('T343 compaction between reminder and fifth batch does not reset feedback', async (t) => {
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const done = Promise.withResolvers();
+  let stops = 0;
+  let reminder, after;
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, _task, ctx) => ({
+      async run(_input, emit) {
+        const read = () =>
+          ctx.feedback.observe({
+            action: 'a',
+            result: 'same',
+            tools: ['read'],
+            kind: 'observation',
+          });
+        read();
+        read();
+        read();
+        reminder = ctx.feedback.notice();
+        emit({ type: 'compaction', state: 'started' });
+        emit({ type: 'request', purpose: 'compaction' });
+        emit({ type: 'compaction', state: 'completed' });
+        after = ctx.feedback.notice();
+        emit({ type: 'request', purpose: 'chat' });
+        read();
+        read();
+        return { status: 'cancelled' };
+      },
+      async cancel() {
+        stops++;
+      },
+      async close() {
+        done.resolve();
+      },
+    }),
+    () => {},
+  );
+  const turn = engine.send(message(), model);
+  await done.promise;
+  assert.match(reminder, /连续 3/);
+  assert.equal(after, reminder);
+  assert.equal(stops, 1);
+  assert.equal(turn.loop.state, 'stop');
+  assert.equal(turn.status, 'paused');
+  await engine.close();
+});
+
 test('T183 only inactivity times out, and waiting for approval suspends the clock', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const store = new ChatStore(':memory:');

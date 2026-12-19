@@ -42,8 +42,20 @@ export function clean(text: string) {
     .join('');
 }
 
+function loopStatus(turn: Turn) {
+  const l = turn.loop;
+  if (
+    turn.status === 'paused' &&
+    l &&
+    ['paused', 'intervene', 'conflict', 'stop'].includes(l.state)
+  )
+    return `按原任务额度继续：npm run cli -- guide ${turn.chatId} ${turn.id} "指导内容"`;
+  if (l?.state !== 'suspect' || turn.status !== 'running') return '';
+  return `${l.reason} 已检查 ${l.checks}/2。另一个终端运行 npm run cli -- loop ${turn.chatId} ${turn.id} ${l.id} normal（确认正常）或 intervene（介入）`;
+}
 function contextStatus(turn: Turn) {
   const lines: string[] = [];
+  if (loopStatus(turn)) lines.push(loopStatus(turn));
   if (turn.webAccess) lines.push('MCP · pi-web-access');
   if (turn.skill) lines.push(clean(`Skill · ${turn.skill.name}`));
   if (turn.frameReport) lines.push(clean(`本轮启用帧时间分析 · ${turn.frameReport.path}`));
@@ -354,6 +366,7 @@ export async function exchange(
   let thinking = false;
   let notified = false;
   const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
+  let lastLoop = '';
   let lastApproval: string | undefined;
   let editor: AbortController | undefined;
   let editing: string | undefined;
@@ -380,6 +393,10 @@ export async function exchange(
       }
       if (event.type !== 'turn' || event.turn.id !== message.id) continue;
       const { turn } = event;
+      const currentLoop = loopStatus(turn);
+      if (turn.status === 'running' && currentLoop && currentLoop !== lastLoop)
+        console.error(clean(currentLoop));
+      lastLoop = currentLoop;
       if (!json && turn.thinking && turn.thinking !== thought) {
         const delta = clean(turn.thinking.slice(thought.length));
         process.stderr.write(`${thinking ? '' : '\n模型思考  '}${delta}`);

@@ -44,6 +44,8 @@ import {
   limitQuery,
   loginQuery,
   loginSchema,
+  loopDecision,
+  loopGuidance,
   memoryAction,
   pairingSchema,
   permissionChangeSchema,
@@ -528,20 +530,27 @@ export class ChatApi {
         this.broadcast({ type: 'models' });
         return reply(res, result);
       }
-      if (path === '/v1/quota/decision') {
-        const decision = parse(quotaDecision, data);
+      if (path === '/v1/loops/decision') {
+        this.engine.decideLoop(parse(loopDecision, data));
+        return reply(res, { ok: true });
+      }
+      if (path === '/v1/quota/decision' || path === '/v1/loops/guide') {
+        const decision =
+          path === '/v1/loops/guide' ? parse(loopGuidance, data) : parse(quotaDecision, data);
         const history = this.store.history(decision.chatId);
         const last = history?.turns.at(-1);
         if (
           !history ||
           !last ||
           last.id !== decision.turnId ||
-          last.quota?.offer !== decision.offer
+          ('offer' in decision
+            ? last.quota?.offer !== decision.offer
+            : !last.loop || last.status !== 'paused')
         )
-          throw new ChatError(409, '提额请求已失效');
+          throw new ChatError(409, '接续请求已失效');
         const projectId = history.chat.projectId;
         const skill =
-          decision.change !== 'end' && last.skill
+          (!('change' in decision) || decision.change !== 'end') && last.skill
             ? await resolvePiSkill(
                 last.skill.id,
                 projectId && last.permission && last.permission !== 'none'
@@ -549,6 +558,11 @@ export class ChatApi {
                   : undefined,
               )
             : undefined;
+        if ('input' in decision)
+          return reply(
+            res,
+            this.engine.guide(decision, this.services.resolve(history.chat.model.key)?.info, skill),
+          );
         return reply(
           res,
           this.engine.decideQuota(

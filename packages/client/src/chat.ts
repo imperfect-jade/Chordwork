@@ -427,6 +427,12 @@ export class ChatClient {
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
   }
+  async guide(data: import('@chordwork/contracts').LoopGuidance) {
+    return turnSchema.parse(await (await this.request('loops/guide', data)).json());
+  }
+  async decideLoop(data: import('@chordwork/contracts').LoopDecision) {
+    await this.request('loops/decision', data);
+  }
   async decideQuota(data: import('@chordwork/contracts').QuotaDecision) {
     return turnSchema.parse(await (await this.request('quota/decision', data)).json());
   }
