@@ -195,11 +195,12 @@ test('obsolete edits are rejected, errors are sanitized and tool returns require
   assert.equal(requests.length, 3);
 });
 
-test('the request budget also blocks the next model call after a tool', async (t) => {
+test('T331 the last request blocks even a valid read tool and sends no follow-up', async (t) => {
   const { run, requests, events } = await game(t, [read]);
   assert.deepEqual(await run('读取'), { status: 'failed', reason: 'budget' });
   assert.equal(requests.length, 1);
-  assert.ok(events.some((e) => e.action === 'read' && e.state === 'completed'));
+  assert.equal(requests[0].body.tools?.length ?? 0, 0);
+  assert.ok(!events.some((e) => e.action === 'read'));
 });
 
 test('T26 read-only sessions cannot invoke editing tools even if the model requests them', async (t) => {
@@ -518,10 +519,10 @@ test('T215 T216 T219 measure actual Pi requests without changing the exchange', 
       covered = 0;
     for (const [i, r] of requests.entries()) {
       const body = sample.requests[i].body;
-      assert.equal(r.definitions, JSON.stringify(body.tools).length);
+      assert.equal(r.definitions, body.tools ? JSON.stringify(body.tools).length : 0);
       assert.deepEqual(
         r.toolNames,
-        body.tools.map((t) => t.function.name),
+        (body.tools ?? []).map((t) => t.function.name),
       );
       assert.equal(r.user, input.length);
       assert.deepEqual(

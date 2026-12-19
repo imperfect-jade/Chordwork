@@ -135,7 +135,7 @@ interface Job {
   approval?: { id: string; resolve: (allow: boolean) => void };
 }
 
-function handoff(turn: Turn) {
+function handoff(turn: Turn, waiting = false) {
   const steps = turn.taskUpdates?.at(-1)?.steps ?? [];
   const done = steps.filter((s) => s.state === 'done').map((s) => s.text);
   const pending = steps
@@ -151,7 +151,9 @@ function handoff(turn: Turn) {
   const minutes =
     q?.deadline !== undefined && q.askedAt !== undefined ? (q.deadline - q.askedAt) / 60000 : 5;
   return [
-    `等待回复已满 ${minutes} 分钟，本轮已暂停。`,
+    waiting
+      ? `等待回复已满 ${minutes} 分钟，本轮已暂停。`
+      : '额度不足，已停止。仅列出已记录的进展，未验证的结果请先核实。',
     done.length ? `已完成的步骤：${done.join('、')}` : '',
     changed.length ? `已保存的文件变更：${changed.join('、')}。请核对差异，保存不代表已验证。` : '',
     tools ? `已完成 ${tools} 次文件工具操作。` : '',
@@ -164,8 +166,9 @@ function handoff(turn: Turn) {
         : '尚无可核实的操作成果。'
       : '',
     pending.length ? `尚未完成：${pending.join('、')}` : '',
-    `待确认：${q?.items.map((item) => item.title).join('；')}`,
-    '请在下一条消息中回答或追问。接续前需核对当前文件和权限，不重复已完成或结果未知的操作。',
+    waiting ? `待确认：${q?.items.map((item) => item.title).join('；')}` : '',
+    waiting ? '请在下一条消息中回答或追问。' : '如需继续，请在下一轮说明。',
+    '接续前需核对当前文件和权限，不重复已完成或结果未知的操作。',
   ]
     .filter(Boolean)
     .join('\n');
@@ -180,7 +183,7 @@ function selectContext(
   const history: ContextTurn[] = [];
   let omitted = 0;
   turns.forEach((turn, index) => {
-    if (turn.status !== 'completed' && turn.status !== 'paused') return;
+    if (turn.status !== 'completed' && turn.status !== 'paused' && !turn.handoff) return;
     const sequence = index + 1;
     if (
       sequence <= contextStart ||
@@ -192,7 +195,7 @@ function selectContext(
       let offset = 0;
       for (const q of turn.questions ?? []) {
         if (!q.response) continue;
-        const answer = turn.answer.slice(offset, q.offset);
+        const answer = turn.status === 'failed' ? '' : turn.answer.slice(offset, q.offset);
         history.push({ input, answer: `${answer}\n${JSON.stringify(q.items)}`, sequence });
         input = 'message' in q.response ? q.response.message : JSON.stringify(q.response.answers);
         offset = q.offset;
@@ -201,7 +204,9 @@ function selectContext(
       const tail =
         turn.status === 'paused' && question && !question.response
           ? [turn.answer.slice(offset), turn.handoff, JSON.stringify(question.items)].join('\n')
-          : turn.answer.slice(offset);
+          : turn.status === 'failed'
+            ? (turn.handoff ?? '')
+            : turn.answer.slice(offset);
       history.push({ input, answer: tail, sequence });
     }
   });
@@ -923,7 +928,7 @@ export class Conversations {
       ) {
         review.decision = 'ask';
         review.reason = '代审费用上界未知，请本人确认';
-      } else if (!reviewer || job.budget.remaining === 0) {
+      } else if (!reviewer || job.budget.remaining <= 1) {
         review.decision = 'ask';
         review.reason = reviewer ? '审查请求额度不足' : '审查连接不可用或无权接收本项目资料';
       } else {
@@ -1203,7 +1208,15 @@ export class Conversations {
       turn.status = result.status;
       if (result.status === 'completed' && !turn.questions?.length) turn.answer = result.text;
 
-      if (result.status === 'failed') turn.error ??= reasons[result.reason];
+      if (result.status === 'failed') {
+        turn.error ??= reasons[result.reason];
+        if (
+          result.reason === 'budget' ||
+          result.reason === 'compression-budget' ||
+          (result.reason === 'provider' && job.budget.remaining === 0)
+        )
+          turn.handoff = handoff(turn);
+      }
     } catch (error) {
       turn.status = 'failed';
       turn.error =
@@ -1217,8 +1230,9 @@ export class Conversations {
       if (job.stopped === 'reply-timeout') {
         turn.status = 'paused';
         turn.error = null;
-        turn.handoff = handoff(turn);
+        turn.handoff = handoff(turn, true);
       } else if (job.stopped) {
+        if (job.stopped === 'duration') turn.handoff = handoff(turn);
         turn.status = job.stopped === 'cancelled' ? 'cancelled' : 'failed';
         turn.error =
           job.stopped === 'duration'

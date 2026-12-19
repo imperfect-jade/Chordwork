@@ -101,6 +101,7 @@ export async function connect(
         manifest?: RequestTrace['manifest'];
         trace?: PiTrace | undefined;
         compacting: boolean;
+        forcedNotice?: string | undefined;
         reserve: () => boolean;
         usage: (
           usage: import('@earendil-works/pi-ai').Usage,
@@ -192,6 +193,17 @@ export async function connect(
     ],
     streamSimple(model, context, options) {
       const turn = active();
+      // Pi reapplies a forced standalone prompt after context_with_system, dropping its sections.
+      const head = context.messages[0];
+      if (turn?.forcedNotice && head?.role === 'system') {
+        context = {
+          ...context,
+          messages: [
+            { ...head, sections: { ...head.sections, request_budget: turn.forcedNotice } },
+            ...context.messages.slice(1),
+          ],
+        };
+      }
       const trace = turn?.trace;
       const purpose = turn?.compacting ? 'compaction' : 'chat';
       const manifest: RequestTrace['manifest'] = turn?.compacting

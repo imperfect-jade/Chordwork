@@ -208,7 +208,8 @@ export function printHistory(data: History) {
       if (command.error) console.log(clean(command.error));
     }
     if (turn.handoff) console.log(clean(turn.handoff));
-    else if (turn.status !== 'completed') console.log(clean(turn.error ?? turn.status));
+    if (turn.status !== 'completed' && turn.status !== 'paused')
+      console.log(clean(turn.error ?? turn.status));
     for (const line of contextStatus(turn)) console.log(line);
   }
 }
@@ -473,7 +474,9 @@ export async function exchange(
             console.log(clean(turn.handoff));
             const last = turn.questions?.at(-1);
             if (last && !last.response) console.log(questionSummary(last));
-          } else if (turn.status !== 'completed') console.error(clean(turn.error ?? turn.status));
+          }
+          if (turn.status !== 'completed' && turn.status !== 'paused')
+            console.error(clean(turn.error ?? turn.status));
         }
         return turn;
       }

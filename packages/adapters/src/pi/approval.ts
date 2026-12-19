@@ -34,7 +34,7 @@ export async function reviewCommand(
   emit: (event: RuntimeEvent) => void,
 ) {
   const ask = (reason: string) => ({ decision: 'ask' as const, reason });
-  if (!budget.remaining) return ask('审查请求额度不足');
+  if (budget.remaining <= 1) return ask('审查请求额度不足');
   const mask = identityFilter(action.cwd);
   // Never let a reviewer authorize a command after any part of it was hidden.
   if (mask(action.command) !== action.command) return ask('命令含本机身份信息，请本人确认');
@@ -48,7 +48,7 @@ export async function reviewCommand(
   signal.throwIfAborted();
   const session = await createPiRuntime(connection).open({
     instructions: instructions(action.execution === 'workspace-write'),
-    budget: new RequestBudget(1, budget),
+    budget: new RequestBudget(1, budget, () => budget.remaining > 1),
   });
   const stop = () => {
     void session.cancel();

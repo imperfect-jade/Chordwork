@@ -813,6 +813,23 @@ test('T326 standalone request limit persists across restarts, explicit limits ca
   assert.equal(last.maxRequests, 2);
 });
 
+test('T331 a one-request chat answers directly with no tools or extra summary', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({ parts: ['直接答复'] }));
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+  });
+  const input = { ...message(await setupModel(app.web, mock)), maxRequests: 1 };
+  const turn = (await collect(app.cli, input, () => app.web.send(input))).at(-1);
+  assert.equal(turn.status, 'completed');
+  assert.equal(turn.answer, '直接答复');
+  assert.equal(turn.handoff, undefined);
+  assert.equal(mock.requests.length, 1);
+  assert.equal(mock.requests[0].body.tools?.length ?? 0, 0);
+  assert.match(JSON.stringify(mock.requests[0].body.messages), /剩余 1 次请求/);
+});
+
 test('T329 standalone compaction respects the last request limit', async (t) => {
   const { openDirectSession } = await import('../apps/server/dist/direct.js');
   const mock = await modelServer((_, n) =>
@@ -848,6 +865,7 @@ test('T329 a dropped connection still costs one request, never a fabricated toke
   assert.equal(mock.requests.length, 1);
   assert.equal(turn.requests, 1);
   assert.equal(turn.usage, null);
+  assert.match(turn.handoff, /额度不足/);
   assert.equal((await app.web.history(input.chatId)).turns[0].requests, 1);
 });
 

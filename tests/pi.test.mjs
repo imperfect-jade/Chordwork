@@ -223,6 +223,24 @@ test('a redirect cannot spend another grant or forward credentials', async (t) =
   assert.equal(sink.requests.length, 0);
 });
 
+test('T332 split compaction leaves the last request for a normal answer', async (t) => {
+  const { open, requests } = await setup(
+    t,
+    (_, i) => ({
+      input: i === 2 ? 7500 : 400,
+      parts: [i === 2 ? 'long answer '.repeat(1450) : 'reply'],
+    }),
+    { compaction },
+  );
+  const session = await open(4);
+  await session.run('old', () => {});
+  await session.run('recent', () => {});
+  assert.equal(requests.length, 3);
+  assert.equal((await session.run('finish', () => {})).status, 'completed');
+  assert.equal(requests.length, 4);
+  assert.match(JSON.stringify(requests[3].body.messages), /剩余 1 次请求/);
+});
+
 test('T217 split compaction accounts for each stream once even if the second fails', async (t) => {
   for (const fail of [false, true]) {
     const { open, requests } = await setup(
@@ -236,7 +254,7 @@ test('T217 split compaction accounts for each stream once even if the second fai
             },
       { compaction },
     );
-    const session = await open(4);
+    const session = await open(5);
     await session.run('old', () => {});
     const rows = new Map();
     const events = [];

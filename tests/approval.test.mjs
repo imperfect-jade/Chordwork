@@ -22,14 +22,14 @@ test('T120 independent review sends no tools, runs once and charges the shared r
   }));
   t.after(() => mock.close());
   const usage = [];
-  const budget = new RequestBudget(1);
+  const budget = new RequestBudget(2);
   const review = () =>
     reviewCommand(mock.config, action, budget, AbortSignal.timeout(5000), (e) => usage.push(e));
   assert.deepEqual(await review(), { decision: 'allow', reason: '任务要求构建' });
   assert.equal(mock.requests[0].body.tools?.length ?? 0, 0);
   assert.equal(mock.requests[0].body.messages.filter((m) => m.role === 'user').length, 1);
   assert.equal(usage.filter((e) => e.type === 'usage').length, 1);
-  assert.equal(budget.remaining, 0);
+  assert.equal(budget.remaining, 1);
   assert.equal((await review()).decision, 'ask');
   assert.equal(mock.requests.length, 1);
 });

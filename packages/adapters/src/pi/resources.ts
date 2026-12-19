@@ -69,6 +69,17 @@ type BeforeCompact = (
 
 // discovery.ts inventories all four Pi resource types. Only the host-selected snapshot
 // may enter this turn. Never re-import arbitrary code on an SDK reload.
+export function requestNotice(n: number) {
+  if (n !== 1 && n !== 2 && n !== 5) return;
+  const instruction =
+    n === 5
+      ? '优先完成核心目标。'
+      : n === 2
+        ? '优先核实已有成果，准备交付，不开新分支。'
+        : '仅回答原问题或总结已有成果。禁止调用工具，明确未验证和未完成事项。';
+  return `含本次剩余 ${n} 次请求。${instruction}`;
+}
+
 export function resources(
   instructions: string,
   cwd: string | undefined,
@@ -84,6 +95,7 @@ export function resources(
     rules?: string | undefined;
     memory?: import('@chordwork/core').SessionOptions['memory'];
     scope?: NonNullable<import('@chordwork/core').SessionOptions['workspace']>['scopedRules'];
+    remaining: () => number;
     missing: () => void;
     unsafe: () => void;
     report: (m: Manifest) => void;
@@ -93,7 +105,7 @@ export function resources(
   const runtime = createExtensionRuntime();
   const path = 'builtin:chordwork-session';
   const handlers: Extension['handlers'] = new Map();
-  if (interactive) {
+  if (interactive || budget) {
     let first: string | undefined;
     handlers.set('message_end', [
       async (event) => {
@@ -108,6 +120,8 @@ export function resources(
     ]);
     handlers.set('tool_call', [
       async (event) => {
+        if (budget?.remaining() === 0)
+          return { block: true, reason: '请求额度已用完，禁止执行工具' };
         const call = event as ToolCallEvent;
         if (first !== undefined && (call.toolName !== 'ask_user' || call.toolCallId !== first))
           return {
@@ -188,6 +202,13 @@ export function resources(
           });
         if (budget) {
           const { window, output, rules } = budget;
+          const n = budget.remaining();
+          const notice = requestNotice(n);
+          const system = messages.find((m) => m.role === 'system');
+          if (notice && system) system.sections = { ...system.sections, request_budget: notice };
+          if (n === 1)
+            for (const message of messages)
+              if (message.role === 'system') delete message.toolsAdded;
           const transcript = normalizeContext({ messages: convertToLlm(messages) });
           const estimated = budget.model
             ? estimateContextTokens(transcript).tokens

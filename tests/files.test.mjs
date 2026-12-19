@@ -1876,7 +1876,8 @@ test('read-only permission and a one-request limit cannot yield a write', async 
   assert.equal(turn.status, 'failed');
   assert.match(turn.error, /上限/);
   assert.equal(mock.requests.length, 1);
-  assert.deepEqual(mock.requests[0].body.tools.map((t) => t.function.name).sort(), readOnlyTools);
+  assert.equal(mock.requests[0].body.tools?.length ?? 0, 0);
+  assert.ok(!turn.tools?.length);
   assert.ok(!turn.changes?.length);
 });
 
@@ -1988,11 +1989,13 @@ test('an exhausted budget preserves completed writes and their undo records', as
     version: 0,
     input: '编辑',
     permission: 'workspace-write',
-    maxRequests: 2,
+    maxRequests: 3,
   });
+  assert.match(turn.handoff, /note.md/);
+  assert.equal(turn.tools.length, 2);
   assert.equal(turn.tools[1].state, 'completed');
   assert.equal(turn.status, 'failed');
-  assert.equal(mock.requests.length, 2);
+  assert.equal(mock.requests.length, 3);
   assert.equal((await cli.history(turn.chatId)).turns[0].changes.length, 1);
   assert.equal((await cli.readFile(id, path)).text, 'new');
   await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
@@ -2245,6 +2248,14 @@ test('T181/T337 project turns continue beyond twenty calls by default and respec
   assert.equal(limited.status, 'failed');
   assert.equal(limited.requests, 13);
   assert.equal(requests.length, 35);
+  assert.equal(limited.tools.length, 12);
+  const prompts = requests.map((r) => JSON.stringify(r.body.messages));
+  for (const n of [5, 2, 1])
+    assert.deepEqual(
+      prompts.flatMap((s, i) => (s.includes(`剩余 ${n} 次请求`) ? [i] : [])),
+      [35 - n],
+    );
+  assert.equal(requests.at(-1).body.tools?.length ?? 0, 0);
   assert.match(limited.error, /请求上限/);
 });
 
@@ -3318,16 +3329,21 @@ test('T313 Pi blocks writes on both sides of a question and executes only a new 
   assert.equal(requests.length, 3);
 });
 
-test('P0 T328 accepted answer survives in history but not in the next model context', async (t) => {
+test('T328 accepted answer survives budget exhaustion and reaches the next model context', async (t) => {
   const { web, cli, input, requests } = await directoryTurn(t, (_, n) =>
     n === 1
       ? { tool: 'ask_user', args: { questions: [{ id: 'q', title: '格式', choices: [] }] } }
-      : { parts: ['完成'] },
+      : n === 2
+        ? {
+            tool: 'ask_user',
+            args: { questions: [{ id: 'again', title: '禁止提问', choices: [] }] },
+          }
+        : { parts: ['完成'] },
   );
   const marker = 'fixture-answer-T328';
   let replied = false;
   for await (const event of cli.events(AbortSignal.timeout(12000))) {
-    if (event.type === 'ready') await web.send({ ...input, maxRequests: 1 });
+    if (event.type === 'ready') await web.send({ ...input, maxRequests: 2 });
     if (event.type !== 'turn') continue;
     if (event.chat.awaitingReply && !replied) {
       replied = true;
@@ -3343,10 +3359,21 @@ test('P0 T328 accepted answer survives in history but not in the next model cont
   const [turn] = (await web.history(input.chatId)).turns;
   assert.match(turn.error, /请求上限/);
   assert.equal(turn.questions[0].response.answers[0].text, marker);
-  assert.equal(requests.length, 1);
-  await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 1, input: '继续' });
+  assert.equal(turn.questions.length, 1);
   assert.equal(requests.length, 2);
-  assert.ok(!JSON.stringify(requests[1].body.messages).includes(marker));
+  await runTurn(cli, { ...input, id: crypto.randomUUID(), version: 1, input: '继续' });
+  assert.equal(requests.length, 3);
+  assert.ok(JSON.stringify(requests[2].body.messages).includes(marker));
+  await web.setPermission({ projectId: input.projectId, mode: 'none' });
+  const restricted = await runTurn(web, {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 2,
+    input: '继续',
+    permission: 'none',
+  });
+  assert.equal(restricted.status, 'completed');
+  assert.ok(!JSON.stringify(requests[3].body.messages).includes(marker));
 });
 
 test('T326/T338 CLI and Web inherit per-turn limits independently of file permissions', async (t) => {
