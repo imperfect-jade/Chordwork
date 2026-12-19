@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { adjustQuota, available, blocked } from '@chordwork/contracts';
 import { SpendingBudget } from '@chordwork/core';
 
 test('T330/T339 concurrent requests share a single balance, unknown charges stay reserved', async () => {
@@ -13,6 +14,16 @@ test('T330/T339 concurrent requests share a single balance, unknown charges stay
   assert.deepEqual(results, [true, false]);
   assert.equal(b.settle('a', undefined), false);
   assert.equal(b.balance.available, 0);
+  const original = [
+    { kind: 'amount', currency: 'USD', ...b.balance, required: 1 },
+    { kind: 'requests', limit: 20, used: 20, reserved: 0, required: 1 },
+  ];
+  const partial = adjustQuota(original, { kind: 'amount', add: 1000000000 });
+  assert.equal(partial[0].limit, 3000000000);
+  assert.equal(available(partial[0]), 1000000000);
+  assert.equal(partial.some(blocked), true);
+  assert.equal(adjustQuota(partial, { kind: 'requests', add: 5 }).some(blocked), false);
+  assert.equal(original[0].limit, 2000000000);
   b.increase(1000000000);
   assert.deepEqual(b.balance, {
     limit: 3000000000,

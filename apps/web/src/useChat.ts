@@ -275,7 +275,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
               const last = turns.at(-1);
               if (last?.id === turn.id) {
                 if (
-                  last.status !== 'running' ||
+                  (last.status !== 'running' && !(last.quota?.offer && turn.status === 'failed')) ||
                   (turn.status === 'running' && last.answer.length > turn.answer.length)
                 )
                   return old;

@@ -7,10 +7,18 @@ import type {
   ModelInfo,
   QuestionReply,
   Questions,
+  QuotaDecision,
+  QuotaLine,
   SendInput,
   Turn,
 } from '@chordwork/contracts';
-import { effectiveLimit, type LimitBook, resolveLimit } from '@chordwork/contracts';
+import {
+  adjustQuota,
+  blocked,
+  effectiveLimit,
+  type LimitBook,
+  resolveLimit,
+} from '@chordwork/contracts';
 
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
@@ -67,7 +75,7 @@ export interface ConversationStore {
   findTurn(id: string): Turn | undefined;
   edit(turnId: string, path: string): Pick<FileEdit, 'before' | 'after'> | undefined;
   context(id: string): SavedContext | undefined;
-  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext): void;
+  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext, prior?: Turn): void;
 }
 
 type Open = (
@@ -133,6 +141,36 @@ interface Job {
     steer: (message: string) => Promise<void>;
   };
   approval?: { id: string; resolve: (allow: boolean) => void };
+}
+
+type Quota = NonNullable<Turn['quota']>;
+function stopQuota(turn: Turn, compression: boolean) {
+  const lines: QuotaLine[] = [
+    {
+      kind: 'requests',
+      limit: turn.maxRequests ?? null,
+      used: turn.requests ?? 0,
+      reserved: 0,
+      required: compression ? 2 : 1,
+    },
+    {
+      kind: 'seconds',
+      limit: turn.seconds ? turn.seconds * 1000 : null,
+      used: turn.executedMs ?? 0,
+      reserved: 0,
+      required: 1,
+    },
+  ];
+  if (turn.amountLimit)
+    lines.push({
+      kind: 'amount',
+      currency: turn.amountLimit.currency,
+      limit: turn.amountLimit.nano,
+      used: 0,
+      reserved: 0,
+      required: 1,
+    });
+  if (lines.some(blocked)) turn.quota = { offer: crypto.randomUUID(), lines, log: [] };
 }
 
 function handoff(turn: Turn, waiting = false) {
@@ -268,10 +306,70 @@ export class Conversations {
     }
   }
 
+  decideQuota(
+    data: QuotaDecision,
+    model?: ModelInfo,
+    skill?: NonNullable<Turn['skill']> & { body: string },
+  ): Turn {
+    const saved = this.store.history(data.chatId);
+    const last = saved?.turns.at(-1);
+    if (
+      !saved ||
+      saved.chat.running ||
+      !last ||
+      last.id !== data.turnId ||
+      last.quota?.offer !== data.offer ||
+      last.status !== 'failed'
+    )
+      throw new ChatError(409, '提额决定已失效，请查看最新对话');
+    const { chat } = saved;
+    const before = last.quota.lines;
+    let lines: QuotaLine[];
+    try {
+      lines = adjustQuota(before, data.change);
+    } catch {
+      throw new ChatError(400, '请核对受限项和增量');
+    }
+    const quota: Quota = {
+      lines,
+      log: [...last.quota.log, { decision: data, actor: 'owner', at: Date.now(), before }],
+    };
+    if (data.change === 'end' || lines.some(blocked)) {
+      if (data.change !== 'end') quota.offer = crypto.randomUUID();
+      last.quota = quota;
+      this.store.save(chat, last);
+      this.emit({ type: 'turn', chat, turn: last });
+      return last;
+    }
+    if ((chat.contextStart ?? 0) >= chat.version) throw new ChatError(409, '已清除原任务上下文');
+    const input: SendInput = {
+      chatId: chat.id,
+      id: crypto.randomUUID(),
+      version: chat.version,
+      projectId: chat.projectId,
+      bindingVersion: last.bindingVersion,
+      modelKey: chat.model.key,
+      permission: last.permission,
+      approvalMode: last.approvalMode,
+      skillId: last.skill?.id,
+      frameReport: last.frameReport?.path,
+      input: '继续上一项任务。先核实已完成的步骤和当前文件，不重放已完成或结果未知的操作。',
+    };
+    return this.start(input, model, skill, { last, quota });
+  }
+
   send(
     input: SendInput,
     model: ModelInfo | undefined,
     skill?: NonNullable<Turn['skill']> & { body: string },
+  ): Turn {
+    return this.start(input, model, skill);
+  }
+  private start(
+    input: SendInput,
+    model: ModelInfo | undefined,
+    skill?: NonNullable<Turn['skill']> & { body: string },
+    continuation?: { last: Turn; quota: Quota },
   ): Turn {
     if (this.closing) throw new ChatError(503, '服务正在关闭');
     const { chatId, id, version, modelKey } = input;
@@ -302,7 +400,10 @@ export class Conversations {
     const project = input.projectId ? this.store.findProject(input.projectId) : undefined;
     if (input.projectId && !project) throw new ChatError(404, '找不到项目');
     if (project) requireProjectBinding(project, input.bindingVersion);
-    const webAccess = this.store.webEnabled() && !project?.sandboxRequired;
+    const webAccess =
+      this.store.webEnabled() &&
+      !project?.sandboxRequired &&
+      (!continuation || !!continuation.last.webAccess);
     if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
@@ -346,6 +447,15 @@ export class Conversations {
     const limit = effectiveLimit(limits, project?.id, chatId);
     const duration = resolveLimit(limits, 'seconds', project?.id, chatId);
     const amount = resolveLimit(limits, 'amount', project?.id, chatId);
+    const resumed = continuation?.quota.lines;
+    if (resumed) {
+      limit.value = resumed.find((q) => q.kind === 'requests')?.limit ?? null;
+      const time = resumed.find((q) => q.kind === 'seconds')?.limit;
+      duration.value = time ? time / 1000 : null;
+      const money = resumed.find((q) => q.kind === 'amount');
+      amount.value =
+        money?.limit && money.currency ? { currency: money.currency, nano: money.limit } : null;
+    }
     if (amount.value && model.billing !== 'local' && model.billing !== 'plan')
       throw new ChatError(409, '当前按量连接没有可验证的费用上界，无法保证消费封顶，未发送请求');
     if (input.maxRequests !== undefined && limit.value !== null && input.maxRequests > limit.value)
@@ -403,12 +513,13 @@ export class Conversations {
       initialApproval: input.initialApproval,
       maxRequests,
       seconds: duration.value ?? undefined,
-      timeSource: duration.source,
-      executedMs: 0,
+      timeSource: continuation?.last.timeSource ?? duration.source,
+      executedMs: continuation?.last.executedMs ?? 0,
       amountLimit: amount.value ?? undefined,
-      amountSource: amount.source,
-      requests: 0,
-      limitSource: input.maxRequests === undefined ? limit.source : 'turn',
+      amountSource: continuation?.last.amountSource ?? amount.source,
+      requests: continuation?.last.requests ?? 0,
+      ...(continuation ? { continuedFrom: continuation.last.id } : {}),
+      limitSource: continuation ? 'turn' : input.maxRequests === undefined ? limit.source : 'turn',
       answer: '',
       status: 'running',
       error: null,
@@ -417,7 +528,11 @@ export class Conversations {
     const job: Job = {
       chat,
       turn,
-      budget: new RequestBudget(maxRequests ?? null, undefined, () => this.canRun(job)),
+      budget: new RequestBudget(
+        maxRequests === undefined ? null : maxRequests - (turn.requests ?? 0),
+        undefined,
+        () => this.canRun(job),
+      ),
     };
     if (webAccess) {
       job.web = new AbortController();
@@ -618,7 +733,12 @@ export class Conversations {
         };
       task = { workspace, budget: job.budget };
     }
-    this.store.save(chat, turn);
+    const prior = saved?.turns.at(-1);
+    if (prior?.quota?.offer) {
+      if (continuation) prior.quota = continuation.quota;
+      else delete prior.quota.offer;
+      this.store.save(chat, turn, undefined, undefined, prior);
+    } else this.store.save(chat, turn);
     this.jobs.set(chatId, job);
     this.emit({ type: 'turn', chat, turn });
     this.resumeClock(job);
@@ -1241,6 +1361,15 @@ export class Conversations {
               ? '连续 120 秒无进展，已停止本轮'
               : null;
       }
+      if (
+        turn.status === 'failed' &&
+        turn.handoff &&
+        (job.stopped === 'duration' ||
+          turn.error === reasons.budget ||
+          turn.error === reasons['compression-budget'] ||
+          job.budget.remaining === 0)
+      )
+        stopQuota(turn, turn.error === reasons['compression-budget']);
       if (turn.compaction?.state === 'started') turn.compaction.state = 'failed';
       chat.running = false;
       chat.updated = Date.now();

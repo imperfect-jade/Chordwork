@@ -36,7 +36,7 @@ export default function UsageStrip({
       {latest && costSummary(latest) && <span>{costSummary(latest)}</span>}
       {latest?.requests !== undefined && (
         <span title="含摘要请求，每次请求可能计费">
-          本轮请求{' '}
+          {latest.continuedFrom ? '任务累计请求 ' : '本轮请求 '}
           <strong>
             {latest.requests} / {latest.maxRequests ?? '不限'}
           </strong>

@@ -41,6 +41,7 @@ import { explain, useChat } from './useChat.js';
 const Debug = lazy(() => import('./Debug.js'));
 const Plugins = lazy(() => import('./Plugins.js'));
 const Services = lazy(() => import('./Services.js'));
+const QuotaPanel = lazy(() => import('./QuotaPanel.js'));
 const Message = lazy(() => import('./Message.js'));
 const ProjectDialog = lazy(() => import('./ProjectDialog.js'));
 const ChangePanel = lazy(() => import('./ChangePanel.js'));
@@ -420,6 +421,19 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     canCheckpoint={index <= latestRestorable}
                   />
                 ))}
+                {c.turns
+                  .slice(-1)
+                  .map(
+                    (t) =>
+                      t.quota && (
+                        <QuotaPanel
+                          key={t.quota.offer ?? t.id}
+                          turn={t}
+                          client={client}
+                          disabled={!c.online || !!c.running || c.legacy !== null}
+                        />
+                      ),
+                  )}
               </Suspense>
             </div>
           </div>

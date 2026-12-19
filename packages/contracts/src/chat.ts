@@ -283,12 +283,63 @@ export const questionReplySchema = z.strictObject({
 });
 export type QuestionReply = z.infer<typeof questionReplySchema>;
 export type Questions = z.infer<typeof questionsSchema>;
+const quotaKind = z.enum(['requests', 'seconds', 'amount']);
+const quotaLine = z.strictObject({
+  kind: quotaKind,
+  limit: count.nullable(),
+  used: count,
+  reserved: count,
+  required: z.int().positive(),
+  currency: z.string().optional(),
+});
+export type QuotaLine = z.infer<typeof quotaLine>;
+export const quotaDecision = z.strictObject({
+  chatId: id,
+  turnId: id,
+  offer: id,
+  change: z.union([
+    z.literal('end'),
+    z.strictObject({ kind: quotaKind, add: z.int().positive().nullable() }),
+  ]),
+});
+export type QuotaDecision = z.infer<typeof quotaDecision>;
+const quotaRecord = z.object({
+  offer: id.optional(),
+  lines: z.array(quotaLine),
+  log: z.array(
+    z.object({
+      decision: quotaDecision,
+      at: count,
+      actor: z.literal('owner'),
+      before: z.array(quotaLine),
+    }),
+  ),
+});
+export function available(q: QuotaLine) {
+  return q.limit === null ? Infinity : Math.max(0, q.limit - q.used - q.reserved);
+}
+export function blocked(q: QuotaLine) {
+  return available(q) < q.required;
+}
+export function adjustQuota(lines: QuotaLine[], change: QuotaDecision['change']) {
+  if (change === 'end') return lines;
+  const line = lines.find((q) => q.kind === change.kind);
+  if (!line || line.limit === null || !blocked(line)) throw new Error('该项无需追加');
+  if (change.kind === 'seconds' && change.add !== null && change.add % 1000 !== 0)
+    throw new Error('请按整秒延长执行时长');
+  const limit = change.add === null ? null : line.limit + change.add;
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit <= line.limit))
+    throw new Error('无效增量');
+  return lines.map((q) => (q === line ? { ...q, limit } : q));
+}
 export const turnSchema = z.object({
   id,
   chatId: id,
   input: z.string(),
   answer: z.string(),
   handoff: z.string().optional(),
+  quota: quotaRecord.optional(),
+  continuedFrom: id.optional(),
   questions: z
     .array(
       z.object({
@@ -339,7 +390,7 @@ export const turnSchema = z.object({
   approvalMode: approvalModeSchema.optional(),
   initialApproval: approvalModeSchema.optional(),
   confirmFull: z.literal(true).optional(),
-  maxRequests: maxRequests.optional(),
+  maxRequests: z.int().positive().optional(),
   tools: z.array(toolRecordSchema).optional(),
   shellNotice: z.string().optional(),
   commands: z.array(commandSchema).optional(),

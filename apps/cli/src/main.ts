@@ -2,11 +2,16 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  adjustQuota,
+  blocked,
   ChatClient,
   effectiveLimit,
   getHealth,
   limitKey,
   localAddress,
+  quotaDelta,
+  quotaSummary,
+  quotaWarning,
   resolveLimit,
   SERVER_PORT_FILE,
 } from '@chordwork/client';
@@ -18,6 +23,8 @@ import { clean, exchange, interactive, printHistory, printIndex } from './termin
 
 const usage = `Chordwork
 
+  quota <对话 ID> requests|seconds|amount <增量|unlimited> [确认编号]
+  quota <对话 ID> end [确认编号]
   reply-wait [分钟]
   duration global|project|chat [项目或会话 ID] [秒数|unlimited|inherit]
   spending global|project|chat [项目或会话 ID] [USD=金额|unlimited|inherit]
@@ -72,6 +79,9 @@ async function main() {
     return;
   }
   const valid =
+    (command === 'quota' &&
+      !!id &&
+      (input === 'end' ? rest.length <= 1 : rest.length === 1 || rest.length === 2)) ||
     command === 'limits' ||
     (command === 'reply-wait' && args.length <= 2) ||
     command === 'duration' ||
@@ -117,6 +127,65 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'quota' && id) {
+    const turn = (await client.history(id)).turns.at(-1);
+    if (!turn?.quota?.offer) throw new Error('没有待处理的提额请求');
+    const { offer, lines } = turn.quota;
+    const line = lines.find((q) => q.kind === input);
+    const change =
+      input === 'end'
+        ? 'end'
+        : line
+          ? { kind: line.kind, add: quotaDelta(line, rest[0] ?? '') }
+          : undefined;
+    if (!change) throw new Error(usage);
+    const after = adjustQuota(lines, change);
+    const confirmation = input === 'end' ? rest[0] : rest[1];
+    if (!confirmation) {
+      const notice =
+        change === 'end'
+          ? '结束任务，保留部分结果'
+          : change.add === null
+            ? quotaWarning
+            : '仅调整当前任务';
+      const result = {
+        offer,
+        before: lines.map(quotaSummary),
+        after: after.map(quotaSummary),
+        notice,
+        resume: change !== 'end' && !after.some(blocked),
+      };
+      console.log(
+        json
+          ? JSON.stringify(result)
+          : [
+              ...result.before,
+              notice,
+              '调整后',
+              ...result.after,
+              result.resume ? '将接续执行' : '不会派发',
+              `确认请在原命令末尾追加 ${offer}`,
+            ].join('\n'),
+      );
+      return;
+    }
+    const result = await client.decideQuota({
+      chatId: id,
+      turnId: turn.id,
+      offer: confirmation,
+      change,
+    });
+    console.log(
+      json
+        ? JSON.stringify(result)
+        : result.continuedFrom === turn.id
+          ? '已接续执行'
+          : result.quota?.offer
+            ? '仍有受限项，请重新查看额度'
+            : '任务已结束',
+    );
+    return;
+  }
   if (command === 'reply-wait') {
     const row = (await client.index()).limits?.global;
     if (id !== undefined) {

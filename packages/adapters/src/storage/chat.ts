@@ -358,8 +358,9 @@ export class ChatStore implements ConversationStore, ProjectStore {
     );
   }
 
-  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext) {
+  save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext, prior?: Turn) {
     this.transaction(() => {
+      if (prior) this.updateTurn(prior);
       if (edits?.length) this.countLines(turn, edits);
       this.db
         .prepare(

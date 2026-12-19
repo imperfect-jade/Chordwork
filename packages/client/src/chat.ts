@@ -427,6 +427,9 @@ export class ChatClient {
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
   }
+  async decideQuota(data: import('@chordwork/contracts').QuotaDecision) {
+    return turnSchema.parse(await (await this.request('quota/decision', data)).json());
+  }
   async setLimit(action: import('@chordwork/contracts').LimitAction) {
     await this.request('limits', action);
   }

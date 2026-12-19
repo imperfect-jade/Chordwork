@@ -228,6 +228,81 @@ test('a service restart preserves a stopped recovery and flags its outstanding f
   assert.match(error, /核对/);
 });
 
+test('T369 simultaneous limits stay stopped across partial approval and reject stale offers', async (t) => {
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const input = message();
+  const chat = { id: input.chatId, version: 1, title: 'test', model, updated: 1, running: false };
+  const turn = {
+    ...input,
+    answer: '',
+    created: 1,
+    omitted: 0,
+    usage: null,
+    status: 'failed',
+    error: '额度不足',
+    handoff: '待验证',
+    requests: 20,
+    maxRequests: 20,
+    executedMs: 5000,
+    seconds: 5,
+    quota: {
+      offer: crypto.randomUUID(),
+      log: [],
+      lines: [
+        { kind: 'requests', limit: 20, used: 20, reserved: 0, required: 1 },
+        { kind: 'seconds', limit: 5000, used: 5000, reserved: 0, required: 1 },
+        {
+          kind: 'amount',
+          currency: 'USD',
+          limit: 2000000000,
+          used: 1900000000,
+          reserved: 100000000,
+          required: 1,
+        },
+      ],
+    },
+  };
+  store.save(chat, turn);
+  let calls = 0;
+  const engine = new Conversations(
+    store,
+    async () => {
+      calls++;
+      return {
+        async run() {
+          return { status: 'completed', text: 'done' };
+        },
+        async close() {},
+        async cancel() {},
+      };
+    },
+    () => {},
+  );
+  const data = {
+    chatId: chat.id,
+    turnId: turn.id,
+    offer: turn.quota.offer,
+    change: { kind: 'amount', add: 1000000000 },
+  };
+  const first = engine.decideQuota(data, model);
+  assert.equal(first.quota.lines[2].limit, 3000000000);
+  assert.equal(first.quota.lines[2].reserved, 100000000);
+  assert.throws(() => engine.decideQuota(data, model), /失效/);
+  const second = engine.decideQuota(
+    { ...data, offer: first.quota.offer, change: { kind: 'seconds', add: null } },
+    model,
+  );
+  assert.equal(calls, 0);
+  const last = { ...data, offer: second.quota.offer, change: { kind: 'requests', add: 5 } };
+  assert.throws(() => engine.decideQuota(last, model), /上界/);
+  assert.equal(calls, 0);
+  const ended = engine.decideQuota({ ...last, change: 'end' });
+  assert.equal(ended.quota.log.length, 3);
+  assert.equal(ended.quota.offer, undefined);
+  await engine.close();
+});
+
 test('T359/T365 execution time excludes user wait and prevents later dispatch', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   const store = new ChatStore(':memory:');
@@ -283,6 +358,18 @@ test('T359/T365 execution time excludes user wait and prevents later dispatch', 
   assert.equal(turn.executedMs, 10000);
   assert.equal(turn.requests, 0);
   assert.match(turn.error, /执行时长/);
+  const decision = {
+    chatId: turn.chatId,
+    turnId: turn.id,
+    offer: turn.quota.offer,
+    change: { kind: 'seconds', add: 15000 },
+  };
+  t.mock.timers.tick(600000);
+  const next = engine.decideQuota(decision, model);
+  assert.equal(next.executedMs, 10000);
+  assert.equal(next.seconds, 25);
+  assert.equal(next.requests, 0);
+  assert.throws(() => engine.decideQuota(decision, model), /失效/);
   await engine.close();
 });
 

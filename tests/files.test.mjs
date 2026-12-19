@@ -1971,12 +1971,14 @@ test('an exhausted budget preserves completed writes and their undo records', as
   const { web, cli, id } = await setup(t);
   const { path } = await web.saveFile(id, 'note.md', 'old', null);
   const mock = await modelServer((_, n) =>
-    n === 1
-      ? { tool: 'read', args: { path } }
-      : {
-          tool: 'edit',
-          args: { path, edits: [{ oldText: 'old', newText: 'new' }] },
-        },
+    n === 4
+      ? { parts: ['核对已修改的文件'] }
+      : n === 1
+        ? { tool: 'read', args: { path } }
+        : {
+            tool: 'edit',
+            args: { path, edits: [{ oldText: 'old', newText: 'new' }] },
+          },
   );
   t.after(() => mock.close());
   const { baseUrl, model, apiKey } = mock.config;
@@ -1997,6 +1999,19 @@ test('an exhausted budget preserves completed writes and their undo records', as
   assert.equal(turn.status, 'failed');
   assert.equal(mock.requests.length, 3);
   assert.equal((await cli.history(turn.chatId)).turns[0].changes.length, 1);
+  const resumed = await cli.decideQuota({
+    chatId: turn.chatId,
+    turnId: turn.id,
+    offer: turn.quota.offer,
+    change: { kind: 'requests', add: 1 },
+  });
+  for await (const event of web.events(AbortSignal.timeout(5000))) {
+    if (event.type === 'ready' && !(await web.history(turn.chatId)).chat.running) break;
+    if (event.type === 'turn' && event.turn.id === resumed.id && !event.chat.running) break;
+  }
+  assert.equal(mock.requests.length, 4);
+  assert.match(JSON.stringify(mock.requests[3].body.messages), /note.md/);
+  assert.equal((await cli.history(turn.chatId)).turns[1].changes?.length ?? 0, 0);
   assert.equal((await cli.readFile(id, path)).text, 'new');
   await cli.undoFile(turn.id, path, turn.changes[0].applied.version);
   assert.equal((await cli.readFile(id, path)).text, 'old');
@@ -3374,6 +3389,87 @@ test('T328 accepted answer survives budget exhaustion and reaches the next model
   });
   assert.equal(restricted.status, 'completed');
   assert.ok(!JSON.stringify(requests[3].body.messages).includes(marker));
+});
+
+test('T341/T367 owner grants exactly once across clients and keeps fresh tasks on original limits', async (t) => {
+  const { web, cli, guest, command, input, requests } = await directoryTurn(t, (_, i) =>
+    i <= 20 ? { tool: 'ls', args: { path: 'src' } } : { parts: ['done'] },
+  );
+  await web.setLimit({ scope: 'global', revision: 0, requests: 20 });
+  const first = await runTurn(web, { ...input, maxRequests: undefined });
+  const { chatId } = input;
+  const decision = {
+    chatId,
+    turnId: first.id,
+    offer: first.quota.offer,
+    change: { kind: 'requests', add: 5 },
+  };
+  const preview = await command(['quota', chatId, 'requests', '5']);
+  assert.match(preview.after[0], /25次.*20次.*5次/);
+  assert.equal(requests.length, 20);
+  await assert.rejects(guest.decideQuota(decision), { status: 401 });
+  await assert.rejects(web.decideQuota({ ...decision, change: { kind: 'requests', add: -1 } }), {
+    status: 400,
+  });
+  const race = await Promise.allSettled([cli.decideQuota(decision), web.decideQuota(decision)]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(race.find((r) => r.status === 'rejected').reason.status, 409);
+  for await (const event of cli.events(AbortSignal.timeout(5000))) {
+    if (event.type === 'ready' && !(await web.history(chatId)).chat.running) break;
+    if (event.type === 'turn' && event.chat.id === chatId && !event.chat.running) break;
+  }
+  const history = await web.history(chatId);
+  assert.equal(history.turns.length, 2);
+  const [old, next] = history.turns;
+  assert.equal(old.quota.offer, undefined);
+  assert.equal(old.quota.log.length, 1);
+  assert.equal(next.continuedFrom, first.id);
+  assert.equal(next.status, 'completed');
+  assert.equal(next.maxRequests, 25);
+  assert.equal(next.requests, 21);
+  assert.equal(requests.length, 21);
+  const fresh = await runTurn(cli, {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 2,
+    maxRequests: undefined,
+  });
+  assert.equal(fresh.maxRequests, 20);
+  assert.equal(fresh.requests, 1);
+});
+
+test('T340/T341 revoke, end and replay cannot dispatch; CLI unlimited applies only once', async (t) => {
+  const { web, cli, command, input, requests } = await directoryTurn(t, (_, i) =>
+    i <= 2 ? { tool: 'ls', args: { path: 'src' } } : { parts: ['done'] },
+  );
+  const { chatId } = input;
+  const first = await runTurn(web, { ...input, maxRequests: 1 });
+  const decision = {
+    chatId,
+    turnId: first.id,
+    offer: first.quota.offer,
+    change: { kind: 'requests', add: null },
+  };
+  await web.setPermission({ projectId: input.projectId, mode: 'none' });
+  await assert.rejects(cli.decideQuota(decision), { status: 409 });
+  await cli.decideQuota({ ...decision, change: 'end' });
+  await assert.rejects(web.decideQuota(decision), { status: 409 });
+  assert.equal(requests.length, 1);
+  await web.setPermission({ projectId: input.projectId, mode: 'read-only' });
+  const second = await runTurn(web, {
+    ...input,
+    id: crypto.randomUUID(),
+    version: 1,
+    maxRequests: 1,
+  });
+  const args = ['quota', chatId, 'requests', 'unlimited'];
+  const preview = await command(args);
+  assert.equal(preview.offer, second.quota.offer);
+  assert.match(preview.notice, /费用/);
+  const granted = await command([...args, preview.offer]);
+  assert.equal(granted.maxRequests, undefined);
+  assert.equal(granted.continuedFrom, second.id);
+  await assert.rejects(cli.decideQuota(decision), { status: 409 });
 });
 
 test('T326/T338 CLI and Web inherit per-turn limits independently of file permissions', async (t) => {

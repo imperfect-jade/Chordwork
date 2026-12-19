@@ -49,6 +49,7 @@ import {
   permissionChangeSchema,
   profileRef,
   questionReplySchema,
+  quotaDecision,
   rebindApplySchema,
   rebindPreviewRequestSchema,
   recoveryApplyRequestSchema,
@@ -523,6 +524,38 @@ export class ChatApi {
               : await this.services.check(parse(checkServiceSchema, data));
         this.broadcast({ type: 'models' });
         return reply(res, result);
+      }
+      if (path === '/v1/quota/decision') {
+        const decision = parse(quotaDecision, data);
+        const history = this.store.history(decision.chatId);
+        const last = history?.turns.at(-1);
+        if (
+          !history ||
+          !last ||
+          last.id !== decision.turnId ||
+          last.quota?.offer !== decision.offer
+        )
+          throw new ChatError(409, '提额请求已失效');
+        const projectId = history.chat.projectId;
+        const skill =
+          decision.change !== 'end' && last.skill
+            ? await resolvePiSkill(
+                last.skill.id,
+                projectId && last.permission && last.permission !== 'none'
+                  ? { id: projectId, files: this.files(projectId, last) }
+                  : undefined,
+              )
+            : undefined;
+        return reply(
+          res,
+          this.engine.decideQuota(
+            decision,
+            decision.change === 'end'
+              ? undefined
+              : this.services.resolve(history.chat.model.key)?.info,
+            skill,
+          ),
+        );
       }
       if (path === '/v1/messages') {
         const input = parse(sendSchema, data);

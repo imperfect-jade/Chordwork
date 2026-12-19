@@ -1,13 +1,19 @@
 export type { QuestionReply, Questions } from '@chordwork/contracts';
 export {
+  adjustQuota,
+  available,
+  blocked,
   effectiveLimit,
   type LimitAction,
   type LimitBook,
   limitKey,
+  type QuotaDecision,
+  type QuotaLine,
   resolveLimit,
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './questions.js';
+export * from './quota.js';
 
 import {
   type CommandRecord,

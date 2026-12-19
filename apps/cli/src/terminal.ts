@@ -21,6 +21,7 @@ import {
   pendingQuestion,
   type QuestionCard,
   type QuestionReply,
+  quotaSummary,
   runsOnHost,
   shellLabel,
 } from '@chordwork/client';
@@ -50,7 +51,15 @@ function contextStatus(turn: Turn) {
     lines.push(`执行 ${Math.floor(turn.executedMs / 1000)} / ${turn.seconds ?? '不限'} 秒`);
   if (costSummary(turn)) lines.push(costSummary(turn));
   if (turn.requests !== undefined)
-    lines.push(`本轮请求 ${turn.requests} / ${turn.maxRequests ?? '不限'}`);
+    lines.push(
+      `${turn.continuedFrom ? '任务累计请求' : '本轮请求'} ${turn.requests} / ${turn.maxRequests ?? '不限'}`,
+    );
+  if (turn.quota?.offer)
+    lines.push(
+      ...turn.quota.lines.map(quotaSummary),
+      `使用 quota ${turn.chatId} requests|seconds|amount <增量|unlimited> 预览，或使用 quota ${turn.chatId} end 结束任务`,
+    );
+  if (turn.quota?.log.at(-1)?.decision.change === 'end') lines.push('已结束任务');
   if (turn.omitted) lines.push(`本轮有 ${turn.omitted} 轮历史未纳入模型上下文`);
   if (turn.compaction && turn.compaction.state !== 'started') {
     const state = turn.compaction.state === 'completed' ? '已压缩上下文' : '上下文压缩未完成';
