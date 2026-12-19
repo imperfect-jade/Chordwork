@@ -66,6 +66,9 @@ export class Projects {
     };
   }
 
+  get(id: string) {
+    return this.view(this.requireProject(id));
+  }
   list() {
     return this.store.projects().map((p) => this.view(p));
   }

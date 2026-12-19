@@ -46,6 +46,7 @@ const usage = `Chordwork
   services enable|disable|discover <服务 ID> | services remove <服务 ID> --yes
   services test|test-tools <服务 ID> <模型 ID> --live   可能计费
   history <对话 ID> | cancel <对话 ID>
+  recent <对话 ID> [details] | intervene <对话 ID> <回合 ID>
   guide <对话 ID> <回合 ID> "指导内容"
   loop <对话 ID> <回合 ID> <提示 ID> normal|intervene
   takeover <对话 ID> <回合 ID> <命令 ID>
@@ -91,6 +92,8 @@ async function main() {
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
+    (command === 'recent' && (args.length === 2 || (args.length === 3 && input === 'details'))) ||
+    (command === 'intervene' && args.length === 3) ||
     (command === 'guide' && args.length === 4) ||
     (command === 'loop' && args.length === 5 && ['normal', 'intervene'].includes(rest[1] ?? '')) ||
     (command === 'takeover' && args.length === 4) ||
@@ -133,6 +136,24 @@ async function main() {
   // A port recorded before a crash may now belong to another program.
   await getHealth(origin);
   const client = new ChatClient(origin, token);
+  if (command === 'recent' && id) {
+    const turn = (await client.history(id)).turns.at(-1);
+    if (!turn) throw new Error('没有近期工作');
+    const work = await client.recent(id, turn.id, input === 'details');
+    console.log(
+      json
+        ? JSON.stringify(work)
+        : clean([turn.id, work.summary, work.details].filter(Boolean).join('\n')),
+    );
+    return;
+  }
+  if (command === 'intervene' && id && input) {
+    await client.intervene(id, input);
+    console.log(
+      json ? JSON.stringify({ id: input }) : '已请求暂停，请查看近期工作后用 guide 接续。',
+    );
+    return;
+  }
   if (command === 'guide' && id && input && rest[0]) {
     const turn = await client.guide({ chatId: id, turnId: input, input: rest[0] });
     console.log(json ? JSON.stringify(turn) : `已按指导接续，回合 ${turn.id}`);

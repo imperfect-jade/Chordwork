@@ -44,6 +44,7 @@ import {
   type RebindTarget,
   type RecoveryTarget,
   rebindPreviewSchema,
+  recentSchema,
   recoveryPreviewSchema,
   reportSchema,
   resourceListSchema,
@@ -426,6 +427,12 @@ export class ChatClient {
   }
   async cancel(chatId: string, id: string) {
     return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
+  }
+  async recent(chatId: string, id: string, details = false) {
+    return recentSchema.parse(await (await this.request('recent', { chatId, id, details })).json());
+  }
+  async intervene(chatId: string, id: string) {
+    await this.request('intervene', { chatId, id });
   }
   async guide(data: import('@chordwork/contracts').LoopGuidance) {
     return turnSchema.parse(await (await this.request('loops/guide', data)).json());

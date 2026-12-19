@@ -32,6 +32,7 @@ import type { ProjectAction } from './ProjectDialog.js';
 import ProjectSettings from './ProjectSettings.js';
 import { folderState, ProjectTree } from './ProjectTree.js';
 import { QuestionsPanel } from './Questions.js';
+import { RecentWork } from './RecentWork.js';
 import RightPanel from './RightPanel.js';
 import { SkillPicker } from './SkillPicker.js';
 
@@ -504,6 +505,21 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               card={c.question}
               disabled={!inputReady}
               submit={(answers) => void c.reply({ answers })}
+            />
+          )}
+          {c.online && latestTurn && latestTurn.status !== 'completed' && (
+            <RecentWork
+              key={[
+                latestTurn.id,
+                latestTurn.status,
+                latestTurn.loop?.state,
+                c.permission,
+                project?.status,
+                project?.bindingVersion,
+              ].join('/')}
+              client={client}
+              turn={latestTurn}
+              intervene={() => void c.intervene(latestTurn)}
             />
           )}
           {latestTurn?.status === 'paused' &&

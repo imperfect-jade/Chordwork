@@ -991,6 +991,22 @@ export class Conversations {
     else delete job.notice;
     this.publish(job);
   }
+  intervene(chatId: string, id: string) {
+    const job = this.jobs.get(chatId);
+    if (!job || job.turn.id !== id || job.turn.status !== 'running' || !this.canRun(job))
+      throw new ChatError(409, '回合已更新，请查看最新对话');
+    job.turn.loop = {
+      id: crypto.randomUUID(),
+      state: 'intervene',
+      period: 0,
+      tools: [],
+      checks: 0,
+      at: Date.now(),
+      reason: '用户主动介入，已暂停。请说明如何调整。',
+    };
+    this.stop(job, 'loop');
+    this.publish(job);
+  }
   decideLoop(data: import('@chordwork/contracts').LoopDecision) {
     const job = this.jobs.get(data.chatId);
     const loop = job?.turn.loop;
@@ -1302,6 +1318,7 @@ export class Conversations {
     };
     job.commandActive = true;
     job.turn.commands ??= [];
+    entry.at = Date.now();
     job.turn.commands.push(entry);
     try {
       const approved = await this.authorize(job, entry, prepared, options.signal);
@@ -1350,6 +1367,7 @@ export class Conversations {
       throw error;
     } finally {
       if (entry.state === 'waiting' || entry.state === 'reviewing') entry.state = 'cancelled';
+      entry.at = Date.now();
       delete job.commandActive;
       this.watch(job);
       this.publish(job);
@@ -1465,6 +1483,7 @@ export class Conversations {
           } else if (event.type === 'tool' && event.state !== 'started') {
             turn.tools ??= [];
             turn.tools.push({
+              at: Date.now(),
               action: event.action,
               state: event.state,
               file: event.file,

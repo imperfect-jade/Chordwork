@@ -430,6 +430,13 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setNotice(explain(error));
     }
   }
+  async function intervene(turn: Turn) {
+    try {
+      await client.intervene(turn.chatId, turn.id);
+    } catch (error) {
+      setNotice(explain(error));
+    }
+  }
   async function guide(turn: Turn) {
     if (!draft.trim() || sending || running || legacy !== null) return;
     setSending(true);
@@ -513,6 +520,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     sending,
     send,
     cancel,
+    intervene,
     guide,
     decideLoop,
     takeOverReview,

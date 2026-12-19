@@ -35,5 +35,6 @@ export * from './error.js';
 export * from './loops.js';
 export * from './memory.js';
 export * from './projects.js';
+export * from './recent.js';
 export * from './runtime.js';
 export * from './workspace.js';

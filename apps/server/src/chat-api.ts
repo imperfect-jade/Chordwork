@@ -54,6 +54,7 @@ import {
   quotaDecision,
   rebindApplySchema,
   rebindPreviewRequestSchema,
+  recentQuery,
   recoveryApplyRequestSchema,
   recoveryPreviewRequestSchema,
   resourceQuerySchema,
@@ -66,7 +67,13 @@ import {
   transferSchema,
   webSettingSchema,
 } from '@chordwork/contracts';
-import { ChatError, Conversations, Projects, requireProjectBinding } from '@chordwork/core';
+import {
+  ChatError,
+  Conversations,
+  Projects,
+  recentWork,
+  requireProjectBinding,
+} from '@chordwork/core';
 import { openDirectSession } from './direct.js';
 import { captureStatus, FileRecoveryService } from './file-recovery.js';
 import { type FolderPicker, folderPicker } from './folder-picker.js';
@@ -529,6 +536,35 @@ export class ChatApi {
               : await this.services.check(parse(checkServiceSchema, data));
         this.broadcast({ type: 'models' });
         return reply(res, result);
+      }
+      if (path === '/v1/recent') {
+        const { chatId, id, details } = parse(recentQuery, data);
+        const history = this.store.history(chatId);
+        if (!history || history.turns.at(-1)?.id !== id)
+          throw new ChatError(409, '回合已更新，请查看最新对话');
+        const project = history.chat.projectId
+          ? this.projects.get(history.chat.projectId)
+          : undefined;
+        return reply(
+          res,
+          recentWork(
+            history,
+            project,
+            details
+              ? (turnId, file, deleted) => {
+                  const edit = this.store.edit(turnId, file);
+                  return edit
+                    ? recordedPatch(file, edit.before, deleted ? null : edit.after)
+                    : undefined;
+                }
+              : undefined,
+          ),
+        );
+      }
+      if (path === '/v1/intervene') {
+        const { chatId, id } = parse(cancelSchema, data);
+        this.engine.intervene(chatId, id);
+        return reply(res, {});
       }
       if (path === '/v1/loops/decision') {
         this.engine.decideLoop(parse(loopDecision, data));

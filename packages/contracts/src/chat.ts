@@ -144,7 +144,14 @@ export const commandDecisionSchema = z.strictObject({
   allow: z.boolean(),
 });
 export const reviewTakeoverSchema = commandDecisionSchema.omit({ allow: true });
+export const recentQuery = z.strictObject({ chatId: id, id, details: z.boolean() });
+export const recentSchema = z.object({
+  summary: z.string(),
+  hasEvidence: z.boolean(),
+  details: z.string().optional(),
+});
 const commandSchema = z.object({
+  at: count.optional(),
   id,
   baseline: z.array(z.object({ path: z.string(), version: fileVersion })).optional(),
   taskRevision: count.optional(),

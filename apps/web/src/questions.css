@@ -243,3 +243,31 @@
   background: #faf9ff;
   overflow-wrap: anywhere;
 }
+
+.recentWork {
+  font-size: 13px;
+  margin-bottom: 6px;
+  button[type="button"] {
+    padding: 5px 10px;
+    color: var(--accent);
+    border-radius: 8px;
+  }
+  button:hover {
+    background: #f3f2fc;
+  }
+}
+.recentBody {
+  max-height: min(26vh, 290px);
+  overflow: auto;
+  padding: 10px 14px;
+  line-height: 1.65;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fafaff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pre {
+    white-space: pre-wrap;
+    font-size: 12px;
+  }
+}

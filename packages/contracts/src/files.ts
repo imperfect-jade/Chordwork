@@ -81,6 +81,7 @@ export type RecoveryTarget = z.infer<typeof recoveryPreviewRequestSchema>;
 export type RecoveryPreview = z.infer<typeof recoveryPreviewSchema>;
 export type FileRecovery = z.infer<typeof fileRecoverySchema>;
 export const toolRecordSchema = z.object({
+  at: z.int().nonnegative().optional(),
   search: z
     .object({ tool: z.enum(['find', 'grep']), filtered: z.boolean(), truncated: z.boolean() })
     .optional(),

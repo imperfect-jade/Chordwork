@@ -2353,6 +2353,53 @@ for (const choice of ['normal', 'intervene', 'silent', 'cancel'])
       await assert.rejects(cli.guide(data), { status: 409 });
     }
   });
+test('T350–354 active intervention without a loop preserves evidence and checks access before expansion', async (t) => {
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const { web, cli, input, requests, command } = await directoryTurn(
+    t,
+    async (_, n) => {
+      if (n === 1)
+        return { tool: 'write', args: { path: 'evidence.txt', content: 'private-marker' } };
+      if (n === 2) await gate.promise;
+      return { parts: ['done'] };
+    },
+    true,
+  );
+  let paused;
+  let requested = false;
+  for await (const event of web.events(AbortSignal.timeout(12000))) {
+    if (event.type === 'ready') await web.send(input);
+    if (event.type !== 'turn' || event.turn.id !== input.id) continue;
+    if (event.turn.status !== 'running') {
+      paused = event.turn;
+      break;
+    }
+    if (event.turn.tools?.at(-1)?.state === 'denied') assert.fail('workspace write denied');
+    if (event.turn.changes?.length && !requested) {
+      requested = true;
+      await assert.rejects(cli.intervene(input.chatId, crypto.randomUUID()), { status: 409 });
+      await command(['intervene', input.chatId, input.id]);
+      gate.resolve();
+    }
+  }
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.loop.state, 'intervene');
+  await assert.rejects(cli.intervene(input.chatId, input.id), { status: 409 });
+  const before = requests.length;
+  const view = await web.recent(input.chatId, input.id);
+  assert.match(view.summary, /evidence.txt/);
+  assert.equal(view.details, undefined);
+  const details = await cli.recent(input.chatId, input.id, true);
+  assert.equal(view.summary, details.summary);
+  assert.match(details.details, /\+private-marker/);
+  assert.deepEqual(await command(['recent', input.chatId, 'details']), details);
+  await cli.setPermission({ chatId: input.chatId, mode: 'none' });
+  const hidden = await web.recent(input.chatId, input.id, true);
+  assert.equal(hidden.hasEvidence, false);
+  assert.doesNotMatch(JSON.stringify(hidden), /evidence.txt|private-marker/);
+  assert.equal(requests.length, before);
+});
 test('T346 explicit conflicting task clauses stop without another model request', async (t) => {
   const acceptance = ['只导出 PNG', '只导出 JPEG'];
   const { web, input, requests } = await directoryTurn(t, (_, n) =>
@@ -3325,7 +3372,7 @@ test('T229 Windows CLI, client and Pi share local Git history without leaking ol
   );
 });
 
-test('root rules follow authorized turns, edits and removal without replaying read tools', async (t) => {
+test('T353 root rules follow authorized turns, edits and removal without replaying read tools', async (t) => {
   const { root, web, cli, input, run, requests } = await directoryTurn(t, () => ({
     parts: ['ok'],
   }));
@@ -3346,6 +3393,7 @@ test('root rules follow authorized turns, edits and removal without replaying re
   assert.equal(requests.length, 4);
   for (const [i, r] of requests.entries()) {
     const body = JSON.stringify(r.body);
+    assert.match(body, /Merge repeated failures/);
     assert.doesNotMatch(body, /outside-project-rules|unrelated-subtree-rules/);
     assert.equal(body.split(first).length - 1, i < 2 ? 1 : 0);
     assert.equal(body.split(second).length - 1, i === 2 ? 1 : 0);

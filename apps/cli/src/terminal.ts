@@ -394,6 +394,23 @@ export async function exchange(
       if (event.type !== 'turn' || event.turn.id !== message.id) continue;
       const { turn } = event;
       const currentLoop = loopStatus(turn);
+      if (
+        !json &&
+        ((turn.status === 'running' && currentLoop && currentLoop !== lastLoop) ||
+          ['paused', 'failed', 'interrupted'].includes(turn.status))
+      ) {
+        const work = await client.recent(turn.chatId, turn.id).catch(() => undefined);
+        if (!work) console.error('近期工作获取失败，可用 /recent 重新核对。');
+        if (work)
+          console.error(
+            clean(
+              work.summary +
+                (work.hasEvidence
+                  ? `\n核对证据：npm run cli -- recent ${turn.chatId} details`
+                  : ''),
+            ),
+          );
+      }
       if (turn.status === 'running' && currentLoop && currentLoop !== lastLoop)
         console.error(clean(currentLoop));
       lastLoop = currentLoop;
@@ -558,6 +575,7 @@ export async function interactive(client: ChatClient, initial: string) {
       '常规命令直接运行，可写沙箱中的风险命令需审查或本人确认。提权仅对当次宿主命令生效。',
     );
     console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
+    console.log('/recent [details]  /intervene 回合ID  /guide 回合ID 指导内容');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
     console.log('文件恢复  /undo-turn 回合ID  /restore 回合ID  · 预览后可追加 --confirm 确认码');
@@ -703,6 +721,19 @@ export async function interactive(client: ChatClient, initial: string) {
           workflow = '';
           id = 'new';
           console.log(clean(`新对话 · ${model.name}`));
+        } else if (line === '/recent' || line === '/recent details') {
+          const turn = (await client.history(id)).turns.at(-1);
+          if (!turn) throw new Error('没有近期工作');
+          const work = await client.recent(id, turn.id, line === '/recent details');
+          console.log(clean([turn.id, work.summary, work.details].filter(Boolean).join('\n')));
+        } else if (line.startsWith('/intervene ')) {
+          await client.intervene(id, line.slice(11).trim());
+          console.log('已请求暂停，请查看 /recent');
+        } else if (line.startsWith('/guide ')) {
+          const [, turnId, ...words] = line.split(/\s+/);
+          if (!turnId || !words.length) throw new Error('请提供回合 ID 和指导内容');
+          const next = await client.guide({ chatId: id, turnId, input: words.join(' ') });
+          console.log(`已按指导接续，回合 ${next.id}`);
         } else if (line.startsWith('/open ') || line === '/history') {
           await openChat(line === '/history' ? id : line.slice(6).trim());
         } else if (/^\/(projects?|move|workflow|open|model)(\s|$)/u.test(line)) {
