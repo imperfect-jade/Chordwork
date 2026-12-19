@@ -109,6 +109,7 @@ Windows 前台命令可在 MXC 中使用服务端的 Node.js、配套 npm 和 Gi
 | [工程结构](docs/05-工程结构.md) | 目录职责、包依赖与新功能的归属 |
 | [产品设计](docs/02-产品设计.md) | 使用场景、已确认的决策与首版目标 |
 | [开发规格与模块索引](docs/03-开发规格.md) | 架构、共享对象、模块边界与里程碑 |
+| [后台任务管理开发计划](docs/29-后台任务管理开发计划.md) | 单 Agent 后台命令的阶段安排、验收场景与实现进度 |
 | [运行时与接入](docs/modules/runtime.md) | Pi SDK、模型 API、本机 Harness 和客户端协议 |
 | [验收用例](docs/modules/acceptance.md) | 分阶段验证的预期行为 |
 | [浏览器界面](docs/modules/gui.md) | 交互原则、原型范围与限制 |
