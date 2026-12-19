@@ -1,8 +1,8 @@
 # Shell 命令执行与终端管理调研
 
-单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。Windows 前台 PowerShell 已接入 Pi 与 MXC。后台任务、Linux Bash、进程输入和跨端提问仍在规划中。
+单 Agent 阶段已确认首版支持前台命令和后台任务。已核对公开文档、源码和仓库锁定的 Pi 1.10.0，在 Windows 做了独立工具实验。Windows 前台命令和会话提问已接入。后台进程管理见[第 9 节讨论稿](#9-后台任务管理讨论稿)，尚未实现。
 
-2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。Git for Windows 2.49.0 的 Bash 无法启动。2.98.0-rc2 便携版及安装版在调整工具路径与临时目录后均可执行前台任务。当前产品仍使用 PowerShell，后续按[Git Bash 优先重构指南](20-Git-Bash优先重构指南.md)实施。
+2026-12-16 补充了 [Git Bash 与 MXC 兼容性实测](19-Git-Bash与MXC兼容性实测.md)。Git for Windows 2.49.0 的 Bash 无法启动。2.98.0-rc2 便携版及安装版在调整工具路径与临时目录后均可执行前台任务。现已接入 [Git Bash 优先](20-Git-Bash优先重构指南.md)，保留 PowerShell 选项。
 
 [运行时](modules/runtime.md) · [权限与审批](modules/policy.md) · [沙箱选型](06-沙箱实现调研.md) · [文件恢复现状](modules/files.md#按轮恢复与历史检查点)
 
@@ -114,4 +114,35 @@ Remove-Item Env:CHORDWORK_TEST_MXC, Env:PI_OFFLINE
 
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 提供实验性的 `tool/requestUserInput`，支持简短问题、选项和自填。向运行中的命令输入则另有 `command/exec/write`。不应仅根据一段日志或问号生成可执行操作。
 
-仓库锁定的 [Pi 1.10.0 扩展接口](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/extensions.md) 提供 `ctx.ui.select`、`ctx.ui.input` 和等待用户交互的事件。随包示例 `examples/extensions/question.ts` 使用 `ctx.ui.custom`，只在 TUI 下提供该界面。建议先验证通过 SDK 的 `session.bindExtensions` 绑定宿主 UI，复用提问工具模式。问题状态由 Chordwork 服务端管理，Web 与 TUI 分别展示。当前尚未验证端到端接续。
+仓库锁定的 [Pi 1.10.0 扩展接口](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/extensions.md) 提供 `ctx.ui.select`、`ctx.ui.input` 和等待用户交互的事件。随包示例 `examples/extensions/question.ts` 使用 `ctx.ui.custom`，只在 TUI 下提供该界面。单 Agent 已接入[问题卡片](modules/sessions.md#用户问题卡片)，由服务端管理待办。回答问题不会向进程写入字符。
+
+## 9. 后台任务管理讨论稿
+
+**已确认的范围。** 先解决单 Agent 启动开发服务器、继续运行测试、跨端查看输出和停止同一进程的问题。后台 Agent 的独立推理、定时任务与完整交互式终端另行讨论。以下建议尚未确认，未改变现有运行行为。
+
+### 先确定后台进程何时结束
+
+同一条 `npm run dev` 在不同任务中可能有不同用途。建议按用户目标确定保留时间，不能只凭命令名称判断。
+
+| 用户目标 | 建议行为 | 用户应看到什么 |
+| --- | --- | --- |
+| 启动服务跑一轮测试 | 等就绪检查通过后运行测试。测试通过、失败或任务取消时清理本次临时启动的服务 | 测试结果、服务是否已退出、未确认事项 |
+| 启动预览，稍后由用户验收 | 正常回复结束或关闭网页后保留原进程，仍受授权和有效时限约束 | 所属项目与会话、运行状态、最近输出、查看和停止入口 |
+| 执行耗时构建或渲染 | 可以同时推进独立步骤，进程退出后只登记一次结果 | 运行中、实际退出结果、产物与待验证项 |
+
+建议默认清理本次临时进程，用户明确需要保留时才跨任务运行。复用已有服务时，不能在本次测试结束后顺带停止其他任务或用户自己启动的服务。关闭客户端、主动停止任务、退出本地服务和额度耗尽是不同事件。保留预览时的计时归属和主动停止的范围仍需确认。
+
+### 成熟方案与本地缺口
+
+- [Claude Code](https://code.claude.com/docs/en/tools-reference#background-commands)区分启动者与命令的存续时间。[交互模式](https://code.claude.com/docs/en/interactive-mode#background-bash-commands)支持直接后台运行和将当前命令转入后台。可借鉴任务入口与停止操作。
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/shell/tool-bash/README.md)从启动时登记同一任务，输出可增量读取，结束通知归属 Agent。[任务管理组件](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/jobs/jobs-local/README.md)管理所有者和清理。可借鉴一次启动、跨端查看、按需取日志，避免让模型逐行读取输出。
+- [Codex 执行工具](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)可在等待结束后交回仍在执行的会话标识。[Pi 1.10.0 Bash 工具](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/src/core/tools/bash.ts)现有参数是命令和执行超时。优先保留 Pi 的工具与扩展接口，复用 Chordwork 已有审批、沙箱和进程控制。
+- 在 `8be275c`，[前台执行适配器](../packages/adapters/src/sandbox/foreground.ts)默认 30 秒、最长 60 秒，MXC 启动时已设置执行时限。缩短前台等待无法自动延长进程寿命。同项目的可写命令还会互斥，长期运行的可写服务可能挡住前台测试。不能靠重新执行、提前释放写锁或改用宿主绕过。
+
+### 首批验证
+
+1. 沿用 [T128、T136](modules/acceptance.md)。先验证只启动一次，另一端能读到同一输出并停止。分别验证进程存活、测试入口可达、宿主浏览器可预览。任一项失败单独说明。
+2. 在临时工程分别试只读服务、需要写缓存的服务和会生成测试报告的前台命令。核对并发限制、变更归属以及停止后能否安全撤销。检查端口已被占用时不会误认已有进程。
+3. 沿用 [T363、T365](modules/acceptance.md) 验证等待、停止与额度联动。恢复时核对身份和退出状态，无法确认时保留未知。不得凭旧 PID 杀进程或自动重启。
+
+本轮运行[已有进程测试](../tests/sandbox-process.test.mjs)，6 项通过。覆盖模拟 MXC 的启动、取消、管道和退出异常，未运行真实后台服务器，未验证跨端接管或并行写入。
