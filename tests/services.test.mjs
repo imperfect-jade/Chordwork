@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { inspectHost } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
+import { printHistory } from '../apps/cli/dist/terminal.js';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
@@ -537,6 +538,76 @@ test('local model discovery and isolated tool checks need no key or real tools',
   );
   assert.equal((await client.services())[0].checks.find((c) => !c.kind).ok, true);
 });
+for (const [billing, label] of [
+  ['metered', /费用未知/],
+  ['plan', /套餐余量未知/],
+  ['local', /执行 \d+ \/ 不限 秒/],
+]) {
+  test(`P10 T333/T334 CLI and paired Web account for ${billing} without fallback`, async (t) => {
+    const mock = await modelServer((_, n) => (n === 1 ? { parts: ['ok'] } : { status: 429 }));
+    const { client, close, address } = await serve();
+    t.after(async () => {
+      mock.close();
+      await close();
+    });
+    const web = new ChatClient(
+      address,
+      await new ChatClient(address).pair(await client.pairingCode()),
+    );
+    const data = profile(mock.config.baseUrl);
+    await client.saveService({
+      ...data,
+      models: ['alpha'],
+      billing,
+      apiKey: billing === 'local' ? undefined : data.apiKey,
+    });
+    const [model] = (await web.index()).models;
+    assert.equal(model.billing, billing);
+    // Keep another metered credential available to expose unintended failover.
+    await web.saveService({ ...data, label: 'alternate', apiKey: 'other-key' });
+    const chatId = crypto.randomUUID();
+    for (const version of [0, 1]) {
+      const input = {
+        chatId,
+        id: crypto.randomUUID(),
+        version,
+        modelKey: model.key,
+        input: 'test',
+        maxRequests: 3,
+      };
+      for await (const event of client.events(AbortSignal.timeout(8000))) {
+        if (event.type === 'ready') await web.send(input);
+        if (event.type === 'turn' && event.turn.id === input.id && event.turn.status !== 'running')
+          break;
+      }
+      const history = await client.history(chatId);
+      assert.deepEqual(history, await web.history(chatId));
+      const turn = history.turns[version];
+      assert.equal(turn.status, version ? 'failed' : 'completed');
+      assert.equal(turn.requests, 1);
+      assert.equal(mock.requests.length, version + 1);
+      assert.equal(
+        mock.requests[version].authorization,
+        billing === 'local' ? undefined : 'Bearer fake-credential',
+      );
+      if (!version) {
+        assert.equal(turn.costs[0].billing, billing);
+        assert.equal(turn.usage.input, 12);
+        const log = t.mock.method(console, 'log', () => {});
+        try {
+          printHistory(history);
+        } finally {
+          log.mock.restore();
+        }
+        const text = log.mock.calls.map((c) => c.arguments[0]).join('\n');
+        assert.match(text, label);
+        assert.match(text, /本轮请求 1 \/ 3/);
+        assert.doesNotMatch(text, /估算|免费/);
+      }
+    }
+  });
+}
+
 test('switching to Coding Plan requires its own explicit credential', async (t) => {
   const app = await serve();
   t.after(() => app.close());

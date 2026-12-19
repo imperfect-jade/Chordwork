@@ -45,6 +45,11 @@ export async function modelServer(reply, ids = []) {
       if (res.destroyed) return;
       send({ content: part });
     }
+    if (response.cutStream) {
+      // Flush a valid SSE delta, then break the connection before usage and finish.
+      res.write(': partial\n\n', () => res.destroy());
+      return;
+    }
     const calls = response.calls ?? (response.tool ? [response] : []);
     if (calls.length)
       send({

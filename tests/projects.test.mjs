@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -122,6 +131,100 @@ async function complete(client, input) {
   }
   assert.fail('no completion');
 }
+
+test('P10 T329/T332/T341/T364 answer and approve once, lose the final stream, restart and race to resume', async (t) => {
+  const marker = `answer-${uuid()}`;
+  const { web, cli, project, message, mock, restart } = await setup(t, (_, n) => {
+    if (n === 1)
+      return {
+        tool: 'ask_user',
+        args: { questions: [{ id: 'name', title: '署名', choices: [] }] },
+      };
+    if (n === 2) return { tool: 'delete', args: { path: 'draft.txt' } };
+    if (n === 3) return { parts: ['unfinished-response'], cutStream: true };
+    return { parts: ['resumed'] };
+  });
+  const root = projectTemp('cw-joint-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = await cli.createProject({
+    ...project(),
+    root,
+    createFolder: false,
+    defaultPermission: 'workspace-write',
+  });
+  const file = join(folder.root, 'draft.txt');
+  writeFileSync(file, 'original');
+  const input = {
+    ...message('询问署名后删除草稿'),
+    projectId: folder.id,
+    permission: 'workspace-write',
+    maxRequests: 3,
+  };
+  const ref = { chatId: input.chatId, turnId: input.id };
+  let approval, answer, stopped;
+  for await (const event of cli.events(AbortSignal.timeout(10000))) {
+    if (event.type === 'ready') await web.send(input);
+    if (event.type !== 'turn' || event.turn.id !== input.id) continue;
+    const { turn } = event;
+    if (turn.status !== 'running') {
+      stopped = turn;
+      break;
+    }
+    const question = turn.questions?.[0];
+    if (question && !answer) {
+      answer = {
+        ...ref,
+        id: question.id,
+        response: { answers: [{ id: 'name', ids: [], text: marker }] },
+      };
+      await cli.replyQuestion(answer);
+    }
+    if (turn.fileApproval && !approval) {
+      assert.equal(mock.requests.length, 2);
+      assert.equal(readFileSync(file, 'utf8'), 'original');
+      approval = { ...ref, id: turn.fileApproval.id, allow: true };
+      await web.decideFile(approval);
+    }
+  }
+  assert.ok(approval);
+  assert.equal(stopped.status, 'failed');
+  assert.match(stopped.answer, /unfinished-response/);
+  assert.equal(stopped.requests, 3);
+  assert.ok(stopped.handoff);
+  assert.equal(mock.requests.length, 3);
+  assert.equal(existsSync(file), false);
+  const decision = { ...ref, offer: stopped.quota.offer, change: { kind: 'requests', add: 2 } };
+  const fresh = await restart();
+  const saved = (await fresh.web.history(input.chatId)).turns[0];
+  assert.equal(saved.answer, stopped.answer);
+  assert.deepEqual(saved.questions[0].response, answer.response);
+  assert.equal(saved.quota.offer, decision.offer);
+  assert.match(await fresh.cli.diffFile(input.id, 'draft.txt'), /-original/);
+  await assert.rejects(fresh.cli.decideFile(approval), { status: 409 });
+  await assert.rejects(fresh.web.replyQuestion(answer), { status: 409 });
+  assert.equal(mock.requests.length, 3);
+  writeFileSync(file, 'new user content');
+  const race = await Promise.allSettled([
+    fresh.web.decideQuota(decision),
+    fresh.cli.decideQuota(decision),
+  ]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(race.find((r) => r.status === 'rejected').reason.status, 409);
+  for await (const event of fresh.cli.events(AbortSignal.timeout(8000))) {
+    if (event.type === 'ready' && !(await fresh.web.history(input.chatId)).chat.running) break;
+    if (event.type === 'turn' && event.chat.id === input.chatId && !event.chat.running) break;
+  }
+  const { turns } = await fresh.web.history(input.chatId);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].quota.log.length, 1);
+  assert.equal(turns[1].continuedFrom, input.id);
+  assert.equal(turns[1].answer, 'resumed');
+  assert.equal(turns[1].requests, 4);
+  assert.equal(turns[1].maxRequests, 5);
+  assert.equal(mock.requests.length, 4);
+  assert.ok(JSON.stringify(mock.requests[3].body.messages).includes(marker));
+  assert.equal(readFileSync(file, 'utf8'), 'new user content');
+});
 
 test('host folder selection requires pairing, preserves cancellation and only fills the project path', async (t) => {
   const opened = Promise.withResolvers();
