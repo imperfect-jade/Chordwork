@@ -1,9 +1,8 @@
-import { inspectSandbox, verifySandbox } from '@chordwork/adapters';
-
 const args = process.argv.slice(2);
 const containerUi = args.length === 2 && args[0] === '--live' && args[1] === '--container-ui';
 try {
   if (args.length === 0) {
+    const { inspectSandbox } = await import('@chordwork/adapters');
     const report = await inspectSandbox();
     console.log(JSON.stringify(report));
     if (report.status !== 'detected') process.exitCode = 1;
@@ -12,6 +11,7 @@ try {
       console.error(
         'Windows 上 MXC 可能发送微软要求的执行诊断。验收仅使用合成临时文件和本机回环端点。',
       );
+    const { verifySandbox } = await import('@chordwork/adapters');
     const report = await verifySandbox(containerUi);
     console.log(JSON.stringify(containerUi ? { ...report, ui: 'container' } : report));
     if (report.status !== 'verified') process.exitCode = 1;
