@@ -28,6 +28,8 @@ npm start
 
 **存储与恢复**使用当前用户目录下的 `.chordwork`。会话与服务配置以明文保存到 `chat.sqlite`。密钥默认仅本次启动有效，可勾选「记住密钥」使用系统凭据库。重启后重新配对，临时密钥需在原服务中点「补充密钥」。新建同名服务不会接管旧对话。关闭页面不会中断生成。Ctrl+C 停止服务。
 
+**请求额度切换提醒**　Web 和 CLI 只使用服务端保存的额度。若上限只保存在旧浏览器里，请在发送前用顶栏「额度」核对有效值和来源，按需设置项目上限。例如旧值为 3，服务端项目和全局都未设置时，新会话默认不限。旧浏览器值不会自动导入或删除。[查看设置方法](docs/modules/request-limits.md#当前请求次数设置)
+
 **开发期数据库格式**　服务只打开当前格式的数据库或初始化空库。若提示格式不兼容，请保留原目录，确认旧服务已停止且无运行中的任务。可在 PowerShell 执行 `$env:CHORDWORK_HOME = Join-Path $HOME ('.chordwork-test-' + [guid]::NewGuid())`，再运行 `npm start`。CLI 须使用同一目录，Web 重新配对。新目录没有原设置、模型连接、额度、项目登记、历史和撤销入口，发送前请重新核对。不要手改版本号或让旧程序打开新库。
 
 **端口与重复启动**　服务与 CLI 使用同一个 `CHORDWORK_HOME` 数据目录，CLI 自动读取实际端口。同一目录只运行一个服务实例。若提示目录已被占用，用 `npm run cli -- status` 查看地址，再执行 `npm run cli -- pair`。手动设置 `CHORDWORK_PORT` 会固定端口，冲突时启动失败。需要恢复自动选择时，在 PowerShell 中执行 `Remove-Item Env:CHORDWORK_PORT -ErrorAction SilentlyContinue`，在 Linux 终端执行 `unset CHORDWORK_PORT`，然后重新运行 `npm run dev`。

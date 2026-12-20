@@ -346,7 +346,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             project={c.projectId}
             index={c.index}
             change={c.setLimit}
-            disabled={!inputReady || c.legacy !== null}
+            disabled={!inputReady}
           />
           {discussion && <span className="phase">需求讨论</span>}
           {project && (
@@ -439,7 +439,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                           key={t.quota.offer ?? t.id}
                           turn={t}
                           client={client}
-                          disabled={!c.online || !!c.running || c.legacy !== null}
+                          disabled={!c.online || !!c.running}
                         />
                       ),
                   )}
@@ -488,24 +488,6 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               原模型不可用。请在模型服务中恢复原连接，或选择其他模型新建对话。
             </p>
           )}
-          {c.legacy !== null && (c.stored || !c.validLegacy) && (
-            <div role="alert" className="error">
-              本浏览器旧上限 {c.oldLimit === null ? '不限' : c.legacy}，服务端项目设置{' '}
-              {c.stored?.requests === undefined ? '跟随上级' : (c.stored.requests ?? '不限')}。
-              <button type="button" disabled={c.setting} onClick={c.keepServer}>
-                保留服务端设置
-              </button>
-              {c.validLegacy && (
-                <button
-                  type="button"
-                  disabled={c.setting}
-                  onClick={() => void c.setLimit('project', c.projectId, c.oldLimit)}
-                >
-                  采用旧上限
-                </button>
-              )}
-            </div>
-          )}
           {c.question && (
             <QuestionsPanel
               key={c.question.id}
@@ -536,7 +518,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 在下方输入指导，按原任务剩余额度接续。
                 <button
                   type="button"
-                  disabled={!c.online || !c.draft.trim() || c.sending || c.legacy !== null}
+                  disabled={!c.online || !c.draft.trim() || c.sending}
                   onClick={() => void c.guide(latestTurn)}
                 >
                   按指导继续
@@ -876,9 +858,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                       type="button"
                       title="发送消息"
                       aria-label="发送消息"
-                      disabled={
-                        !c.draft.trim() || !inputReady || (!c.question && c.legacy !== null)
-                      }
+                      disabled={!c.draft.trim() || !inputReady}
                       onClick={submit}
                     >
                       <ArrowUp size={20} />

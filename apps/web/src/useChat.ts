@@ -6,7 +6,6 @@ import {
   type History,
   type LimitAction,
   limitKey,
-  MAX_REQUEST_LIMIT,
   type Permission,
   type Project,
   pendingQuestion,
@@ -61,9 +60,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   const data = history?.chat.id === id ? history : undefined;
   const chat = data?.chat ?? index.chats.find((c) => c.id === id);
   const projectId = id ? chat?.projectId : draftProject || undefined;
-  const legacyKey = projectId ? `requestLimit:${projectId}` : '';
-  const legacy = legacyKey ? localStorage.getItem(legacyKey) : null;
-  const stored = index.limits?.[limitKey('project', projectId)];
   async function setLimit(
     scope: LimitAction['scope'],
     target: string | undefined,
@@ -80,14 +76,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
         ...extra,
         revision: index.limits?.[limitKey(scope, target)]?.revision ?? 0,
       });
-      if (
-        requests !== undefined &&
-        scope === 'project' &&
-        target === projectId &&
-        legacy !== null &&
-        localStorage.getItem(legacyKey) === legacy
-      )
-        localStorage.removeItem(legacyKey);
       setIndex(await client.index());
     } catch (error) {
       setNotice(explain(error));
@@ -95,43 +83,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     } finally {
       setSetting(false);
     }
-  }
-  const oldLimit = legacy === '0' ? null : Number(legacy);
-  const validLegacy =
-    oldLimit === null ||
-    (Number.isInteger(oldLimit) && oldLimit > 0 && oldLimit <= MAX_REQUEST_LIMIT);
-  useEffect(() => {
-    if (!online || legacy === null || !projectId || !validLegacy || !index.limits) return;
-    if (stored && stored.requests !== oldLimit) return;
-    let active = true;
-    const migrate = async () => {
-      try {
-        if (!stored)
-          await client.setLimit({
-            scope: 'project',
-            id: projectId,
-            requests: oldLimit,
-            revision: 0,
-          });
-        if (active && localStorage.getItem(legacyKey) === legacy) {
-          localStorage.removeItem(legacyKey);
-          setRefresh((n) => n + 1);
-        }
-      } catch (error) {
-        if (active) {
-          setNotice(explain(error));
-          if (error instanceof ServiceError && error.status === 409) setRefresh((n) => n + 1);
-        }
-      }
-    };
-    void migrate();
-    return () => {
-      active = false;
-    };
-  }, [online, legacy, legacyKey, projectId, validLegacy, stored, oldLimit, client, index.limits]);
-  function keepServer() {
-    if (localStorage.getItem(legacyKey) === legacy) localStorage.removeItem(legacyKey);
-    setRefresh((n) => n + 1);
   }
   const project = projects.find((p) => p.id === projectId);
   const override = id
@@ -366,10 +317,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
 
   async function send() {
     if (question && draft.trim()) return reply({ message: draft });
-    if (legacyKey && localStorage.getItem(legacyKey) !== null) {
-      setNotice('请先核对项目旧额度');
-      return;
-    }
     if (
       !online ||
       !model ||
@@ -438,7 +385,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     }
   }
   async function guide(turn: Turn) {
-    if (!draft.trim() || sending || running || legacy !== null) return;
+    if (!draft.trim() || sending || running) return;
     setSending(true);
     try {
       await client.guide({ chatId: turn.chatId, turnId: turn.id, input: draft });
@@ -498,11 +445,6 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     setPolicy,
     shell: id ? (chat?.shellPreference ?? 'auto') : initialShell,
     setting,
-    legacy,
-    stored,
-    oldLimit,
-    validLegacy,
-    keepServer,
     setLimit,
     turns: data?.turns ?? [],
     draft,
