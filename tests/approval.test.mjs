@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import test from 'node:test';
 import { ChatStore, reviewCommand } from '@chordwork/adapters';
 import { Conversations, RequestBudget } from '@chordwork/core';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 
 function elevated(command) {
   return { command, sandbox_permissions: 'require_escalated', justification: '需要访问宿主' };
@@ -266,7 +266,7 @@ test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and 
   risk = 'low';
   const foreign = await modelServer(() => ({ parts: ['unexpected'] }));
   t.after(() => foreign.close());
-  const external = await cli.configure({ baseUrl: foreign.config.baseUrl, model, apiKey });
+  const external = await setupModel(cli, foreign);
   await web.setReviewer(external.key);
   const fallback = await run('review', [elevated('echo x')], true);
   assert.equal(fallback.commands[0].review.decision, 'ask');

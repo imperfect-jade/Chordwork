@@ -93,3 +93,28 @@ export async function modelServer(reply, ids = []) {
     },
   };
 }
+
+// saveService returns all profiles. Never select a different account by endpoint or model name.
+export async function setupModel(client, mock, previous, limits) {
+  const { baseUrl, model, apiKey } = mock.config;
+  const existing = previous ? undefined : new Set((await client.services()).map((s) => s.id));
+  const services = await client.saveService({
+    previous: previous && { id: previous.id, revision: previous.revision },
+    label: 'fixture',
+    protocol: 'chat-completions',
+    baseUrl,
+    models: [model],
+    apiKey,
+    billing: 'metered',
+    remember: false,
+    tokenField: 'auto',
+    limits,
+  });
+  const service = services.find((s) => (previous ? s.id === previous.id : !existing.has(s.id)));
+  if (!service) throw Error('Missing saved service');
+  const selected = (await client.index()).models.find(
+    (m) => m.service === service.id && m.name === model,
+  );
+  if (!selected) throw Error('Missing saved model');
+  return selected;
+}

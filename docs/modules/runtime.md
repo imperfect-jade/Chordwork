@@ -125,7 +125,6 @@ M0 先用模拟服务验证“讨论 → 保存草稿 → 等待用户 → 跨�
 | POST /v1/workflows | 用主会话 id、projectId、name、modelKey 登记讨论中的工作流和空主会话，不派发。项目或归属变化后推送 projects 通知 |
 | GET、POST /v1/services | [模型服务管理](connections.md)提供持久化配置及 actions、catalog、discover、check 子接口。密钥不写入 SQLite |
 | GET /v1/host、POST /v1/host/inspect | 查看执行主机清单，主动检查工具版本和受支持的登录状态 |
-| POST /v1/models | 兼容旧版单模型连接，只注册到本次服务进程。旧临时对话可通过原端点和模型 ID 的临时连接或启动环境恢复 |
 | POST /v1/messages | 提交会话 ID、消息 ID、预期版本、模型连接标识与文本。项目对话携带匹配的 projectId 和 bindingVersion，独立对话省略。第一条消息创建普通会话。重复提交同一消息返回已有回合。归属不符、过期版本、连接不符或并发发送返回 409 |
 | GET /v1/events | NDJSON。首条 ready 后可读取快照，后续逐行发送模型列表变动通知或当前回合快照。接收方按回合 ID 更新，重连重新读取历史 |
 | POST /v1/cancel | 同时指定会话 ID 与回合 ID。旧请求不能取消后来发送的消息 |

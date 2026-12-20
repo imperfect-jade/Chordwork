@@ -17,6 +17,7 @@ import {
   blocked,
   effectiveLimit,
   type LimitBook,
+  matchesModelBinding,
   resolveLimit,
 } from '@chordwork/contracts';
 import { commandApproval } from './command-policy.js';
@@ -446,10 +447,15 @@ export class Conversations {
       this.store.webEnabled() &&
       !project?.sandboxRequired &&
       (!continuation || !!continuation.last.webAccess);
-    if (!model || model.key !== modelKey) throw new ChatError(409, '请先配置这段对话的原模型连接');
+    if (
+      !model ||
+      model.key !== modelKey ||
+      (saved && !matchesModelBinding(saved.chat.model, model))
+    )
+      throw new ChatError(409, '请先配置这段对话的原模型连接');
     if (saved?.chat.running || this.jobs.has(chatId))
       throw new ChatError(409, '本对话正在生成回复');
-    if ((saved?.chat.version ?? 0) !== version || (saved && saved.chat.model.key !== modelKey))
+    if ((saved?.chat.version ?? 0) !== version)
       throw new ChatError(409, '对话已更新，请刷新后再发送');
     if (input.initialApproval && (saved || !project || !input.permission))
       throw new ChatError(400, '仅新项目会话可指定初始审批模式');

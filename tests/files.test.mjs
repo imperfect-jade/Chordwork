@@ -24,7 +24,7 @@ import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
 import { initGit } from './support/git.mjs';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { liveShell, projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -947,8 +947,7 @@ test('T101 moving the original directory keeps conversation ownership, context a
   ];
   const mock = await modelServer((_, n) => responses[n - 1]);
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const input = {
     id: crypto.randomUUID(),
     chatId: crypto.randomUUID(),
@@ -1044,8 +1043,7 @@ test('T101 replacing a directory closes inherited and overridden file access and
   ];
   const mock = await modelServer((_, n) => responses[n - 1]);
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const input = {
     id: crypto.randomUUID(),
     chatId: crypto.randomUUID(),
@@ -1179,8 +1177,7 @@ test('T101 a running project conversation prevents rebinding until it settles', 
     return { parts: ['原回合已完成'] };
   });
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const project = await web.createProject({
     id: crypto.randomUUID(),
     name: '活动对话',
@@ -1769,8 +1766,7 @@ test('Pi writes only observed versions, coalesces edits and supports versioned u
   ];
   const mock = await modelServer((_, n) => calls[n - 1]);
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const original = await web.saveFile(id, path, '80', null);
   writeFileSync(join(root, 'private/secret.ts'), 'never send this');
   const input = {
@@ -1844,8 +1840,7 @@ test('CLI creates, reads, reviews and undoes Pi changes', async (t) => {
         : { parts: ['请审查'] },
   );
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const send = ['send', 'new', '润色', '--model', key, '--project', id];
   async function approveReplacement() {
     for await (const event of web.events(AbortSignal.timeout(20000))) {
@@ -1876,8 +1871,7 @@ test('read-only permission and a one-request limit cannot yield a write', async 
   const { web, id } = await setup(t);
   const mock = await modelServer(() => ({ tool: 'read', args: { path: 'note.txt' } }));
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   await web.saveFile(id, 'note.txt', 'test', null);
   const turn = await runTurn(web, {
     id: crypto.randomUUID(),
@@ -1903,8 +1897,7 @@ test('invalid scopes and workflow discussions fail before model use or recording
   const { web, id } = await setup(t);
   const mock = await modelServer(() => ({ parts: ['unexpected'] }));
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const chat = await web.discuss({
     id: crypto.randomUUID(),
     projectId: id,
@@ -1953,8 +1946,7 @@ test('same-name files retain separate versions and only net edits survive a succ
   ];
   const mock = await modelServer((_, n) => actions[n - 1]);
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const turn = await runTurn(web, {
     id: crypto.randomUUID(),
     chatId: crypto.randomUUID(),
@@ -1999,8 +1991,7 @@ test('an exhausted budget preserves completed writes and their undo records', as
           },
   );
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const turn = await runTurn(web, {
     id: crypto.randomUUID(),
     chatId: crypto.randomUUID(),
@@ -2041,8 +2032,7 @@ async function directoryTurn(t, respond, editable = false, selectShell) {
   if (!editable) await project.web.setPermission({ projectId: project.id, mode: permission });
   const mock = await modelServer(respond);
   t.after(() => mock.close());
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await project.web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(project.web, mock);
   const input = {
     id: crypto.randomUUID(),
     chatId: crypto.randomUUID(),

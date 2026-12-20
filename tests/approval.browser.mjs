@@ -8,7 +8,7 @@ import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -51,8 +51,7 @@ test('T117 owner takes over a live Pi review and denies it in the browser', {
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(origin, api.cliToken);
-  const { model, baseUrl, apiKey } = mock.config;
-  const { key } = await cli.configure({ model, baseUrl, apiKey });
+  const { key } = await setupModel(cli, mock);
 
   const chatId = crypto.randomUUID();
 

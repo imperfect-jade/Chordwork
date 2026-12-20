@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectApi } from './support/project-api.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -35,16 +35,7 @@ async function appliedEdit(t) {
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(origin, api.cliToken);
-  const { baseUrl, model, apiKey } = mock.config;
-  await cli.saveService({
-    label: 'fixture',
-    baseUrl,
-    models: [model],
-    apiKey,
-    billing: 'metered',
-    remember: false,
-    tokenField: 'auto',
-  });
+  const { key } = await setupModel(cli, mock);
   const { id: projectId } = await cli.createProject({
     id: crypto.randomUUID(),
     name: 'fixture',
@@ -65,7 +56,7 @@ async function appliedEdit(t) {
     projectId,
     permission: 'workspace-write',
     input: 'create note',
-    modelKey: (await cli.index()).models[0].key,
+    modelKey: key,
     version: 0,
     maxRequests: 4,
   });

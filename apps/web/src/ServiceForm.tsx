@@ -257,7 +257,6 @@ export const sources = {
   session: '仅本次启动',
   keyring: '系统凭据库',
   demo: '本机演示',
-  legacy: '临时连接',
   environment: '启动环境',
 };
 export function refOf(s: ServiceView) {

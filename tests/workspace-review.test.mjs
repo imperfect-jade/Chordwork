@@ -14,7 +14,7 @@ import test from 'node:test';
 import { localFolders, ProjectFiles } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -74,8 +74,7 @@ async function session(t, reply, selectShell) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(origin, api.cliToken);
   const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
-  const { baseUrl, model, apiKey } = mock.config;
-  const { key } = await web.configure({ baseUrl, model, apiKey });
+  const { key } = await setupModel(web, mock);
   const { id: projectId } = await web.createProject({
     id: crypto.randomUUID(),
     name: 'review',

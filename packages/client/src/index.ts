@@ -8,6 +8,7 @@ export {
   type LimitAction,
   type LimitBook,
   limitKey,
+  matchesModelBinding,
   type QuotaDecision,
   type QuotaLine,
   resolveLimit,

@@ -26,7 +26,7 @@ import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { windowsToolchain } from '../packages/adapters/dist/sandbox/toolchain.js';
 import { initGit } from './support/git.mjs';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
 function fixture() {
@@ -493,8 +493,7 @@ for (const kind of ['powershell', 'bash'])
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const client = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
-    const { baseUrl, model, apiKey } = mock.config;
-    const connection = await client.configure({ baseUrl, model, apiKey });
+    const connection = await setupModel(client, mock);
     const bound = await client.createProject({
       id: crypto.randomUUID(),
       name: 'fixture',
@@ -700,8 +699,7 @@ exit 7`
     writeFileSync(join(root, `cli-${port}.token`), api.cliToken);
     const cli = new ChatClient(origin, api.cliToken);
     const web = new ChatClient(origin, await new ChatClient(origin).pair(await cli.pairingCode()));
-    const { baseUrl, model: modelName, apiKey } = mock.config;
-    const model = await web.configure({ baseUrl, model: modelName, apiKey });
+    const model = await setupModel(web, mock);
     const bound = await web.createProject({
       id: crypto.randomUUID(),
       name: 'test',

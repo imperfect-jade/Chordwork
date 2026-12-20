@@ -6,6 +6,7 @@ import {
   type History,
   type LimitAction,
   limitKey,
+  matchesModelBinding,
   type Permission,
   type Project,
   pendingQuestion,
@@ -150,10 +151,11 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       setSetting(false);
     }
   }
-  const model = id
-    ? (index.models.find((m) => m.key === chat?.model.key) ?? chat?.model)
-    : index.models.find((m) => m.key === modelKey);
-  const connected = !!model && index.models.some((m) => m.key === model.key);
+  const available = index.models.find((m) =>
+    id ? chat && matchesModelBinding(chat.model, m) : m.key === modelKey,
+  );
+  const model = available ?? chat?.model;
+  const connected = !!available;
   const latest = data?.turns.at(-1);
   const running = latest?.status === 'running' ? latest : undefined;
 

@@ -115,7 +115,7 @@ export const serviceSchema = profileRef.extend({
     .optional(),
   enabled: z.boolean(),
   accountProvider: accountProvider.optional(),
-  source: z.enum(['session', 'keyring', 'environment', 'demo', 'legacy', 'anonymous', 'oauth']),
+  source: z.enum(['session', 'keyring', 'environment', 'demo', 'anonymous', 'oauth']),
   checks: z.array(reportSchema),
 });
 export const serviceViewSchema = serviceSchema.extend({

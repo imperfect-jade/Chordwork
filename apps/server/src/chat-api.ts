@@ -518,11 +518,6 @@ export class ChatApi {
         return reply(res, await this.services.catalog(parse(catalogSchema, data)));
       if (path === '/v1/services/discover')
         return reply(res, await this.services.discover(parse(profileRef, data)));
-      if (path === '/v1/models') {
-        const model = this.services.attach(parse(connectionSchema, data), 'legacy');
-        this.broadcast({ type: 'models' });
-        return reply(res, model);
-      }
       if (
         path === '/v1/services' ||
         path === '/v1/services/actions' ||

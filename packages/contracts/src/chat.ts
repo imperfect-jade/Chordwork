@@ -74,6 +74,15 @@ export const modelSchema = z.object({
   service: z.string().optional(),
   label: z.string().optional(),
 });
+// Startup profiles get a fresh service ID on restart. Their fixed labels distinguish
+// sources sharing an endpoint/model key. Saved profiles can be renamed in place.
+export function matchesModelBinding(saved: ModelInfo, current: ModelInfo) {
+  return (
+    saved.key === current.key &&
+    (saved.service === current.service || (!!saved.label && saved.label === current.label))
+  );
+}
+
 export const connectionSchema = z.strictObject({
   baseUrl: z.string().trim().min(1).max(2048),
   model: z.string().trim().min(1).max(160),

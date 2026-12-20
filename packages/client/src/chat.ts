@@ -3,7 +3,6 @@ import {
   type ApprovalChange,
   type ChatEvent,
   type CommandDecision,
-  type ConnectionInput,
   type CreateProject,
   chatSchema,
   type DebugAction,
@@ -35,7 +34,6 @@ import {
   type MemoryAction,
   mcpPreviewSchema,
   memoryState,
-  modelSchema,
   type PermissionChange,
   pairingSchema,
   projectSchema,
@@ -69,7 +67,6 @@ export type {
   CheckReport,
   CommandDecision,
   CommandRecord,
-  ConnectionInput,
   CreateProject,
   DebugAction,
   DebugQuery,
@@ -194,9 +191,6 @@ export class ChatClient {
   }
   async pairingCode() {
     return pairingSchema.parse(await (await this.request('pairing-code', {})).json()).code;
-  }
-  async configure(data: ConnectionInput) {
-    return modelSchema.parse(await (await this.request('models', data)).json());
   }
   async modelLimits(data: Pick<SaveService, 'baseUrl' | 'protocol' | 'models'>) {
     return effectiveLimits.parse(await (await this.request('services/limits', data)).json());

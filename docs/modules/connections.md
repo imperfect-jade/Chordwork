@@ -4,6 +4,25 @@
 
 首版在同一个界面管理订阅账户、API 和本机 Harness。各节点配置独立，使用原生登录或服务商提供的兼容端点。本地协议转换服务留到后续。以下列出已实现的范围和后续设计。
 
+## 脚本接入变更
+
+开发期已移除 Chordwork 本地 `POST /v1/models` 和 `ChatClient.configure`。外部脚本请使用已配对客户端的 `saveService`（本地 `POST /v1/services`）。供应商的 `GET /v1/models` 仍用于发现模型。以下示例在单个脚本独占配置期间新增连接，服务列表中出现多条新记录时停止并核对。
+
+```js
+const before = new Set((await client.services()).map(s => s.id));
+const settings = {
+  label, baseUrl, models: [model], protocol: 'chat-completions',
+  billing: 'metered', tokenField: 'auto', remember: false, apiKey,
+};
+const added = (await client.saveService(settings)).filter(s => !before.has(s.id));
+if (added.length !== 1) throw Error('请核对服务列表');
+const serviceId = added[0].id;
+const selected = (await client.index()).models.find(m => m.service === serviceId && m.name === model);
+if (!selected) throw Error('连接不可用');
+```
+
+保留服务 ID 和 `selected.key`，不要记录密钥。重启后用 `client.services()` 按原服务 ID 查出最新修订，核对协议、地址、模型与账号，再用完整配置和 `previous: { id: serviceId, revision }` 补充密钥。遇到 409 时重新核对，避免覆盖其他入口的修改。缺密钥时历史可读，发送被拒绝。
+
 ## 按模型自动配置窗口与输出
 
 Web 编辑页按模型展开设置，字段留空即自动，支持逐个恢复。CLI services 显示来源、生效值和扣除输出后的输入空间。服务端已接入 Pi 离线目录。POST /v1/services/limits 只用协议、地址和模型 ID 预览本地默认值。保存时 limits 数组按 model 提交独立的 contextWindow 和 maxTokens，省略的字段为自动，空数组恢复全部自动。旧客户端提交的两个顶层数值按逐模型覆盖处理。服务清单的 effective 返回每个模型的生效值。显式读取列表时识别 context_window 或 context_length 和明确的输出限制，保存时按端点和凭据匹配，未识别的字段不推断。最低输入预留暂定为 1,024 Token，实际请求仍需逐次检查。
@@ -49,7 +68,7 @@ CLI 的 `services` 显示价格来源，`services edit <ID> --stdin` 沿用完�
 
 每个服务可以填写多个模型 ID。服务、协议、接口地址和模型 ID 共同决定对话绑定。同一个模型可以分别配置在个人与团队账户下。变更协议或接口地址必须重新填写密钥。移除服务、模型或更换地址后，历史仍可阅读，不能自动转移给其他连接。停用只阻止后续请求，进行中的请求继续使用原配置。配置版本冲突返回 409。
 
-配置和检查摘要保存在本机 SQLite。默认密钥只保留在服务内存，重启后编辑原配置补充密钥。勾选记住密钥后使用[系统凭据库](https://github.com/Brooooooklyn/keyring-node)，Linux 指定 Secret Service。凭据库不可用时不自动把密钥写入文件。启动环境、旧版临时接口和演示服务由各自来源管理。
+配置和检查摘要保存在本机 SQLite。默认密钥只保留在服务内存，重启后编辑原配置补充密钥。勾选记住密钥后使用[系统凭据库](https://github.com/Brooooooklyn/keyring-node)，Linux 指定 Secret Service。凭据库不可用时不自动把密钥写入文件。启动环境和演示服务在启动时注册，不写入服务配置。
 
 | 已认证的本地接口 | 行为 |
 | --- | --- |
@@ -87,7 +106,7 @@ Coding Plan 预设采用锁定的 Pi 目录中的 GLM 国内与国际、千问 T
 2. 手填模型或部署 ID，最多 100 个。点击「读取模型列表」会把密钥发送到所填地址的 `GET /models`。若服务不提供清单或要求不同的认证方式，可直接手填。列表中的模型可能不支持文本对话。
 3. 同一服务下的模型共用上下文窗口、输出上限和输出字段。限制差异大时可分开配置。高级参数里的计费来源用于标记，不查询余额或执行消费上限。
 4. 保存后按模型点「测试 → 确认测试」。请求可能计费，30 秒后发起取消。401 检查密钥，403 检查权限和地域，404 检查地址和模型 ID，429 检查限流或额度。遇到参数错误，按供应商要求选择 `max_tokens` 或 `max_completion_tokens`。模型未完整回复 `CHORDWORK_OK` 时测试不会通过，例如推理耗尽这次测试的输出额度。
-5. 用输入框下方的模型按钮搜索模型或服务。停用或缺失凭据的模型不会出现在可选列表中。已有对话更换连接会新开对话。此前通过旧版临时接口创建的对话仍按原端点和模型 ID 绑定，可使用原启动环境恢复。
+5. 用输入框下方的模型按钮搜索模型或服务。停用或缺失凭据的模型不会出现在可选列表中。已有对话更换连接会新开对话。旧临时接口创建的对话保留历史，同名服务和启动环境均不能接管。
 
 ## 用户如何检查现有资源
 

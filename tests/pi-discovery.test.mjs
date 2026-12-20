@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -57,8 +57,7 @@ test('T286 T287 discover Pi resources without activation and use only the select
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(url, api.cliToken);
-  const { model, baseUrl, apiKey } = mock.config;
-  const { key } = await cli.configure({ model, baseUrl, apiKey });
+  const { key } = await setupModel(cli, mock);
   const project = await cli.createProject({
     id: crypto.randomUUID(),
     name: 'p',

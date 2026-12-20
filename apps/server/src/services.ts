@@ -273,21 +273,12 @@ export class Services {
     }
   }
 
-  // Preserve the original one-model API and startup environment bindings.
-  attach(input: ConnectionInput, source: 'legacy' | 'environment' | 'demo') {
+  attach(input: ConnectionInput, source: 'environment' | 'demo') {
     const baseUrl = normalize(input.baseUrl);
-    const existing = [...this.records.values()].find(
-      (s) =>
-        s.source !== 'oauth' &&
-        !editable(s) &&
-        s.baseUrl === baseUrl &&
-        s.models.includes(input.model),
-    );
-    if (existing && source !== existing.source) throw new ChatError(409, '启动连接不能被覆盖');
     const s: ServiceRecord = {
-      id: existing?.id ?? randomUUID(),
-      revision: (existing?.revision ?? 0) + 1,
-      label: source === 'demo' ? '本机演示' : source === 'environment' ? '启动环境' : '临时连接',
+      id: randomUUID(),
+      revision: 1,
+      label: source === 'demo' ? '本机演示' : '启动环境',
       models: [input.model],
       baseUrl,
       billing: source === 'demo' ? 'local' : 'metered',
@@ -299,7 +290,6 @@ export class Services {
     };
     this.records.set(s.id, s);
     this.keys.set(s.id, input.apiKey);
-    return modelInfo(s, input.model);
   }
 
   list(): ServiceView[] {

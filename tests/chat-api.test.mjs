@@ -10,12 +10,12 @@ import { promisify } from 'node:util';
 import { ChatClient, resolveLimit } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { liveShell, projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
-async function serve(path = ':memory:') {
-  const api = projectApi(path);
+async function serve(path = ':memory:', initial) {
+  const api = initial ? new ChatApi(path, initial) : projectApi(path);
   const server = createLocalServer(api);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -36,26 +36,9 @@ async function serve(path = ':memory:') {
   };
 }
 
-async function setupModel(client, mock) {
-  const { baseUrl, model, apiKey } = mock.config;
-  return client.configure({ baseUrl, model, apiKey });
-}
-
-async function setupSmallWindow(client, mock, previous) {
-  const { baseUrl, model, apiKey, contextWindow, maxTokens } = mock.config;
-  await client.saveService({
-    previous: previous && { id: previous.id, revision: previous.revision },
-    label: '长对话测试',
-    baseUrl,
-    models: [model],
-    apiKey,
-    billing: 'metered',
-    contextWindow,
-    maxTokens,
-    tokenField: 'auto',
-    remember: false,
-  });
-  return (await client.index()).models[0];
+function setupSmallWindow(client, mock, previous) {
+  const { model, contextWindow, maxTokens } = mock.config;
+  return setupModel(client, mock, previous, [{ model, contextWindow, maxTokens }]);
 }
 
 function message(model, chatId = crypto.randomUUID(), version = 0) {
@@ -116,7 +99,9 @@ test('private endpoints need a token, pairing is one-use and endpoints are valid
   await guest.pair(code);
   await assert.rejects(guest.pair(code), { status: 403 });
   await assert.rejects(
-    web.configure({ baseUrl: 'http://example.invalid', model: 'test', apiKey: 'secret' }),
+    setupModel(web, {
+      config: { baseUrl: 'http://example.invalid', model: 'test', apiKey: 'secret' },
+    }),
     { status: 400 },
   );
   await assert.rejects(web.send({}), { status: 400 });
@@ -124,6 +109,79 @@ test('private endpoints need a token, pairing is one-use and endpoints are valid
     (await fetch(`${origin}/v1/events`, { headers: { Origin: 'https://example.org' } })).status,
     403,
   );
+});
+
+test('C5 paired clients cannot register a temporary model through the retired route', async (t) => {
+  const app = await serve();
+  const mock = await modelServer(() => ({ parts: ['unexpected'] }));
+  t.after(async () => {
+    mock.close();
+    await app.close();
+  });
+  const guest = new ChatClient(app.origin);
+  const token = await guest.pair(await app.cli.pairingCode());
+  const { baseUrl, model, apiKey } = mock.config;
+  const payload = {
+    label: 'fixture',
+    baseUrl,
+    models: [model],
+    apiKey,
+    billing: 'metered',
+    tokenField: 'auto',
+    remember: false,
+  };
+  await assert.rejects(guest.saveService(payload), { status: 401 });
+  const response = await fetch(`${app.origin}/v1/models`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseUrl, model, apiKey }),
+  });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await app.web.services(), []);
+  assert.deepEqual((await app.cli.index()).models, []);
+  assert.equal(mock.requests.length, 0);
+});
+
+test('C5 startup connection resumes its own history but cannot adopt a temporary chat with the same key', async (t) => {
+  const root = projectTemp('cw-startup-');
+  const path = join(root, 'chat.sqlite');
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  const { baseUrl, model, apiKey } = mock.config;
+  const initial = { baseUrl, model, apiKey };
+  let app = await serve(path, initial);
+  t.after(async () => {
+    await app.close();
+    mock.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const startup = (await app.cli.index()).models.find((m) => m.name === model);
+  const first = message(startup);
+  await collect(app.web, first, () => app.cli.send(first));
+  const original = await app.cli.history(first.chatId);
+  await app.close();
+
+  // The retired route used the same endpoint/model key as the startup environment.
+  const { ChatStore } = await import('@chordwork/adapters');
+  const store = new ChatStore(path);
+  const chatId = crypto.randomUUID();
+  try {
+    store.save(
+      {
+        ...original.chat,
+        id: chatId,
+        model: { ...startup, label: '临时连接', service: crypto.randomUUID() },
+      },
+      { ...original.turns[0], id: crypto.randomUUID(), chatId },
+    );
+  } finally {
+    store.close();
+  }
+  app = await serve(path, initial);
+  const next = message(startup, first.chatId, 1);
+  await collect(app.cli, next, () => app.web.send(next));
+  await assert.rejects(app.cli.send(message(startup, chatId, 1)), { status: 409 });
+  assert.equal((await app.web.history(chatId)).turns.length, 1);
+  assert.equal(mock.requests.length, 2);
 });
 
 test('web and CLI stream the same turn, restart restores message roles without credentials or replays', async (t) => {
@@ -137,6 +195,8 @@ test('web and CLI stream the same turn, restart restores message roles without c
     rmSync(root, { force: true, recursive: true });
   });
   const model = await setupModel(service.web, mock);
+  const profile = (await service.cli.services()).find((s) => s.id === model.service);
+  assert.equal(profile.source, 'session');
   const first = message(model);
   const events = await collect(service.cli, first, () => service.web.send(first));
   assert.ok(events.some((turn) => turn.answer.length > 0 && turn.answer.length < 3));
@@ -150,10 +210,23 @@ test('web and CLI stream the same turn, restart restores message roles without c
   const next = message(model, first.chatId, 1);
   await assert.rejects(service.cli.send(next), { status: 409 });
   assert.equal((await service.cli.history(first.chatId)).turns.length, 1);
-  await setupModel(service.cli, mock);
+  const original = (await service.cli.services()).find((s) => s.id === profile.id);
+  assert.deepEqual(original, { ...profile, hasKey: false });
+  assert.equal(mock.requests.length, 1);
+  const other = await setupModel(service.cli, {
+    config: { ...mock.config, apiKey: 'another-key' },
+  });
+  assert.notEqual(other.key, model.key);
+  await assert.rejects(service.cli.send(next), { status: 409 });
+  await assert.rejects(service.cli.send({ ...next, modelKey: other.key }), { status: 409 });
+  assert.equal(mock.requests.length, 1);
+  const restored = await setupModel(service.cli, mock, original);
+  assert.deepEqual(restored, model);
+  await assert.rejects(setupModel(service.web, mock, original), { status: 409 });
   assert.doesNotMatch(JSON.stringify(await service.web.index()), /test-key/);
   await collect(service.web, next, () => service.cli.send(next));
   assert.equal(mock.requests.length, 2);
+  assert.equal(mock.requests[1].authorization, `Bearer ${mock.config.apiKey}`);
   const messages = mock.requests[1].body.messages;
   assert.deepEqual(
     messages.slice(-3).map((m) => m.role),
@@ -597,12 +670,12 @@ test('terminal sends and resumes an authenticated browser conversation with JSON
       timeout: 15000,
       env: { ...process.env, CHORDWORK_PORT: port, CHORDWORK_HOME: root },
     });
-  await setupModel(service.web, mock);
+  const selected = await setupModel(service.web, mock);
   const resources = JSON.parse((await run('services', '--json')).stdout);
   assert.deepEqual(resources.host, await service.web.host());
   assert.deepEqual(resources.services, await service.web.services());
   assert.equal(resources.host.checkedAt, null);
-  await assert.rejects(run('services', 'test', resources.services[0].id, mock.config.model), {
+  await assert.rejects(run('services', 'test', selected.service, mock.config.model), {
     code: 1,
   });
   assert.equal(mock.requests.length, 0);
@@ -626,7 +699,7 @@ test('terminal sends and resumes an authenticated browser conversation with JSON
   );
   assert.equal((await service.web.history(chatId)).chat.projectId, project.id);
   assert.deepEqual(await script('projects'), [project]);
-  const key = (await service.web.index()).models[0].key;
+  const { key } = selected;
   const discussion = await script('projects', 'discuss', project.id, '游戏开发', '--model', key);
   assert.equal((await service.web.history(discussion.id)).chat.workflow.stage, 'discussion');
   assert.equal(mock.requests.length, 2);

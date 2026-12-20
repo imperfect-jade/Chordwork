@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { ChatClient, effectiveLimit } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectApi } from './support/project-api.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -29,8 +29,7 @@ test('T326 T338 browsers ignore local limits and share versioned server settings
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(origin, api.cliToken);
-  const { model, baseUrl, apiKey } = mock.config;
-  const { key } = await cli.configure({ model, baseUrl, apiKey });
+  const { key } = await setupModel(cli, mock);
 
   const chatId = crypto.randomUUID();
 

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
-import { modelServer } from './support/model.mjs';
+import { modelServer, setupModel } from './support/model.mjs';
 import { projectApi } from './support/project-api.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -37,8 +37,7 @@ test('T340/T367 preview, reload and continue in Web with CLI history', async (t)
       : { parts: ['已接续'] },
   );
   const { page, cli } = await openWorkspace(t, mock);
-  const { model, baseUrl, apiKey } = mock.config;
-  const { key } = await cli.configure({ model, baseUrl, apiKey });
+  const { key } = await setupModel(cli, mock);
 
   const chatId = crypto.randomUUID();
 
