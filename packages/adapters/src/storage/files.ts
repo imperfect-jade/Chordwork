@@ -346,6 +346,43 @@ export class ProjectFiles {
     return { ...data, file };
   }
 
+  artifactVersion(path: string) {
+    this.requireWritable(path);
+    try {
+      const { buffer } = this.readBytes(path, undefined, 32 * 1024 * 1024);
+      if (!buffer.length) return null;
+      return digest(buffer);
+    } catch (error) {
+      if (error instanceof MissingPath) return null;
+      if (error instanceof ChatError && error.status === 413)
+        throw new ChatError(413, '产物超过 32 MiB，无法核验内容');
+      throw error;
+    }
+  }
+
+  artifactScope(path: string) {
+    const directory = path.slice(0, path.lastIndexOf('/'));
+    if (path.lastIndexOf('/') <= 0) throw new ChatError(400, '请将产物放在已有的独立子目录中');
+    this.requireWritable(directory);
+    const full = this.locate(directory, 'directory');
+    const identity = this.directoryVersion(directory);
+    const original = this.artifactVersion(path);
+    return {
+      directory,
+      full,
+      original,
+      unchangedDirectory: () => this.directoryVersion(directory) === identity,
+      verify: () => {
+        this.requireWritable(directory);
+        if (
+          this.directoryVersion(directory) !== identity ||
+          this.artifactVersion(path) !== original
+        )
+          throw new ChatError(409, '输出目录或产物已变化，请重新核对');
+      },
+    };
+  }
+
   private currentVersion(path: string) {
     const full = this.locate(path, 'file');
     const stat = lstatSync(full, { bigint: true });

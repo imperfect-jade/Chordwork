@@ -48,6 +48,7 @@ export function trackOutput(files: ProjectFiles, path: string, directory: string
   }
   observers.add(observer);
   return {
+    touched: (file: string) => observer.overlap || touched.has(file),
     close: () => observers.delete(observer),
     async finish(): Promise<CommandChanges | undefined> {
       if (!before || observer.overlap) return;

@@ -957,3 +957,112 @@ test('B6b T404 two chat sessions start each MXC writer once and in exit order', 
   assert.equal(b.commands[0].exitCode, 0);
   assert.match(b.commands[0].output, /second/);
 });
+
+for (const scenario of ['new', 'replaced', 'old', 'failed', 'changed', 'denied']) {
+  test(`B6c T374 T380 scoped background output: ${scenario}`, async (t) => {
+    const artifact = 'out/app.bin';
+    const path = 'source.txt';
+    const command =
+      'Start-Sleep -Milliseconds 700; ' +
+      (scenario === 'old' ? '' : 'Set-Content out/app.bin fresh; ') +
+      (scenario === 'failed' ? 'exit 7' : 'exit 0');
+    let approved = 0;
+    let id;
+    const { root, cli, run, requests } = await session(
+      t,
+      (body, n) => {
+        if (n === 1)
+          return {
+            tool: 'powershell',
+            args: { background: true, inputs: [path], artifact, command },
+          };
+        if (n === 2 && scenario !== 'denied') {
+          id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+          if (scenario === 'changed') writeFileSync(join(root, path), 'second');
+          if (id) return { tool: 'wait_commands', args: { ids: [id] } };
+        }
+        if (n === 3 && id) {
+          if (scenario === 'replaced') writeFileSync(join(root, artifact), 'external');
+          return {
+            tool: 'powershell',
+            args: { requiresArtifact: id, command: 'Write-Output packaged' },
+          };
+        }
+        return { parts: ['done'] };
+      },
+      async (kind) => ({
+        kind,
+        backgroundCommands: true,
+        prepareCommand: (request) =>
+          request.requiresArtifact
+            ? {
+                cwd: root,
+                shell: { kind, path: 'powershell.exe' },
+                outputDirectory: root,
+                async run({ beforeStart, onStarted, onData }) {
+                  beforeStart();
+                  onStarted();
+                  onData('packaged');
+                  return { state: 'exited', exitCode: 0 };
+                },
+              }
+            : {
+                cwd: root,
+                shell: { kind, path: 'powershell.exe' },
+                artifact,
+                outputDirectory: join(root, 'out'),
+                async run({ onStarted, beforeStart }) {
+                  beforeStart();
+                  onStarted();
+                  await new Promise((resolve) => setTimeout(resolve, 180));
+                  if (scenario !== 'old') writeFileSync(join(root, artifact), 'fresh');
+                  const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
+                  return {
+                    state: 'exited',
+                    exitCode: scenario === 'failed' ? 7 : 0,
+                    artifactVersion:
+                      scenario === 'old' ? undefined : files.artifactVersion(artifact),
+                  };
+                },
+              },
+      }),
+    );
+    mkdirSync(join(root, 'out'));
+    writeFileSync(join(root, path), 'first');
+    writeFileSync(join(root, artifact), 'old');
+    const turn = await run(
+      0,
+      'workspace-write',
+      (d) => {
+        approved++;
+        return cli.decideCommand({ ...d, allow: scenario !== 'denied' });
+      },
+      35000,
+    );
+    assert.equal(approved, 1, JSON.stringify(turn.commands));
+    const [build] = turn.commands;
+    assert.equal(build.outputDirectory, join(root, 'out'));
+    assert.equal(build.approval, 'user');
+    if (scenario === 'denied') {
+      assert.equal(build.startedAt, undefined);
+      assert.equal(readFileSync(join(root, artifact), 'utf8'), 'old');
+      return;
+    }
+    assert.ok(build.backgroundAt, JSON.stringify(build));
+    assert.equal(build.exitCode, scenario === 'failed' ? 7 : 0, JSON.stringify(build));
+    const verified = scenario === 'new' || scenario === 'replaced';
+    assert.equal(!!build.artifact.version, verified || scenario === 'changed');
+    assert.equal(!!build.artifact.verifiedAt, verified);
+    const packaging = turn.commands[1];
+    assert.equal(!!packaging?.startedAt, scenario === 'new', JSON.stringify(turn.commands));
+    if (scenario === 'new') assert.match(packaging.output, /packaged/);
+    if (scenario === 'replaced') assert.match(packaging.error, /产物已变化/);
+
+    const text = requests
+      .flatMap((r) => r.body.messages)
+      .map((m) => m.content)
+      .join(' ');
+    assert.ok(text.includes(`"verified":${verified}`), text.slice(-800));
+    if (scenario === 'changed') assert.match(text, /inputs_changed/);
+  });
+}

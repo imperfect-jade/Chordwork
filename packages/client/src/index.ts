@@ -256,6 +256,8 @@ export function waitingForWrite(command: CommandRecord) {
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
+  if (command.artifact && command.state === 'waiting')
+    return `后台构建将获得整个输出子目录的写入权限，可覆盖或删除其中的文件。预期产物为 ${command.artifact.path}。本轮停止时清理进程。`;
   if (command.execution === 'escalated' && command.state === 'waiting')
     return '仅此一次离开沙箱。该命令及子进程可读写、删除账户可访问的文件并联网。项目外修改无法撤销。';
   if (command.state === 'reviewing') return '审查结果只对本次命令生效。';
@@ -273,7 +275,10 @@ export function commandFileStatus(command: CommandRecord) {
   if (!tracking || tracking.state === 'unavailable')
     return '没有可靠的命令文件记录，请手动核对工作区。';
   const summary = `执行期间记录了 ${tracking.files} 个文件${tracking.directories ? `、${tracking.directories} 个目录` : ''}的变化。`;
-  return tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary;
+  const artifact = command.artifact
+    ? `产物 ${command.artifact.path} · ${command.artifact.verifiedAt ? '交付时核验通过' : '未核验通过'}。`
+    : '';
+  return artifact + (tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary);
 }
 
 export function recoveryLabel(entry: RecoveryPreview['entries'][number]) {

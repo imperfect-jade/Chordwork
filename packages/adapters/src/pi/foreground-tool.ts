@@ -31,6 +31,7 @@ export function foregroundTool(
   mode: TaskWorkspace['approvalMode'] = 'ask',
   sandboxRequired = false,
   backgroundCommands = false,
+  editable = false,
 ): ToolDefinition {
   const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
   const definition = create(cwd, { exposeSessionEnvironment: false });
@@ -66,6 +67,20 @@ export function foregroundTool(
             'Exact quote from this user message, required for preview. For task only quote an explicit request to track important background work. Never infer from command names or logs.',
         }),
       ),
+      requiresArtifact: Type.Optional(
+        Type.String({
+          description:
+            'Required when consuming a build artifact, e.g. packaging. Pass the verified command ID from this turn. Inputs and output are rechecked immediately before launch.',
+        }),
+      ),
+      artifact: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 512,
+          description:
+            'Only with background:true and inputs for a finite build. Declare a project-relative file in an existing dedicated output subdirectory. User approval grants write access to that entire directory. Write it yourself. Wait for artifact.verified=true before dependent work. Missing, empty, unchanged, >32 MiB or stale outputs cannot be verified. Never retain.',
+        }),
+      ),
       inputs: Type.Optional(
         Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
           minItems: 1,
@@ -77,7 +92,7 @@ export function foregroundTool(
       background: Type.Optional(
         Type.Boolean({
           description:
-            'Explicit background execution (including preview and temporary) always mounts project read-only, even in editable sessions. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
+            'Background project access is read-only except for an explicitly approved artifact directory. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
         }),
       ),
       timeout: Type.Optional(
@@ -117,14 +132,26 @@ export function foregroundTool(
         ? backgroundCommands
           ? Type.Pick(
               parameters,
-              ['command', 'timeout', 'background', 'purpose', 'userRequest', 'inputs'],
+              [
+                'command',
+                'timeout',
+                'background',
+                'purpose',
+                'userRequest',
+                'inputs',
+                ...(editable ? ['artifact' as const, 'requiresArtifact' as const] : []),
+              ],
               {
                 additionalProperties: false,
               },
             )
           : Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
         : backgroundCommands
-          ? parameters
+          ? editable
+            ? parameters
+            : Type.Omit(parameters, ['artifact', 'requiresArtifact'], {
+                additionalProperties: false,
+              })
           : Type.Pick(parameters, ['command', 'timeout', 'sandbox_permissions', 'justification'], {
               additionalProperties: false,
             }),
@@ -137,6 +164,8 @@ export function foregroundTool(
             await safeText(command);
             if ('justification' in args && typeof args.justification === 'string')
               await safeText(args.justification);
+            if ('artifact' in args && typeof args.artifact === 'string')
+              await safeText(args.artifact);
             signal.throwIfAborted();
             let output = '';
             let omitted = false;

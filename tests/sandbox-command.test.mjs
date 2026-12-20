@@ -1328,3 +1328,34 @@ test('B6b T404 nested MXC writers wait for exit, unrelated work proceeds and can
     await holder;
   }
 });
+
+test('B6c scoped MXC keeps project read-only outside artifact directory', {
+  skip: !live,
+}, async (t) => {
+  const { root, project, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(project, 'out'));
+  const artifact = 'out/build.bin';
+  const command =
+    "try { [IO.File]::WriteAllText((Join-Path $PWD 'escape.txt'),'bad'); exit 4 } catch {}; [IO.File]::WriteAllBytes((Join-Path $PWD 'out/build.bin'),[byte[]](0,1,2)); exit 0";
+  const build = prepareWindowsCommand(files, { command, background: true, artifact }, undefined, {
+    writable: true,
+  });
+  assert.equal(build.outputDirectory, join(project, 'out'));
+  let output = '';
+  const result = await build.run({
+    signal: AbortSignal.timeout(25000),
+    onData: (text) => {
+      output += text;
+    },
+  });
+  assert.equal(result.exitCode, 0, output);
+  assert.equal(existsSync(join(project, 'escape.txt')), false);
+  assert.deepEqual(readFileSync(join(project, artifact)), Buffer.from([0, 1, 2]));
+  for (const path of ['build.bin', '../build.bin', 'out/../build.bin', '.git/config'])
+    assert.throws(() =>
+      prepareWindowsCommand(files, { command, background: true, artifact: path }, undefined, {
+        writable: true,
+      }),
+    );
+});

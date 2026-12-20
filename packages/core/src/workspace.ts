@@ -65,6 +65,7 @@ export interface ProjectRules {
   version: string;
 }
 export interface ProjectSource {
+  artifactVersion?(path: string): string | null;
   projectRules?(path?: string): ProjectRules | undefined;
   deletionTree(path: string):
     | {
@@ -252,6 +253,8 @@ export type RunningCommand = { state: 'running'; id: string };
 export interface CommandRequest {
   purpose?: CommandRecord['purpose'];
   userRequest?: string | undefined;
+  requiresArtifact?: string | undefined;
+  artifact?: string | undefined;
   inputs?: string[] | undefined;
   background?: boolean | undefined;
   command: string;
@@ -266,7 +269,7 @@ export interface CommandOptions {
 }
 
 export type CommandResult =
-  | { state: 'exited'; exitCode: number }
+  | { state: 'exited'; exitCode: number; artifactVersion?: string }
   | { state: 'cancelled' | 'timed-out'; exitCode?: number; timeout?: number | undefined };
 
 // Host only. File contents never travel in the command result sent to Pi.
@@ -282,6 +285,7 @@ export interface CommandChanges {
 }
 
 export interface PreparedCommand {
+  artifact?: string | undefined;
   host?: boolean;
   shell: NonNullable<CommandRecord['shell']>;
   cwd: string;

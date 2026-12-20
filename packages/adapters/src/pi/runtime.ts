@@ -123,6 +123,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         options.workspace.approvalMode,
         options.workspace.sandboxRequired,
         options.workspace.backgroundCommands,
+        options.workspace.editable,
       ),
     );
   if (options.workspace?.results)

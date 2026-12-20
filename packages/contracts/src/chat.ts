@@ -223,6 +223,10 @@ const commandSchema = z.object({
   managed: z.literal(true).optional(),
   purpose: z.enum(['task', 'temporary', 'preview']).optional(),
   userRequest: z.string().max(500).optional(),
+  artifact: z
+    .object({ path: z.string(), version: fileVersion.optional(), verifiedAt: count.optional() })
+    .optional(),
+  requiresArtifact: id.optional(),
   queuedAt: count.optional(),
   backgroundAt: count.optional(),
   exitedAt: count.optional(),

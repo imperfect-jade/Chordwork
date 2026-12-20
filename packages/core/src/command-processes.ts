@@ -67,9 +67,12 @@ export class CommandProcesses {
       if (
         !options.release ||
         !command.managed ||
-        command.execution !== 'read-only' ||
         prepared.host ||
-        prepared.outputDirectory ||
+        (prepared.artifact
+          ? command.execution !== 'workspace-write' ||
+            !prepared.outputDirectory ||
+            prepared.artifact !== command.artifact?.path
+          : command.execution !== 'read-only' || !!prepared.outputDirectory) ||
         command.startedAt === undefined ||
         command.state !== 'running' ||
         control.signal.aborted ||
@@ -133,6 +136,13 @@ export class CommandProcesses {
         });
       })
       .then((result) => {
+        if (
+          result.state === 'exited' &&
+          result.exitCode === 0 &&
+          command.artifact &&
+          result.artifactVersion
+        )
+          command.artifact.version = result.artifactVersion;
         if (result.state === 'exited')
           record({ kind: 'exit', at: Date.now(), exitCode: result.exitCode });
         else record({ kind: 'end', at: Date.now(), ...result });

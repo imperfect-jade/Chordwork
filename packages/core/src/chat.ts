@@ -805,15 +805,25 @@ export class Conversations {
             job.backgroundCommands = workspace.backgroundCommands =
               !!selected.backgroundCommands && turn.approvalMode !== 'full';
             const versionOf = (path: string) => files.read(path).version;
+            const artifactVersion = (path: string) => files.artifactVersion?.(path);
             if (job.backgroundCommands)
               workspace.results = this.commandResults(
                 job,
                 versionOf,
+                artifactVersion,
                 saved?.turns.slice(chat.contextStart ?? 0).at(-1),
               );
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
-              this.runCommand(job, prepare, recordCommand, versionOf, request, options);
+              this.runCommand(
+                job,
+                prepare,
+                recordCommand,
+                versionOf,
+                artifactVersion,
+                request,
+                options,
+              );
           }
         };
       task = { workspace, budget: job.budget };
@@ -1087,6 +1097,7 @@ export class Conversations {
   private commandResults(
     job: Job,
     versionOf: (path: string) => string,
+    artifactVersion: (path: string) => string | null | undefined,
     previous?: Turn,
   ): NonNullable<import('./workspace.js').TaskWorkspace['results']> {
     const { chat, turn } = job;
@@ -1146,12 +1157,29 @@ export class Conversations {
         if (!mark('claim')) return;
         receipts.set(c.id, () => mark('ack'));
       }
+      const inputs = inputStatus(c);
+      let verified = false;
+      if (c.state === 'completed' && c.artifact?.version && inputs === 'declared_inputs_match') {
+        try {
+          verified = artifactVersion(c.artifact.path) === c.artifact.version;
+        } catch {
+          /* Lost access or changed output. */
+        }
+      }
+      if (verified && c.artifact) c.artifact.verifiedAt = Date.now();
       const error = c.state === 'failed' ? c.output.search(/error|failed|fatal|错误|失败/iu) : -1;
       return {
         id: c.id,
         state: c.state,
         exitCode: c.exitCode,
-        inputStatus: inputStatus(c),
+        inputStatus: inputs,
+        ...(c.artifact && {
+          artifact: {
+            path: c.artifact.path,
+            verified,
+            ...(verified && { version: c.artifact.version }),
+          },
+        }),
         previous: !current,
         outputStart: c.outputStart,
         outputEnd: c.outputStart + c.output.length,
@@ -1285,7 +1313,8 @@ export class Conversations {
         actions.push('stop');
         if (command.startedAt !== undefined && command.backgroundAt === undefined)
           actions.push('background');
-        if (command.backgroundAt !== undefined && !command.retained) actions.push('retain');
+        if (command.backgroundAt !== undefined && !command.retained && !command.outputDirectory)
+          actions.push('retain');
       } else if (command.retained) actions.push('stop');
       const repeated =
         (action === 'background' && command.backgroundAt !== undefined) ||
@@ -1431,7 +1460,7 @@ export class Conversations {
     signal: AbortSignal,
   ) {
     const mode = job.turn.approvalMode ?? 'ask';
-    const route = commandApproval(entry);
+    const route = entry.artifact ? 'user' : commandApproval(entry);
     if (route === 'full' || route === 'policy') {
       entry.approval = route;
       return true;
@@ -1544,6 +1573,7 @@ export class Conversations {
     ) => PreparedCommand,
     recordCommand: ReturnType<typeof prepareFiles>['recordCommand'],
     versionOf: (path: string) => string,
+    artifactVersion: (path: string) => string | null | undefined,
     request: CommandRequest,
     options: CommandOptions,
   ) {
@@ -1563,20 +1593,34 @@ export class Conversations {
       throw new ChatError(400, '提权请求需要明确的单行理由');
     const purpose = request.purpose ?? 'task';
     const direct = !!request.background || purpose !== 'task';
+    const artifact = request.artifact !== undefined;
+    if (
+      artifact &&
+      (!request.artifact ||
+        !request.background ||
+        purpose !== 'task' ||
+        !request.inputs?.length ||
+        job.turn.permission !== 'workspace-write' ||
+        escalate ||
+        job.turn.approvalMode === 'full' ||
+        !job.backgroundCommands)
+    )
+      throw new ChatError(403, '持久产物需要可写沙箱、后台有限任务和已声明的输入文件');
     const execution =
       job.turn.approvalMode === 'full'
         ? 'full'
         : escalate
           ? 'escalated'
-          : !direct && job.turn.permission === 'workspace-write'
+          : (!direct || artifact) && job.turn.permission === 'workspace-write'
             ? 'workspace-write'
             : 'read-only';
     if (
+      !artifact &&
       execution !== 'read-only' &&
       job.turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
     )
-      throw new ChatError(409, '只读后台命令仍在运行，当前无法并发执行宿主或可写命令');
-    const managed = job.backgroundCommands && execution === 'read-only';
+      throw new ChatError(409, '后台命令仍在运行，当前无法并发执行宿主或全项目可写命令');
+    const managed = job.backgroundCommands && (execution === 'read-only' || artifact);
     const userRequest = request.userRequest?.trim();
     if (
       (purpose === 'preview' || request.userRequest !== undefined) &&
@@ -1593,12 +1637,31 @@ export class Conversations {
     const { value: cap, source } = job.commandLimit;
     const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
     const timeout = userBound ? cap : request.timeout;
+    const dependency =
+      request.requiresArtifact === undefined
+        ? undefined
+        : job.turn.commands?.find((c) => c.id === request.requiresArtifact);
+    if (
+      request.requiresArtifact !== undefined &&
+      (!dependency?.artifact?.verifiedAt ||
+        dependency.state !== 'completed' ||
+        dependency.delivery !== 'delivered')
+    )
+      throw new ChatError(409, '需要本轮已交付并核验通过的构建产物');
     const prepared = prepareCommand({ ...request, timeout }, execution);
     if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
       throw new ChatError(409, '命令执行环境与审批范围不一致');
-    if (direct && prepared.outputDirectory) throw new ChatError(409, '不能后台运行可写命令');
+    if (
+      prepared.artifact !== request.artifact ||
+      (direct && !!prepared.outputDirectory !== artifact) ||
+      (artifact && prepared.outputDirectory === prepared.cwd)
+    )
+      throw new ChatError(409, '无法核实后台任务的独立输出目录');
     const entry: CommandRecord = {
-      ...(managed && !prepared.outputDirectory && { managed: true, purpose, userRequest }),
+      ...(managed &&
+        (!prepared.outputDirectory || artifact) && { managed: true, purpose, userRequest }),
+      requiresArtifact: request.requiresArtifact,
+      ...(request.artifact && { artifact: { path: request.artifact } }),
       projectId: job.chat.projectId,
       taskRevision: job.chat.taskRevision,
       id: crypto.randomUUID(),
@@ -1656,6 +1719,12 @@ export class Conversations {
           signal: options.signal,
           dispatched: () => this.publish(job),
           beforeStart: () => {
+            if (
+              dependency?.artifact &&
+              (dependency.inputs?.some((input) => versionOf(input.path) !== input.version) ||
+                artifactVersion(dependency.artifact.path) !== dependency.artifact.version)
+            )
+              throw new ChatError(409, '构建输入或产物已变化，未启动依赖命令');
             if (!entry.outputDirectory) return;
             const project = entry.projectId && this.store.findProject(entry.projectId);
             if (

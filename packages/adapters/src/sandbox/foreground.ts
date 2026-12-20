@@ -150,8 +150,11 @@ export function prepareWindowsCommand(
   }
 
   const scope = files.commandScope();
-  const outputDirectory = host || writable ? scope.cwd : undefined;
-  for (const text of [command, scope.cwd]) {
+  if (input.artifact !== undefined && (!writable || host || !input.background || !input.artifact))
+    throw new ChatError(403, '产物仅支持可写会话中的后台沙箱任务');
+  const artifact = input.artifact ? files.artifactScope(input.artifact) : undefined;
+  const outputDirectory = artifact?.full ?? (host || writable ? scope.cwd : undefined);
+  for (const text of [command, scope.cwd, input.artifact ?? '']) {
     const visible = text.replaceAll('\r\n', '\n').replaceAll(/[\n\t]/g, '');
     if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(visible))
       throw new ChatError(400, '命令或目录含不可见控制字符，无法安全展示审批内容');
@@ -169,6 +172,7 @@ export function prepareWindowsCommand(
     cwd: scope.cwd,
     toolchain: toolchain.tools,
     outputDirectory,
+    artifact: input.artifact,
     async run({ signal, onData, onChanges, onStarted, onQueued, beforeStart }) {
       signal.throwIfAborted();
       const release = outputDirectory
@@ -190,9 +194,11 @@ export function prepareWindowsCommand(
             function verify() {
               toolchain.verify();
               scope.verify();
+              artifact?.verify();
               beforeStart?.();
               if (input.purpose === 'preview') endPreview = trackPreview(scope.cwd);
-              if (onChanges && outputDirectory) tracker = trackOutput(files, '', outputDirectory);
+              if (onChanges && outputDirectory)
+                tracker = trackOutput(files, artifact?.directory ?? '', outputDirectory);
             }
             let result: CommandResult;
             if (host) {
@@ -219,7 +225,8 @@ export function prepareWindowsCommand(
                 scope.cwd,
                 {
                   readonlyPaths: [
-                    ...(writable ? scope.metadata : [scope.cwd]),
+                    ...(writable ? scope.metadata : []),
+                    ...(!writable || artifact ? [scope.cwd] : []),
                     ...toolchain.readonlyPaths,
                   ],
                   readwritePaths: [scratch, ...(outputDirectory ? [outputDirectory] : [])],
@@ -251,6 +258,20 @@ export function prepareWindowsCommand(
             }
             const changes = await tracker?.finish();
             if (changes) onChanges?.(changes);
+            if (artifact && input.artifact && result.state === 'exited' && result.exitCode === 0) {
+              try {
+                const version = files.artifactVersion(input.artifact);
+                if (
+                  version &&
+                  version !== artifact.original &&
+                  artifact.unchangedDirectory() &&
+                  !tracker?.touched(input.artifact)
+                )
+                  result.artifactVersion = version;
+              } catch {
+                // Preserve the actual process exit when output cannot be verified.
+              }
+            }
             return result;
           } catch (error) {
             if (error instanceof UnconfirmedExit) unknown = true;
