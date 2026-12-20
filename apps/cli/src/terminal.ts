@@ -13,7 +13,9 @@ import {
   answerText,
   approvalNames,
   commandApproval,
+  commandExit,
   commandFileStatus,
+  commandTimeout,
   costSummary,
   emptyAnswers,
   fileApprovalDetail,
@@ -99,7 +101,7 @@ function fileApprovalSummary(turn: Turn) {
 
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
-    `${shellLabel(command)} · ${command.state}${command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`}`,
+    `${shellLabel(command)} · ${command.state}${commandExit(command)}`,
     commandApproval(command),
     ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
@@ -116,8 +118,8 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
         ]
       : []),
     runsOnHost(command)
-      ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${command.timeout} 秒`
-      : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${command.timeout} 秒`,
+      ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${commandTimeout(command)}`
+      : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${commandTimeout(command)}`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
     ...(command.state === 'reviewing'
       ? [`转本人审批可在另一个终端运行 npm run cli -- takeover ${chatId} ${turnId} ${command.id}`]
@@ -463,7 +465,7 @@ export async function exchange(
           const delta = command.output.slice(Math.max(0, offset - command.outputStart));
           if (delta) process.stderr.write(clean(delta));
           if (previous?.state !== command.state && command.state !== 'waiting' && previous) {
-            const exitCode = command.exitCode === undefined ? '' : ` · 退出码 ${command.exitCode}`;
+            const exitCode = commandExit(command);
             console.error(
               clean(
                 `\n${shellLabel(command)} · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,

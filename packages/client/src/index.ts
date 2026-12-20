@@ -152,6 +152,27 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   };
 }
 
+export function commandTimeout(command: CommandRecord) {
+  if (command.timeout === undefined) return '未设进程时限';
+  const source =
+    command.timeoutSource === 'agent'
+      ? 'Agent 指定 '
+      : command.timeoutSource === 'default'
+        ? '默认 '
+        : '';
+  return `${source}${command.timeout} 秒`;
+}
+
+export function commandExit(command: CommandRecord) {
+  if (command.exitCode !== undefined) return ` · 退出码 ${command.exitCode}`;
+  if (
+    command.state === 'interrupted' ||
+    (command.dispatchedAt !== undefined && command.state !== 'running')
+  )
+    return ' · 进程状态未知';
+  return '';
+}
+
 export function shellLabel(command: CommandRecord) {
   return !command.shell
     ? 'PowerShell（历史记录）'

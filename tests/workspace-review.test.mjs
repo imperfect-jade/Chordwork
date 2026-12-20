@@ -190,3 +190,45 @@ test('cancelling while waiting invalidates the command decision and prevents hos
   assert.equal(existsSync(join(root, 'report')), false);
   assert.equal(requests.length, 1);
 });
+
+test('B1 T409 Web and CLI share command evidence without replaying execution', async (t) => {
+  let launches = 0;
+  const { root, cli, web, run, chatId, projectId, requests } = await session(
+    t,
+    (_, n) =>
+      n === 1 || n === 3
+        ? { tool: 'powershell', args: { command: 'echo test', ...(n === 1 ? { timeout: 9 } : {}) } }
+        : { parts: ['done'] },
+    async (mode) => ({
+      kind: mode,
+      prepareCommand: () => ({
+        cwd: root,
+        shell: { kind: mode, path: 'powershell.exe' },
+        async run({ onData }) {
+          launches++;
+          onData('a'.repeat(16000));
+          onData('tail');
+          return { state: 'exited', exitCode: 0 };
+        },
+      }),
+    }),
+  );
+  for (const version of [0, 1]) {
+    const turn = await run(version, 'workspace-write', (d) => cli.decideCommand(d));
+    const [command] = turn.commands;
+    assert.equal(command.projectId, projectId);
+    assert.equal(command.timeout, version ? 30 : 9);
+    assert.equal(command.timeoutSource, version ? 'default' : 'agent');
+    assert.equal(command.exitCode, 0);
+    assert.ok(command.exitedAt >= command.dispatchedAt);
+    assert.equal(command.delivery, undefined);
+    assert.equal(command.outputStart, 4);
+    assert.equal(command.output.length, 16000);
+    assert.ok(command.output.endsWith('tail'));
+  }
+  const history = await cli.history(chatId);
+  assert.deepEqual(await web.history(chatId), history);
+  assert.notEqual(history.turns[0].commands[0].id, history.turns[1].commands[0].id);
+  assert.equal(launches, 2);
+  assert.equal(requests.length, 4);
+});

@@ -31,6 +31,7 @@ export {
   questionsSchema,
 } from '@chordwork/contracts';
 export * from './chat.js';
+export * from './command-events.js';
 export * from './error.js';
 export * from './loops.js';
 export * from './memory.js';

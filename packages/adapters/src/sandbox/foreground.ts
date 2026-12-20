@@ -402,11 +402,13 @@ async function runHost(
         output.write(data);
       },
     });
-    return { state: 'exited', exitCode: exitCode ?? 1 };
+    if (exitCode === null) throw new ChatError(503, '宿主命令未返回退出码');
+    return { state: 'exited', exitCode };
   } catch (error) {
     if (signal.aborted) return { state: 'cancelled' };
     if (error instanceof Error && error.message === `timeout:${timeout}`)
       return { state: 'timed-out' };
+    if (error instanceof ChatError) throw error;
     throw new ChatError(503, '宿主命令执行失败');
   } finally {
     output.end();

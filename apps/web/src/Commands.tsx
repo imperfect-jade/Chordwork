@@ -1,7 +1,9 @@
 import {
   type CommandRecord,
   commandApproval,
+  commandExit,
   commandFileStatus,
+  commandTimeout,
   fileApprovalDetail,
   gitLabel,
   runsOnHost,
@@ -37,7 +39,7 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
         <span>{commandApproval(c)}</span>
         <span>
           {!runsOnHost(c) && '禁用网络 · '}
-          {c.timeout} 秒
+          {commandTimeout(c)}
         </span>
         {runsOnHost(c) ? (
           <b>
@@ -247,7 +249,7 @@ export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
               </span>
               <span>
                 {states[c.state]}
-                {c.exitCode !== undefined && ` · 退出码 ${c.exitCode}`}
+                {commandExit(c)}
               </span>
             </span>
           </summary>

@@ -20,6 +20,7 @@ import {
   matchesModelBinding,
   resolveLimit,
 } from '@chordwork/contracts';
+import { applyCommandEvent } from './command-events.js';
 import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
@@ -1157,7 +1158,7 @@ export class Conversations {
 
   private async authorize(
     job: Job,
-    entry: CommandRecord,
+    entry: CommandRecord & { timeout: number },
     prepared: PreparedCommand,
     signal: AbortSignal,
   ) {
@@ -1300,7 +1301,9 @@ export class Conversations {
     const prepared = prepareCommand(request, execution);
     if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
       throw new ChatError(409, '命令执行环境与审批范围不一致');
-    const entry: CommandRecord = {
+    const entry: CommandRecord & { timeout: number } = {
+      projectId: job.chat.projectId,
+      taskRevision: job.chat.taskRevision,
       id: crypto.randomUUID(),
       command: request.command,
       execution,
@@ -1313,6 +1316,7 @@ export class Conversations {
       output: '',
       outputStart: 0,
       timeout: request.timeout ?? 30,
+      timeoutSource: request.timeout === undefined ? 'default' : 'agent',
     };
     job.commandActive = true;
     job.turn.commands ??= [];
@@ -1331,13 +1335,13 @@ export class Conversations {
             : '用户拒绝运行这条命令',
         );
       }
-      entry.taskRevision = job.chat.taskRevision;
       entry.baseline = (job.turn.changes ?? []).flatMap((c) =>
         c.applied.version && !c.applied.opaque && !c.applied.directory
           ? [{ path: c.path, version: c.applied.version }]
           : [],
       );
       entry.state = 'running';
+      entry.dispatchedAt = Date.now();
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
       this.publish(job);
       const result = await prepared.run({
@@ -1345,16 +1349,22 @@ export class Conversations {
         onChanges: (batch) => recordCommand(entry, batch),
         onData: (text) => {
           this.watch(job);
-          const output = entry.output + text;
-          entry.output = output.slice(-16000);
-          entry.outputStart += output.length - entry.output.length;
+          if (
+            !applyCommandEvent(entry, {
+              kind: 'output',
+              offset: entry.outputStart + entry.output.length,
+              text,
+            })
+          )
+            return;
           this.queuePublish(job);
           options.onData(text);
         },
       });
-      entry.state =
-        result.state === 'exited' ? (result.exitCode === 0 ? 'completed' : 'failed') : result.state;
-      if (result.state === 'exited') entry.exitCode = result.exitCode;
+      if (result.state === 'exited') {
+        if (!applyCommandEvent(entry, { kind: 'exit', at: Date.now(), exitCode: result.exitCode }))
+          throw new ChatError(503, '无法核实命令退出结果');
+      } else entry.state = result.state;
       return result;
     } catch (error) {
       if (entry.state !== 'denied') {

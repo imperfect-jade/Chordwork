@@ -13,7 +13,10 @@ import type {
   Turn,
 } from '@chordwork/core';
 import {
+  applyCommandEvent,
   ChatError,
+  type CommandEvent,
+  type CommandRef,
   type LimitAction,
   type LimitBook,
   limitKey,
@@ -221,6 +224,38 @@ export class ChatStore implements ConversationStore, ProjectStore {
     return { chat, turns };
   }
 
+  // The turns(chat,seq) index bounds discovery to one conversation. Read only
+  // the matching command, without loading other turns' transcripts into JS.
+  findCommand(chatId: string, id: string) {
+    const row = this.db
+      .prepare(`SELECT turns.id AS turnId,json_extract(turns.data,'$.bindingVersion') AS binding, item.value AS command
+      FROM turns JOIN json_each(turns.data,'$.commands') AS item
+      WHERE turns.chat=? AND json_extract(item.value,'$.id')=?`)
+      .get(chatId, id);
+    if (!row) return;
+    return {
+      turnId: String(row.turnId),
+      bindingVersion: row.binding === null ? undefined : Number(row.binding),
+      command: JSON.parse(String(row.command)) as NonNullable<Turn['commands']>[number],
+    };
+  }
+
+  // Live turns have one in-memory writer. After handoff update only the original
+  // attempt, inside the same SQLite transaction as its delivery marker.
+  recordCommandEvent(ref: CommandRef, event: CommandEvent) {
+    let changed = false;
+    this.transaction(() => {
+      const turn = this.findTurn(ref.turnId);
+      if (!turn || turn.chatId !== ref.chatId || turn.status === 'running') return;
+      const command = turn.commands?.find((c) => c.id === ref.id);
+      if (!command || command.backgroundAt === undefined || !applyCommandEvent(command, event))
+        return;
+      this.updateTurn(turn);
+      changed = true;
+    });
+    return changed;
+  }
+
   findTurn(id: string): Turn | undefined {
     const row = this.db.prepare('SELECT data FROM turns WHERE id=?').get(id);
     return row ? JSON.parse(String(row.data)) : undefined;
@@ -358,9 +393,21 @@ export class ChatStore implements ConversationStore, ProjectStore {
     );
   }
 
+  // Once a turn ends, its detached commands belong to the event writer.
+  // Quota decisions can arrive with an earlier snapshot of that same turn.
+  private retainCommandEvents(turn: Turn) {
+    if (!turn.commands?.some((c) => c.backgroundAt !== undefined)) return;
+    const stored = this.findTurn(turn.id);
+    if (stored && stored.status !== 'running') turn.commands = stored.commands;
+  }
+
   save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext, prior?: Turn) {
     this.transaction(() => {
-      if (prior) this.updateTurn(prior);
+      if (prior) {
+        this.retainCommandEvents(prior);
+        this.updateTurn(prior);
+      }
+      this.retainCommandEvents(turn);
       if (edits?.length) this.countLines(turn, edits);
       this.db
         .prepare(

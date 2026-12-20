@@ -232,3 +232,92 @@ test('C1a recovery is selective, atomic and stable across two restarts', async (
   assert.deepEqual(hits, [7, 0]);
   assert.deepEqual(readFileSync(path), bytes);
 });
+
+test('B1 T377 T384 T409 command attempts retain log offsets and reconcile a single exit across restarts', (t) => {
+  let store;
+  t.after(() => store?.close());
+  const file = database(t);
+  store = new ChatStore(file);
+  const chatId = crypto.randomUUID();
+  const projectId = crypto.randomUUID();
+  const make = () => ({
+    id: crypto.randomUUID(),
+    projectId,
+    taskRevision: 2,
+    command: 'build',
+    cwd: dirname(file),
+    state: 'running',
+    dispatchedAt: 10,
+    backgroundAt: 11,
+    outputStart: 4,
+    output: 'abcd',
+  });
+  function seed(command, version) {
+    const turnId = crypto.randomUUID();
+    store.save(
+      { id: chatId, projectId, running: false, updated: version, version },
+      { id: turnId, chatId, bindingVersion: 3, status: 'completed', commands: [command] },
+    );
+    return { chatId, turnId, id: command.id };
+  }
+  const first = seed({ ...make(), timeout: 15, timeoutSource: 'agent' }, 1);
+  const next = seed(make(), 2);
+  const stale = store.findTurn(first.turnId);
+  const stopped = seed({ ...make(), state: 'cancelled' }, 3);
+  const record = (event, ref = first) => store.recordCommandEvent(ref, event);
+  const output = { kind: 'output', offset: 6, text: 'cdef' };
+  assert.equal(record(output), true);
+  assert.equal(record(output), false);
+  assert.equal(store.findCommand(chatId, first.id).command.output, 'abcdef');
+  assert.equal(record({ kind: 'output', offset: 14, text: 'tail' }), true);
+  const exit = { kind: 'exit', at: 20, exitCode: 7 };
+  assert.equal(record(exit, { ...first, chatId: crypto.randomUUID() }), false);
+  assert.equal(record(exit, { ...first, turnId: next.turnId }), false);
+  assert.equal(record(exit, stopped), true);
+  assert.equal(record({ kind: 'claim' }, stopped), false);
+  assert.equal(store.findCommand(chatId, stopped.id).command.state, 'cancelled');
+  assert.equal(record(exit), true);
+  assert.equal(record({ ...exit, exitCode: 0 }), false);
+  assert.equal(record({ kind: 'ack' }), false);
+  assert.equal(record({ kind: 'claim' }), true);
+  // A continuation may save a quota decision from a snapshot read before exit.
+  stale.quota = { log: [], lines: [] };
+  store.save(store.findChat(chatId), store.findTurn(stopped.turnId), undefined, undefined, stale);
+  assert.deepEqual(store.findTurn(first.turnId).quota, stale.quota);
+  assert.equal(store.findCommand(chatId, first.id).command.delivery, 'sending');
+  store.close();
+  store = new ChatStore(file);
+  const found = store.findCommand(chatId, first.id);
+  assert.equal(found.turnId, first.turnId);
+  assert.equal(found.bindingVersion, 3);
+  assert.equal(found.command.projectId, projectId);
+  assert.equal(found.command.taskRevision, 2);
+  assert.equal(found.command.delivery, 'sending');
+  assert.equal(found.command.exitCode, 7);
+  assert.equal(found.command.exitedAt, 20);
+  assert.equal(found.command.timeoutSource, 'agent');
+  assert.equal(found.command.timeout, 15);
+  assert.equal(found.command.outputStart, 14);
+  assert.equal(found.command.output, 'tail');
+  assert.equal(store.findCommand(crypto.randomUUID(), first.id), undefined);
+  assert.equal(record(output), false);
+  assert.equal(store.findCommand(chatId, first.id).command.output, 'tail');
+  assert.equal(record(exit), false);
+  assert.equal(record({ kind: 'claim' }), false);
+  assert.equal(record({ kind: 'ack' }), true);
+  assert.equal(record({ kind: 'ack' }), false);
+  const unknown = store.findCommand(chatId, next.id).command;
+  assert.equal(unknown.timeout, undefined);
+  assert.equal(unknown.exitCode, undefined);
+  assert.equal(unknown.state, 'interrupted');
+  assert.equal(unknown.delivery, undefined);
+  assert.equal(store.findTurn(next.turnId).status, 'completed');
+  assert.equal(record({ ...exit, exitCode: 0 }, next), true);
+  store.close();
+  store = new ChatStore(file);
+  assert.equal(store.findCommand(chatId, first.id).command.delivery, 'delivered');
+  const reconciled = store.findCommand(chatId, next.id).command;
+  assert.equal(reconciled.state, 'interrupted');
+  assert.equal(reconciled.exitCode, 0);
+  assert.equal(reconciled.delivery, undefined);
+});
