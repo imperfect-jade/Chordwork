@@ -228,6 +228,15 @@ const commandSchema = z.object({
     .optional(),
   requiresArtifact: id.optional(),
   queuedAt: count.optional(),
+  preview: z
+    .object({
+      url: z
+        .string()
+        .max(2048)
+        .regex(/^http:\/\/(?:127\.0\.0\.1|\[::1\]):\d+\/[^\s?#]*$/),
+      at: count,
+    })
+    .optional(),
   backgroundAt: count.optional(),
   exitedAt: count.optional(),
   delivery: z.enum(['pending', 'sending', 'delivered']).optional(),

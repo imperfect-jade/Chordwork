@@ -7,6 +7,7 @@ type StopReason = NonNullable<CommandRecord['stopReason']>;
 type Active = {
   ref: CommandRef;
   command: CommandRecord;
+  ready: AbortController;
   retainable: boolean;
   background(): boolean;
   detached: boolean;
@@ -63,6 +64,7 @@ export class CommandProcesses {
     options.signal.throwIfAborted();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const control = new AbortController();
+    const ready = new AbortController();
     const canBackground = prepared.host
       ? command.execution === 'escalated' &&
         command.approval === 'user' &&
@@ -126,6 +128,15 @@ export class CommandProcesses {
           ...(options.onChanges && { onChanges: options.onChanges }),
           signal: control.signal,
           ...(options.beforeStart && { beforeStart: options.beforeStart }),
+          ...(prepared.host &&
+            command.purpose === 'preview' && {
+              onReady: (url: string) => {
+                if (control.signal.aborted || command.preview || command.state !== 'running')
+                  return;
+                record({ kind: 'ready', url, at: Date.now() });
+                ready.abort();
+              },
+            }),
           onQueued: () => {
             command.queuedAt = Date.now();
             options.changed?.();
@@ -179,6 +190,7 @@ export class CommandProcesses {
       done,
       background,
       detached: false,
+      ready,
       retainable: command.execution === 'read-only' && !prepared.host && !prepared.outputDirectory,
     });
     return done;
@@ -210,6 +222,17 @@ export class CommandProcesses {
   private forTurn(chatId: string, turnId: string) {
     return [...this.active.values()].filter(
       (item) => item.ref.chatId === chatId && item.ref.turnId === turnId,
+    );
+  }
+
+  async waitForPreview(ref: CommandRef, signal: AbortSignal) {
+    const item = this.current(ref);
+    if (!item || item.command.preview) return;
+    await this.waitForBackground(
+      ref.chatId,
+      ref.turnId,
+      AbortSignal.any([signal, item.ready.signal, AbortSignal.timeout(20000)]),
+      [ref.id],
     );
   }
 

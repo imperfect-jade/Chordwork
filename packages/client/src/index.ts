@@ -152,6 +152,18 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   };
 }
 
+export function previewUrl(command: CommandRecord) {
+  if (
+    command.purpose === 'preview' &&
+    command.state === 'running' &&
+    command.stopRequestedAt === undefined &&
+    command.execution === 'escalated' &&
+    command.approval === 'user' &&
+    command.retained
+  )
+    return command.preview?.url;
+}
+
 export function commandPurpose(command: CommandRecord) {
   if (!command.purpose) return '';
   return { task: '工作任务', temporary: '临时验证', preview: '用户预览' }[command.purpose];

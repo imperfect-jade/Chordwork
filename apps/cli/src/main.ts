@@ -10,6 +10,7 @@ import {
   getHealth,
   limitKey,
   localAddress,
+  previewUrl,
   quotaDelta,
   quotaSummary,
   quotaWarning,
@@ -427,6 +428,7 @@ async function main() {
         : clean(
             [
               `${c.id} · ${c.backgroundAt === undefined ? '前台' : '后台'} · ${c.state}${commandExit(c)}`,
+              previewUrl(c) && `本机预览 · ${previewUrl(c)}`,
               c.outputStart > offset ? '［已省略较早的输出］' : '',
               c.output,
               c.error,

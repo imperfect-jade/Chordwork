@@ -22,6 +22,7 @@ import {
   fileApprovalDetail,
   fullWarning,
   pendingQuestion,
+  previewUrl,
   type QuestionCard,
   type QuestionReply,
   quotaSummary,
@@ -104,6 +105,7 @@ function fileApprovalSummary(turn: Turn) {
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
     `${shellLabel(command)} · ${waitingForWrite(command) ? '等待写入' : command.state}${commandExit(command)}${command.purpose ? ` · ${commandPurpose(command)}` : ''}`,
+    ...(previewUrl(command) ? [`本机预览 · ${previewUrl(command)}`] : []),
     commandApproval(command),
     ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
@@ -372,6 +374,7 @@ export async function exchange(
   const commandUpdates = new Map<
     string,
     {
+      ready: boolean;
       queued: boolean;
       background: boolean;
       offset: number;
@@ -504,7 +507,10 @@ export async function exchange(
             if (status) console.error(status);
           }
         }
+        const url = previewUrl(command);
+        if (!json && previous && !previous.ready && url) console.error(clean(`本机预览 · ${url}`));
         commandUpdates.set(command.id, {
+          ready: !!url,
           queued,
           background: command.backgroundAt !== undefined,
           offset: command.outputStart + command.output.length,

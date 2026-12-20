@@ -2,6 +2,7 @@ import type { CommandRecord } from '@chordwork/contracts';
 
 export type CommandRef = { chatId: string; turnId: string; id: string };
 export type CommandEvent =
+  | { kind: 'ready'; url: string; at: number }
   | { kind: 'output'; offset: number; text: string }
   | { kind: 'stop'; at: number; reason: NonNullable<CommandRecord['stopReason']> }
   | { kind: 'end'; at: number; state: 'cancelled' | 'timed-out' | 'failed'; exitCode?: number }
@@ -17,6 +18,21 @@ export function applyCommandEvent(command: CommandRecord, event: CommandEvent): 
     return true;
   }
   if (command.dispatchedAt === undefined || command.exitCode !== undefined) return false;
+  if (event.kind === 'ready') {
+    if (
+      command.state !== 'running' ||
+      command.purpose !== 'preview' ||
+      command.execution !== 'escalated' ||
+      command.approval !== 'user' ||
+      !command.retained ||
+      command.stopReason ||
+      command.preview ||
+      command.backgroundAt === undefined
+    )
+      return false;
+    command.preview = { url: event.url, at: event.at };
+    return true;
+  }
   if (event.kind === 'stop') {
     if (command.state !== 'running' || command.stopRequestedAt !== undefined) return false;
     command.stopReason = event.reason;

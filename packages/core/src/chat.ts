@@ -1173,6 +1173,11 @@ export class Conversations {
         state: c.state,
         exitCode: c.exitCode,
         inputStatus: inputs,
+        ...(c.purpose === 'preview' &&
+          c.state === 'running' &&
+          c.stopRequestedAt === undefined && {
+            preview: c.preview ?? { state: c.execution === 'escalated' ? 'unverified' : 'offline' },
+          }),
         ...(c.artifact && {
           artifact: {
             path: c.artifact.path,
@@ -1225,6 +1230,19 @@ export class Conversations {
         job.waiting = controller;
         clearTimeout(job.idle);
         try {
+          if (mode === 'ready') {
+            const target = items[0];
+            if (items.length !== 1 || !target || target.c.purpose !== 'preview')
+              throw new ChatError(400, '请选择一个预览服务等待就绪');
+            if (target.c.execution === 'escalated')
+              await this.processes.waitForPreview(
+                target.ref,
+                AbortSignal.any([controller.signal, signal]),
+              );
+            signal.throwIfAborted();
+            controller.signal.throwIfAborted();
+            return JSON.stringify(lookup().map(describe));
+          }
           const waiting = items.map(({ ref }) =>
             this.processes.waitForBackground(
               chat.id,

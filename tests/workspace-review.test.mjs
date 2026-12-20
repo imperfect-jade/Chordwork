@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { localFolders, ProjectFiles } from '@chordwork/adapters';
@@ -117,7 +118,7 @@ async function session(t, reply, selectShell) {
     }
     assert.fail('missing terminal event');
   }
-  return { root, cli, web, chatId, projectId, run, requests: mock.requests };
+  return { origin, root, cli, web, chatId, projectId, run, requests: mock.requests };
 }
 
 test('a project downgrade removes tools from an existing inherited session and preserves manual access', async (t) => {
@@ -1074,7 +1075,7 @@ for (const mode of ['deny', 'finish', 'cancel']) {
   }, async (t) => {
     const input = '请为我启动本机预览';
     const nonce = crypto.randomUUID();
-    const { root, web, cli, chatId, requests, run } = await session(t, (body, n) => {
+    const { origin, root, web, cli, chatId, requests, run } = await session(t, (body, n) => {
       if (n === 1)
         return {
           tool: 'powershell',
@@ -1087,6 +1088,8 @@ for (const mode of ['deny', 'finish', 'cancel']) {
           },
         };
       const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+      if (n === 3 && mode === 'finish' && id)
+        return { tool: 'wait_commands', args: { ids: [id], mode: 'ready' } };
       if (n === 2 && mode === 'finish')
         return { tool: 'write', args: { path: 'notes.md', content: 'independent work' } };
       if (n === 2 && mode === 'cancel' && id) return { tool: 'wait_commands', args: { ids: [id] } };
@@ -1100,8 +1103,8 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       join(root, 'serve.cjs'),
       `
    require('node:fs').appendFileSync('starts.txt','1');
-   const server=require('node:http').createServer((req,res)=>res.end('${nonce}'));
-   server.listen(0,'127.0.0.1',()=>console.log('port',server.address().port));
+   const server=require('node:http').createServer((req,res)=>{res.statusCode=req.url==='/app/'?200:404;res.end('${nonce}');});
+   server.listen(0,'127.0.0.1',()=>console.log('port',server.address().port,'Local: http://localhost:'+server.address().port+'/app/'));
    setTimeout(()=>process.exit(1),35000);
  `,
     );
@@ -1151,6 +1154,20 @@ for (const mode of ['deny', 'finish', 'cancel']) {
     assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8'), '1');
     const url = `http://127.0.0.1:${port}/`;
     assert.equal(await (await fetch(url)).text(), nonce);
+    let link;
+    if (mode === 'finish' && process.env.CHORDWORK_BROWSER_CHANNEL) {
+      const { chromium } = createRequire(import.meta.url)('playwright');
+      const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
+      t.after(() => browser.close());
+      const page = await browser.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(`${origin}/#pair=${await cli.pairingCode()}`);
+      await page.getByText(input, { exact: true }).first().click();
+      link = page.getByRole('link', { name: /打开本机预览/ });
+      assert.equal(await link.getAttribute('href'), `${url}app/`);
+      const [preview] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+      await preview.getByText(nonce, { exact: true }).waitFor();
+    }
     const ref = { chatId, turnId: turn.id, id: command.id };
     const events = cli.events(AbortSignal.timeout(12000));
     await events.next();
@@ -1164,7 +1181,12 @@ for (const mode of ['deny', 'finish', 'cancel']) {
         break;
     }
     await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
-    assert.equal(requests.length, mode === 'finish' ? 3 : 2);
+    if (mode === 'finish') {
+      assert.equal(command.preview?.url, `${url}app/`);
+      assert.ok(JSON.stringify(requests.at(-1).body.messages).includes(`${url}app/`));
+    }
+    await link?.waitFor({ state: 'detached' });
+    assert.equal(requests.length, mode === 'finish' ? 4 : 2);
     if (mode === 'finish') {
       assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'independent work');
       assert.deepEqual(

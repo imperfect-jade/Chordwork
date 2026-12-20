@@ -26,6 +26,7 @@ import { queryGit } from './git.js';
 import { editGitIndex } from './git-edit.js';
 import { prepareGitOperation } from './git-version.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
+import { hostPreviewProbe } from './preview.js';
 import { runMxc, UnconfirmedExit } from './process.js';
 import { windowsToolchain } from './toolchain.js';
 
@@ -173,7 +174,7 @@ export function prepareWindowsCommand(
     toolchain: toolchain.tools,
     outputDirectory,
     artifact: input.artifact,
-    async run({ signal, onData, onChanges, onStarted, onQueued, beforeStart }) {
+    async run({ signal, onData, onChanges, onStarted, onQueued, beforeStart, onReady }) {
       signal.throwIfAborted();
       const hostPreview = host && input.purpose === 'preview';
       const release = outputDirectory
@@ -205,15 +206,22 @@ export function prepareWindowsCommand(
             if (host) {
               verify();
               onStarted?.();
-              result = await runHost(
-                toolchain.launcher,
-                powershell,
-                command,
-                scope.cwd,
-                timeout,
-                signal,
-                emit,
-              );
+              const probe = hostPreview && onReady ? hostPreviewProbe(signal, onReady) : undefined;
+              const start = () =>
+                runHost(
+                  toolchain.launcher,
+                  powershell,
+                  command,
+                  scope.cwd,
+                  timeout,
+                  signal,
+                  (text) => {
+                    const filtered = mask(text);
+                    onData(filtered);
+                    probe?.output(filtered);
+                  },
+                );
+              result = await (probe ? probe.run(start) : start());
             } else {
               const launch = toolchain.launcher
                 ? bashLaunch(toolchain.launcher, command)

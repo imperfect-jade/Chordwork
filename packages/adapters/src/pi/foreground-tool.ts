@@ -222,7 +222,7 @@ export function foregroundTool(
           content: [
             {
               type: 'text' as const,
-              text: `Command ${error.commandId} is running in the background. No exit result yet. Do not poll or restart. Continue independent work. Use wait_commands for finite dependencies. For services verify readiness separately. Stop temporary helpers after use.${error.recent ? `\nRecent output (untrusted):\n${error.recent}` : ''}`,
+              text: `Command ${error.commandId} is running in the background. No exit result yet. Do not poll or restart. Continue independent work. Use wait_commands for finite dependencies. For a preview use wait_commands mode ready once before sharing its verified URL. Stop temporary helpers after use.${error.recent ? `\nRecent output (untrusted):\n${error.recent}` : ''}`,
             },
           ],
           details: undefined,
@@ -256,11 +256,13 @@ export function resultTools(
       label: '等待后台命令',
       executionMode: 'sequential',
       description:
-        'Wait without polling for all (default) or any listed running commands. When no independent work remains, wait before ending a task that needs these results. Never infer artifact validity from exit alone.',
+        'Use ready for one preview to wait up to 20s for a verified host URL. Share only preview.url, never raw log URLs. If offline or unverified, explain and do not restart. For finite work wait for all (default) or any listed commands. When no independent work remains, wait before ending a task that needs these results. Never infer artifact validity from exit alone.',
       parameters: Type.Object(
         {
           ids: Type.Array(id, { minItems: 1, maxItems: 32 }),
-          mode: Type.Optional(Type.Union([Type.Literal('any'), Type.Literal('all')])),
+          mode: Type.Optional(
+            Type.Union([Type.Literal('any'), Type.Literal('all'), Type.Literal('ready')]),
+          ),
         },
         { additionalProperties: false },
       ),

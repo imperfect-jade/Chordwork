@@ -8,6 +8,7 @@ import {
   commandTimeout,
   fileApprovalDetail,
   gitLabel,
+  previewUrl,
   runsOnHost,
   shellLabel,
   type Turn,
@@ -296,34 +297,54 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
       c.tracking?.state !== 'tracked',
   );
   return (
-    <details className="commandHistory">
-      <summary>
-        {records.some((c) => c.state === 'reviewing') && '独立审查中 · '}命令记录 · {records.length}{' '}
-        条{records.some(waitingForWrite) && ' · 等待写入'}
-        {records.some((c) => c.state === 'running' && !waitingForWrite(c)) && ' · 运行中'}
-        {failed > 0 && ` · ${failed} 条异常`}
-        {partial && ' · 部分输出需核对'}
-      </summary>
-      {records.map((c) => (
-        <details key={c.id}>
-          <summary>
-            <span className="commandTitle">
-              <span>
-                {shellLabel(c)} · {c.command.split('\n')[0]}
+    <>
+      {records.map((c) => {
+        const url = previewUrl(c);
+        if (c.purpose !== 'preview' || c.state !== 'running' || c.stopRequestedAt !== undefined)
+          return null;
+        return (
+          <div key={c.id} className="commandScope">
+            {url ? (
+              <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                打开本机预览 · {url}
+              </a>
+            ) : c.execution === 'escalated' ? (
+              '预览进程运行中 · 尚未确认访问地址'
+            ) : (
+              '离线预览 · 宿主浏览器不可达'
+            )}
+          </div>
+        );
+      })}
+      <details className="commandHistory">
+        <summary>
+          {records.some((c) => c.state === 'reviewing') && '独立审查中 · '}命令记录 ·{' '}
+          {records.length} 条{records.some(waitingForWrite) && ' · 等待写入'}
+          {records.some((c) => c.state === 'running' && !waitingForWrite(c)) && ' · 运行中'}
+          {failed > 0 && ` · ${failed} 条异常`}
+          {partial && ' · 部分输出需核对'}
+        </summary>
+        {records.map((c) => (
+          <details key={c.id}>
+            <summary>
+              <span className="commandTitle">
+                <span>
+                  {shellLabel(c)} · {c.command.split('\n')[0]}
+                </span>
+                <span>
+                  {c.backgroundAt !== undefined ? '后台 · ' : ''}
+                  {waitingForWrite(c) ? '等待写入' : states[c.state]}
+                  {commandExit(c)}
+                </span>
               </span>
-              <span>
-                {c.backgroundAt !== undefined ? '后台 · ' : ''}
-                {waitingForWrite(c) ? '等待写入' : states[c.state]}
-                {commandExit(c)}
-              </span>
-            </span>
-          </summary>
-          {c.managed && c.state === 'running' && (
-            <ProcessActions client={client} turn={turn} command={c} />
-          )}
-          <CommandDetail command={c} />
-        </details>
-      ))}
-    </details>
+            </summary>
+            {c.managed && c.state === 'running' && (
+              <ProcessActions client={client} turn={turn} command={c} />
+            )}
+            <CommandDetail command={c} />
+          </details>
+        ))}
+      </details>
+    </>
   );
 }

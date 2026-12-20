@@ -240,7 +240,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
     stop(id: string): Promise<string>;
     notice(): string | undefined;
     received(): void;
-    wait(ids: string[], mode: 'any' | 'all', signal: AbortSignal): Promise<string>;
+    wait(ids: string[], mode: 'any' | 'all' | 'ready', signal: AbortSignal): Promise<string>;
     log(id: string, offset: number, length: number): string;
   };
   command?(
@@ -294,6 +294,7 @@ export interface PreparedCommand {
   run(
     options: CommandOptions & {
       beforeStart?(): void;
+      onReady?(url: string): void;
       onQueued?(): void;
       onStarted?(): void;
       onChanges?(changes: CommandChanges): void;
