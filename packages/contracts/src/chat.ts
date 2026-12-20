@@ -227,13 +227,13 @@ const commandSchema = z.object({
   error: z.string().optional(),
 });
 export const commandControlSchema = reviewTakeoverSchema.extend({
-  action: z.enum(['read', 'background', 'detach', 'stop']),
+  action: z.enum(['read', 'background', 'retain', 'stop']),
   offset: count.optional(),
 });
 export type CommandControl = z.infer<typeof commandControlSchema>;
 export const commandSnapshotSchema = z.object({
   command: commandSchema,
-  actions: z.array(z.enum(['background', 'detach', 'stop'])),
+  actions: z.array(z.enum(['background', 'retain', 'stop'])),
 });
 export type CommandDecision = z.infer<typeof commandDecisionSchema>;
 export type CommandRecord = z.infer<typeof commandSchema>;

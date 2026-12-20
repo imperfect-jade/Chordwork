@@ -137,7 +137,7 @@ interface Job {
   monitor: LoopMonitor;
   notice?: string;
   waiting?: AbortController;
-  stopped?: 'detached' | 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
+  stopped?: 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
   backgroundCommands?: boolean;
@@ -1093,7 +1093,8 @@ export class Conversations {
       )
         return [];
       const prior =
-        previous?.status === 'paused' && previous.commands?.some((c) => c.retained)
+        (previous?.status === 'paused' || previous?.status === 'completed') &&
+        previous.commands?.some((c) => c.retained)
           ? this.store.findTurn(previous.id)
           : undefined;
       return [turn, prior].flatMap((owner) =>
@@ -1217,7 +1218,7 @@ export class Conversations {
   }
   controlCommand(input: CommandControl): {
     command: CommandRecord;
-    actions: ('stop' | 'background' | 'detach')[];
+    actions: ('stop' | 'background' | 'retain')[];
   } {
     const { chatId, turnId, id, action, offset = 0 } = input;
     const job = this.jobs.get(chatId);
@@ -1242,38 +1243,22 @@ export class Conversations {
       throw new ChatError(403, '项目授权或绑定已失效');
     if (!this.access) throw new ChatError(403, '项目访问已停用');
     this.access(project).files.checkAvailable();
-    const actions: ('stop' | 'background' | 'detach')[] = [];
-    const running = turn.commands?.filter((c) => c.state === 'running') ?? [];
+    const actions: ('stop' | 'background' | 'retain')[] = [];
+
     if (command.state === 'running' && command.stopRequestedAt === undefined) {
       if (active && !active.stopped) {
         actions.push('stop');
         if (command.startedAt !== undefined && command.backgroundAt === undefined)
           actions.push('background');
-        if (
-          !active.question &&
-          !active.approval &&
-          !active.reviewStop &&
-          running.every(
-            (c) =>
-              c.managed &&
-              c.startedAt !== undefined &&
-              Date.now() - c.startedAt >= 10000 &&
-              c.backgroundAt !== undefined &&
-              c.stopRequestedAt === undefined,
-          )
-        )
-          actions.push('detach');
+        if (command.backgroundAt !== undefined && !command.retained) actions.push('retain');
       } else if (command.retained) actions.push('stop');
       const repeated =
         (action === 'background' && command.backgroundAt !== undefined) ||
-        (action === 'detach' && command.retained);
+        (action === 'retain' && command.retained);
       if (action !== 'read' && !repeated) {
         if (!actions.includes(action)) throw new ChatError(409, '命令操作已失效');
-        if (action === 'detach' && active) {
-          for (const c of running)
-            if (!this.processes.retain({ chatId, turnId, id: c.id }, true))
-              throw new ChatError(409, '进程无法保留');
-          this.stop(active, 'detached');
+        if (action === 'retain') {
+          if (!this.processes.retain(input, true)) throw new ChatError(409, '进程无法保留');
         } else if (action === 'background') {
           if (!this.processes.background(input)) throw new ChatError(409, '当前命令无法转入后台');
         } else {
@@ -1801,10 +1786,13 @@ export class Conversations {
       clearTimeout(job.idle);
       clearTimeout(job.flush);
       if (turn.loop?.state === 'suspect' || turn.loop?.state === 'warn') turn.loop.state = 'closed';
-      if (job.stopped === 'detached') {
+      if (
+        job.stopped === 'cancelled' &&
+        turn.commands?.some((c) => c.retained && c.state === 'running')
+      ) {
         turn.status = 'paused';
         turn.error = null;
-        turn.handoff = '已暂停本轮，仅保留后台命令。结果保存在命令记录中，下一次输入时可继续。';
+        turn.handoff = '已暂停本轮，选定的后台命令仍在运行。可在命令记录中查看或停止。';
       } else if (job.stopped === 'loop') {
         turn.status = 'paused';
         turn.error = null;

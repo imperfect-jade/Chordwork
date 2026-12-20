@@ -522,7 +522,9 @@ test('B5 T380 T381 T410 detached MXC result waits for the next user input', {
       await new Promise((resolve) =>
         setTimeout(resolve, Math.max(0, c.startedAt + 10200 - Date.now())),
       );
-      await web.controlCommand({ ...ref, action: 'detach' });
+      await web.controlCommand({ ...ref, action: 'retain' });
+      assert.equal((await cli.history(chatId)).chat.running, true);
+      await cli.cancel(chatId, ref.turnId);
       assert.equal((await result).status, 'paused');
     }
     if (

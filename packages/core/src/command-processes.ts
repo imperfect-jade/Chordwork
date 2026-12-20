@@ -10,6 +10,7 @@ type Active = {
   retainable: boolean;
   background(): boolean;
   detached: boolean;
+  releaseTurn?: () => void;
   stop(reason: StopReason): void;
   done: Promise<CommandResult>;
 };
@@ -172,6 +173,7 @@ export class CommandProcesses {
     )
       return false;
     item.command.retained = keep;
+    if (keep) item.releaseTurn?.();
     return true;
   }
 
@@ -192,7 +194,18 @@ export class CommandProcesses {
         (ids ? ids.includes(item.command.id) : !item.command.retained),
     );
     if (!pending.length || signal?.aborted) return;
-    const finished = Promise.allSettled(pending.map((item) => item.done));
+    // Retention releases final cleanup only. An explicit wait still needs the exit.
+    const finished = Promise.allSettled(
+      pending.map((item) => {
+        if (ids) return item.done;
+        return Promise.race([
+          item.done,
+          new Promise<void>((resolve) => {
+            item.releaseTurn = resolve;
+          }),
+        ]);
+      }),
+    );
     if (!signal) {
       await finished;
       return;

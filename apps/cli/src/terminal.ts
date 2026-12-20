@@ -471,7 +471,7 @@ export async function exchange(
           )
             console.error(
               clean(
-                `\n${command.backgroundAt !== undefined ? '后台' : '前台'} · process ${chatId} ${turn.id} ${command.id} read|background|detach|stop`,
+                `\n${command.backgroundAt !== undefined ? '后台' : '前台'} · process ${chatId} ${turn.id} ${command.id} read|background|retain|stop`,
               ),
             );
           const offset = previous?.offset ?? 0;

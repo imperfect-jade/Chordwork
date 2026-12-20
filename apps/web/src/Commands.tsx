@@ -7,13 +7,12 @@ import {
   commandTimeout,
   fileApprovalDetail,
   gitLabel,
-  pendingQuestion,
   runsOnHost,
   shellLabel,
   type Turn,
 } from '@chordwork/client';
 import { Terminal } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 const states = {
   reviewing: '独立审查中',
@@ -232,19 +231,7 @@ function ProcessActions({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const latestStart = Math.max(
-    ...(turn.commands ?? []).filter((c) => c.state === 'running').map((c) => c.startedAt ?? 0),
-  );
-  const [readyAt, setReadyAt] = useState<number>();
-  useEffect(() => {
-    if (!latestStart || command.retained) return;
-    const timer = setTimeout(
-      () => setReadyAt(latestStart),
-      Math.max(0, latestStart + 10000 - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [latestStart, command.retained]);
-  async function act(action: 'background' | 'detach' | 'stop') {
+  async function act(action: 'background' | 'retain' | 'stop') {
     setBusy(true);
     setError('');
     try {
@@ -272,27 +259,16 @@ function ProcessActions({
               转入后台
             </button>
           )}
-          {readyAt === latestStart &&
-            !pendingQuestion(turn) &&
-            !command.retained &&
+          {command.retained ? (
+            <span>本轮结束后继续运行</span>
+          ) : (
             command.backgroundAt !== undefined &&
-            turn.status === 'running' &&
-            !turn.fileApproval &&
-            !turn.webApproval &&
-            turn.commands?.every(
-              (c) =>
-                (c.state !== 'waiting' && c.state !== 'reviewing' && c.state !== 'running') ||
-                (c.backgroundAt !== undefined && c.stopRequestedAt === undefined),
-            ) && (
-              <button
-                disabled={busy}
-                type="button"
-                title="暂停本轮，保留本轮全部后台命令。下次输入时继续。"
-                onClick={() => void act('detach')}
-              >
-                仅后台运行（暂停本轮）
+            turn.status === 'running' && (
+              <button type="button" disabled={busy} onClick={() => void act('retain')}>
+                本轮结束后保留
               </button>
-            )}
+            )
+          )}
           <button disabled={busy} type="button" onClick={() => void act('stop')}>
             停止命令
           </button>
