@@ -1273,3 +1273,58 @@ test('B3 T388 unconfirmed MXC exit blocks the next project writer', { skip: !liv
   );
   await assert.rejects(prepare().run(options), { status: 409, message: /退出状态未知/ });
 });
+
+test('B6b T404 nested MXC writers wait for exit, unrelated work proceeds and cancellation drops the waiter', {
+  skip: !live,
+}, async (t) => {
+  const { root, project, files, privateRoot } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const child = join(project, 'child');
+  mkdirSync(child);
+  const nested = new ProjectFiles(
+    localFolders.bind(child, false, []),
+    join(privateRoot, 'chat.sqlite'),
+  );
+  const options = { signal: AbortSignal.timeout(30000), onData() {} };
+  const writer = (scope, command) =>
+    prepareWindowsCommand(scope, { command }, undefined, { writable: true });
+  const started = Promise.withResolvers();
+  const stop = new AbortController();
+  const holder = writer(files, 'Start-Sleep -Seconds 20').run({
+    ...options,
+    signal: stop.signal,
+    onStarted: started.resolve,
+  });
+  try {
+    await started.promise;
+    const cancel = new AbortController();
+    let queued = 0;
+    const blocked = writer(nested, 'Set-Content forbidden.txt bad').run({
+      ...options,
+      signal: cancel.signal,
+      onQueued() {
+        queued++;
+      },
+    });
+    const next = writer(nested, 'Set-Content final.txt done').run({
+      ...options,
+      onQueued() {
+        queued++;
+      },
+    });
+    const read = await prepareWindowsCommand(nested, { command: 'Get-Location' }).run(options);
+    cancel.abort();
+    const cancelled = await Promise.allSettled([blocked]);
+    stop.abort();
+    await holder;
+    assert.equal((await next).exitCode, 0);
+    assert.equal(read.exitCode, 0);
+    assert.equal(queued, 2);
+    assert.equal(cancelled[0].status, 'rejected');
+    assert.equal(existsSync(join(child, 'forbidden.txt')), false);
+    assert.equal(readFileSync(join(child, 'final.txt'), 'utf8').trim(), 'done');
+  } finally {
+    stop.abort();
+    await holder;
+  }
+});

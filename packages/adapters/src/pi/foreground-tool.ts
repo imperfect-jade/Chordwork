@@ -71,7 +71,7 @@ export function foregroundTool(
           minItems: 1,
           maxItems: 16,
           description:
-            'For explicit background tasks only. List relevant project text files to compare at result delivery. inputs_changed or inputs_unverified cannot prove the current version passed. declared_inputs_match covers only listed files, not other dependencies.',
+            'For finite tasks. List relevant project text files to recheck before writable execution or at background result delivery. inputs_changed or inputs_unverified cannot prove the current version passed. declared_inputs_match covers only listed files, not other dependencies.',
         }),
       ),
       background: Type.Optional(

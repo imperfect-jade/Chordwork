@@ -27,6 +27,7 @@ import {
   quotaSummary,
   runsOnHost,
   shellLabel,
+  waitingForWrite,
 } from '@chordwork/client';
 import { fileCommand, fileSummary } from './files.js';
 import {
@@ -102,7 +103,7 @@ function fileApprovalSummary(turn: Turn) {
 
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
-    `${shellLabel(command)} · ${command.state}${commandExit(command)}${command.purpose ? ` · ${commandPurpose(command)}` : ''}`,
+    `${shellLabel(command)} · ${waitingForWrite(command) ? '等待写入' : command.state}${commandExit(command)}${command.purpose ? ` · ${commandPurpose(command)}` : ''}`,
     commandApproval(command),
     ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,
@@ -370,7 +371,13 @@ export async function exchange(
   let notified = false;
   const commandUpdates = new Map<
     string,
-    { background: boolean; offset: number; state: CommandRecord['state']; stopping: boolean }
+    {
+      queued: boolean;
+      background: boolean;
+      offset: number;
+      state: CommandRecord['state'];
+      stopping: boolean;
+    }
   >();
   let lastLoop = '';
   let lastApproval: string | undefined;
@@ -451,6 +458,7 @@ export async function exchange(
       }
       for (const command of turn.commands ?? []) {
         const previous = commandUpdates.get(command.id);
+        const queued = waitingForWrite(command);
         if (
           (!previous && !json) ||
           (command.state === 'waiting' && previous?.state !== 'waiting')
@@ -482,13 +490,14 @@ export async function exchange(
           if (
             previous &&
             (previous.state !== command.state ||
+              previous.queued !== queued ||
               (!previous.stopping && command.stopRequestedAt !== undefined)) &&
             command.state !== 'waiting'
           ) {
             const exitCode = commandExit(command);
             console.error(
               clean(
-                `\n${shellLabel(command)} · ${command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
+                `\n${shellLabel(command)} · ${queued ? '等待写入' : command.state}${exitCode}${command.error ? ` · ${command.error}` : ''}`,
               ),
             );
             const status = commandFileStatus(command);
@@ -496,6 +505,7 @@ export async function exchange(
           }
         }
         commandUpdates.set(command.id, {
+          queued,
           background: command.backgroundAt !== undefined,
           offset: command.outputStart + command.output.length,
           state: command.state,

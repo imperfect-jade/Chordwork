@@ -112,6 +112,11 @@ export class CommandProcesses {
         return prepared.run({
           ...(options.onChanges && { onChanges: options.onChanges }),
           signal: control.signal,
+          ...(options.beforeStart && { beforeStart: options.beforeStart }),
+          onQueued: () => {
+            command.queuedAt = Date.now();
+            options.changed?.();
+          },
           onStarted: () => {
             if (command.startedAt !== undefined) return;
             command.startedAt = Date.now();

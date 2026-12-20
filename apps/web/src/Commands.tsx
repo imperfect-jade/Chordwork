@@ -11,6 +11,7 @@ import {
   runsOnHost,
   shellLabel,
   type Turn,
+  waitingForWrite,
 } from '@chordwork/client';
 import { Terminal } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -298,7 +299,8 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
     <details className="commandHistory">
       <summary>
         {records.some((c) => c.state === 'reviewing') && '独立审查中 · '}命令记录 · {records.length}{' '}
-        条{records.some((c) => c.state === 'running') && ' · 运行中'}
+        条{records.some(waitingForWrite) && ' · 等待写入'}
+        {records.some((c) => c.state === 'running' && !waitingForWrite(c)) && ' · 运行中'}
         {failed > 0 && ` · ${failed} 条异常`}
         {partial && ' · 部分输出需核对'}
       </summary>
@@ -311,7 +313,7 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
               </span>
               <span>
                 {c.backgroundAt !== undefined ? '后台 · ' : ''}
-                {states[c.state]}
+                {waitingForWrite(c) ? '等待写入' : states[c.state]}
                 {commandExit(c)}
               </span>
             </span>

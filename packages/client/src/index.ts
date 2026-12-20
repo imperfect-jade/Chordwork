@@ -248,6 +248,12 @@ export function commandApproval(command: CommandRecord) {
     .join(' · ');
 }
 
+export function waitingForWrite(command: CommandRecord) {
+  return (
+    command.state === 'running' && command.queuedAt !== undefined && command.startedAt === undefined
+  );
+}
+
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
   if (command.execution === 'escalated' && command.state === 'waiting')
@@ -255,7 +261,14 @@ export function commandFileStatus(command: CommandRecord) {
   if (command.state === 'reviewing') return '审查结果只对本次命令生效。';
   if (command.state === 'waiting')
     return '可覆盖或删除目录内的已有文件。通过检查的文本变更将随会话保存在本机。敏感、二进制或超限内容等可能无法撤销。';
+  if (waitingForWrite(command)) return '等待重叠目录的写入结束，命令尚未启动。终止本轮可取消等待。';
   if (command.state === 'running') return '正在跟踪命令变更，请避免同时编辑。';
+  if (
+    command.queuedAt !== undefined &&
+    command.startedAt === undefined &&
+    command.state !== 'interrupted'
+  )
+    return '等待结束，命令未启动。';
   const tracking = command.tracking;
   if (!tracking || tracking.state === 'unavailable')
     return '没有可靠的命令文件记录，请手动核对工作区。';

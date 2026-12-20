@@ -12,8 +12,9 @@ import {
 import { join } from 'node:path';
 import test from 'node:test';
 import { localFolders, ProjectFiles } from '@chordwork/adapters';
-import { ChatClient, showInTaskPanel } from '@chordwork/client';
+import { ChatClient, commandFileStatus, showInTaskPanel, waitingForWrite } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
+import { reserveWriter } from '../packages/adapters/dist/sandbox/writers.js';
 import { modelServer, setupModel } from './support/model.mjs';
 import { liveShell, projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
@@ -83,14 +84,21 @@ async function session(t, reply, selectShell) {
     defaultPermission: 'workspace-write',
   });
   const chatId = crypto.randomUUID();
-  async function run(version, permission, onWaiting, waitMs = 15000, input = 'check fixture') {
+  async function run(
+    version,
+    permission,
+    onWaiting,
+    waitMs = 15000,
+    input = 'check fixture',
+    conversation = chatId,
+  ) {
     const id = crypto.randomUUID();
     let handled = false;
     for await (const e of cli.events(AbortSignal.timeout(waitMs))) {
       if (e.type === 'ready')
         await web.send({
           id,
-          chatId,
+          chatId: conversation,
           projectId,
           version,
           permission,
@@ -827,4 +835,125 @@ test('B6a inaccessible inputs prevent launch, missing evidence cannot certify th
   assert.ok(
     requests.some(({ body }) => JSON.stringify(body.messages).includes('inputs_unverified')),
   );
+});
+
+for (const action of ['changed', 'cancel', 'resume']) {
+  test(`B6b T404 rechecks a queued session before launch: ${action}`, async (t) => {
+    const path = 'source.txt';
+    const { root, chatId, projectId, web, cli, run, requests } = await session(
+      t,
+      (_, n) =>
+        n === 1
+          ? { tool: 'powershell', args: { command: 'Write-Output ready', inputs: [path] } }
+          : { parts: ['done'] },
+      async (kind) => ({
+        kind,
+        backgroundCommands: true,
+        prepareCommand: () => ({
+          cwd: root,
+          outputDirectory: root,
+          shell: { kind, path: 'powershell.exe' },
+          async run({ signal, onQueued, beforeStart, onStarted, onData }) {
+            const release = await reserveWriter(root, signal, onQueued);
+            try {
+              signal.throwIfAborted();
+              beforeStart();
+              onStarted();
+              onData('ready');
+              return { state: 'exited', exitCode: 0 };
+            } finally {
+              release();
+            }
+          },
+        }),
+      }),
+    );
+    writeFileSync(join(root, path), 'base');
+    const signal = AbortSignal.timeout(25000);
+    const release = await reserveWriter(join(root, 'build'), signal);
+    const stream = web.events(signal);
+    await stream.next();
+    const result = run(0, 'workspace-write', undefined, 30000);
+    try {
+      for await (const event of stream) {
+        const command = event.turn?.commands?.[0];
+        if (!command?.queuedAt) continue;
+        assert.equal(waitingForWrite(command), true);
+        assert.match(commandFileStatus(command), /尚未启动/);
+        assert.equal(command.startedAt, undefined);
+        assert.equal(requests.length, 1);
+        if (action === 'changed') writeFileSync(join(root, path), 'modified');
+        if (action === 'cancel') {
+          await assert.rejects(cli.setPermission({ projectId, mode: 'read-only' }), {
+            status: 409,
+          });
+          await web.cancel(chatId, event.turn.id);
+        }
+        break;
+      }
+    } finally {
+      release();
+    }
+    const turn = await result;
+    const [command] = turn.commands;
+    assert.ok(command.queuedAt);
+    assert.equal(waitingForWrite(command), false);
+    assert.equal(command.startedAt !== undefined, action === 'resume');
+    if (action === 'resume') assert.match(command.output, /ready/);
+    if (action === 'changed') assert.match(command.error, /输入已变化/);
+    if (action === 'cancel') {
+      await cli.setPermission({ projectId, mode: 'read-only' });
+      assert.equal(requests.length, 1);
+    }
+  });
+}
+
+test('B6b T404 sibling writes proceed, unknown exit blocks both ancestors and descendants', async () => {
+  const signal = AbortSignal.timeout(3000);
+  const root = join(process.cwd(), crypto.randomUUID());
+  const first = await reserveWriter(join(root, 'a'), signal);
+  const sibling = await reserveWriter(join(root, 'ab'), signal);
+  sibling();
+  const waiting = reserveWriter(root, signal);
+  first(true);
+  await assert.rejects(waiting, { status: 409 });
+  await assert.rejects(reserveWriter(join(root, 'a', 'nested'), signal), { status: 409 });
+  (await reserveWriter(join(root, 'b'), signal))();
+});
+
+test('B6b T404 two chat sessions start each MXC writer once and in exit order', {
+  skip: !liveShell,
+}, async (t) => {
+  const { cli, web, run, chatId, requests } = await session(t, (_, n) => {
+    if (n === 1) return { tool: 'powershell', args: { command: 'Start-Sleep -Seconds 40' } };
+    if (n === 2) return { tool: 'powershell', args: { command: 'Write-Output second' } };
+    return { parts: ['done'] };
+  });
+  const other = crypto.randomUUID();
+  const events = web.events(AbortSignal.timeout(35000));
+  await events.next();
+  const first = run(0, 'workspace-write', (d) => cli.decideCommand(d), 50000);
+  let second;
+  let id;
+  for await (const event of events) {
+    const c = event.turn?.commands?.[0];
+    if (!c) continue;
+    if (!second && event.turn.chatId === chatId && c.startedAt) {
+      id = event.turn.id;
+      second = run(0, 'workspace-write', undefined, 40000, 'second task', other);
+    }
+    if (event.turn.chatId === other && c.queuedAt) {
+      assert.equal(c.startedAt, undefined);
+      assert.equal(requests.length, 2);
+      await web.cancel(chatId, id);
+      break;
+    }
+  }
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.commands.length, 1);
+  assert.equal(b.commands.length, 1);
+  assert.equal(a.commands[0].state, 'cancelled');
+  assert.ok(a.commands[0].exitedAt <= b.commands[0].startedAt);
+  assert.equal(b.commands[0].exitCode, 0);
+  assert.match(b.commands[0].output, /second/);
 });

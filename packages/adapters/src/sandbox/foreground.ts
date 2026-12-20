@@ -29,7 +29,8 @@ import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } f
 import { runMxc, UnconfirmedExit } from './process.js';
 import { windowsToolchain } from './toolchain.js';
 
-const writing = new Map<string, 'running' | 'unknown'>();
+import { reserveWriter } from './writers.js';
+
 class ShellUnavailable extends ChatError {}
 
 // Capture $? inside the block as in Pi, but defer exit until the formatter
@@ -168,19 +169,14 @@ export function prepareWindowsCommand(
     cwd: scope.cwd,
     toolchain: toolchain.tools,
     outputDirectory,
-    async run({ signal, onData, onChanges, onStarted }) {
+    async run({ signal, onData, onChanges, onStarted, onQueued, beforeStart }) {
       signal.throwIfAborted();
-      // Two commands may inspect a project, but writes through the same project serialize.
-      const key = scope.cwd.toLowerCase();
-      if (outputDirectory && writing.get(key) === 'unknown')
-        throw new ChatError(
-          409,
-          '上次可写命令的退出状态未知，已阻止新的可写命令。请先核实进程已停止，再重启服务。',
-        );
-      if (outputDirectory && writing.has(key))
-        throw new ChatError(409, '此项目已有可写命令正在运行');
-      if (outputDirectory) writing.set(key, 'running');
+      const release = outputDirectory
+        ? await reserveWriter(outputDirectory, signal, onQueued)
+        : undefined;
+      let unknown = false;
       try {
+        signal.throwIfAborted();
         const base = await realpath(tmpdir());
         if (contains(scope.cwd, base))
           throw new ChatError(403, '系统临时目录位于项目内，无法为命令创建独立临时空间');
@@ -193,11 +189,13 @@ export function prepareWindowsCommand(
             function verify() {
               toolchain.verify();
               scope.verify();
+              beforeStart?.();
               if (onChanges && outputDirectory) tracker = trackOutput(files, '', outputDirectory);
             }
             let result: CommandResult;
             if (host) {
               verify();
+              onStarted?.();
               result = await runHost(
                 toolchain.launcher,
                 powershell,
@@ -253,7 +251,7 @@ export function prepareWindowsCommand(
             if (changes) onChanges?.(changes);
             return result;
           } catch (error) {
-            if (outputDirectory && error instanceof UnconfirmedExit) writing.set(key, 'unknown');
+            if (error instanceof UnconfirmedExit) unknown = true;
             if (error instanceof ChatError) throw new ChatError(error.status, mask(error.message));
             throw error;
           } finally {
@@ -263,7 +261,7 @@ export function prepareWindowsCommand(
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }
       } finally {
-        if (outputDirectory && writing.get(key) === 'running') writing.delete(key);
+        release?.(unknown);
       }
     },
   };

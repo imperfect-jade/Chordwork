@@ -223,6 +223,7 @@ const commandSchema = z.object({
   managed: z.literal(true).optional(),
   purpose: z.enum(['task', 'temporary', 'preview']).optional(),
   userRequest: z.string().max(500).optional(),
+  queuedAt: count.optional(),
   backgroundAt: count.optional(),
   exitedAt: count.optional(),
   delivery: z.enum(['pending', 'sending', 'delivered']).optional(),

@@ -288,7 +288,12 @@ export interface PreparedCommand {
   toolchain?: CommandRecord['toolchain'];
   outputDirectory?: string | undefined;
   run(
-    options: CommandOptions & { onStarted?(): void; onChanges?(changes: CommandChanges): void },
+    options: CommandOptions & {
+      beforeStart?(): void;
+      onQueued?(): void;
+      onStarted?(): void;
+      onChanges?(changes: CommandChanges): void;
+    },
   ): Promise<CommandResult>;
 }
 

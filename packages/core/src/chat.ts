@@ -300,6 +300,13 @@ function parseFrameReport(text: string): readonly number[] {
   return values;
 }
 
+function effectiveApproval(
+  permission: Turn['permission'],
+  mode: NonNullable<Turn['approvalMode']>,
+) {
+  return permission === 'workspace-write' || mode !== 'full' ? mode : 'ask';
+}
+
 export class Conversations {
   private jobs = new Map<string, Job>();
   private readonly processes = new CommandProcesses((ref, event) => {
@@ -481,8 +488,7 @@ export class Conversations {
     const selectedMode = approval ?? project?.defaultApproval ?? 'ask';
     if (selectedMode === 'full' && project?.sandboxRequired)
       throw new ChatError(403, '此项目强制使用离线沙箱，不能开启完全访问');
-    const effective =
-      input.permission === 'workspace-write' || selectedMode !== 'full' ? selectedMode : 'ask';
+    const effective = effectiveApproval(input.permission, selectedMode);
     if (
       input.permission &&
       input.permission !== 'none' &&
@@ -1581,9 +1587,9 @@ export class Conversations {
       throw new ChatError(409, '仅支持将受管只读沙箱命令转入后台');
     if (
       request.inputs &&
-      (!direct || purpose !== 'task' || !request.inputs.length || request.inputs.length > 16)
+      (purpose !== 'task' || !request.inputs.length || request.inputs.length > 16)
     )
-      throw new ChatError(400, '仅显式后台任务可指定 1 至 16 个输入文件');
+      throw new ChatError(400, '仅有限任务可指定 1 至 16 个输入文件');
     const { value: cap, source } = job.commandLimit;
     const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
     const timeout = userBound ? cap : request.timeout;
@@ -1617,6 +1623,11 @@ export class Conversations {
     entry.at = Date.now();
     job.turn.commands.push(entry);
     try {
+      if (request.inputs)
+        entry.inputs = [...new Set(request.inputs)].map((path) => ({
+          path,
+          version: versionOf(path),
+        }));
       const approved = await this.authorize(job, entry, prepared, options.signal);
       if (!this.canRun(job) || options.signal.aborted || job.budget.remaining === 0)
         return { state: 'cancelled' } as const;
@@ -1629,11 +1640,6 @@ export class Conversations {
             : '用户拒绝运行这条命令',
         );
       }
-      if (request.inputs)
-        entry.inputs = [...new Set(request.inputs)].map((path) => ({
-          path,
-          version: versionOf(path),
-        }));
       entry.baseline = (job.turn.changes ?? []).flatMap((c) =>
         c.applied.version && !c.applied.opaque && !c.applied.directory
           ? [{ path: c.path, version: c.applied.version }]
@@ -1649,6 +1655,31 @@ export class Conversations {
         {
           signal: options.signal,
           dispatched: () => this.publish(job),
+          beforeStart: () => {
+            if (!entry.outputDirectory) return;
+            const project = entry.projectId && this.store.findProject(entry.projectId);
+            if (
+              !project ||
+              this.jobs.get(job.chat.id) !== job ||
+              !this.canRun(job) ||
+              job.budget.remaining === 0 ||
+              !matchesProjectBinding(project, job.turn.bindingVersion) ||
+              (job.chat.permission ?? project.defaultPermission) !== job.turn.permission ||
+              effectiveApproval(
+                job.turn.permission,
+                job.chat.approval ?? project.defaultApproval ?? 'ask',
+              ) !== (job.turn.approvalMode ?? 'ask') ||
+              !!project.sandboxRequired !== !!job.sandboxRequired
+            )
+              throw new ChatError(409, '命令授权、项目绑定或任务额度已变化，未启动命令');
+            for (const input of [
+              ...(entry.inputs ?? []),
+              ...(entry.queuedAt !== undefined ? (entry.baseline ?? []) : []),
+            ]) {
+              if (versionOf(input.path) !== input.version)
+                throw new ChatError(409, '命令输入已变化，请重新核对后发起');
+            }
+          },
           changed: () => {
             if (job.approval || job.question) this.pauseForUser(job);
             this.queuePublish(job);
