@@ -20,7 +20,8 @@ test('T309 T312 model limit previews, errors and restoring one model', async (t)
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
   const cli = new ChatClient(origin, api.cliToken);
-  await cli.saveService({
+  const price = { currency: 'USD', input: 2 };
+  const input = {
     label: 'Demo',
     baseUrl: 'https://api.deepseek.com',
     apiKey: 'fake-demo-key',
@@ -28,7 +29,17 @@ test('T309 T312 model limit previews, errors and restoring one model', async (t)
     remember: false,
     tokenField: 'auto',
     models: ['deepseek-flash', 'other'],
-    limits: [{ model: 'other', maxTokens: 1024 }],
+    limits: [
+      { model: 'other', contextWindow: 32768, maxTokens: 1024 },
+      { model: 'deepseek-flash', contextWindow: 131072, maxTokens: 4096, price },
+    ],
+  };
+  const [{ id, revision }] = await cli.saveService(input);
+  await cli.saveService({
+    ...input,
+    previous: { id, revision },
+    models: ['other', 'deepseek-flash'],
+    limits: undefined,
   });
   const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -39,7 +50,14 @@ test('T309 T312 model limit previews, errors and restoring one model', async (t)
   await button('设置').click();
   await button('模型服务').click();
   await button('编辑服务').click();
-  const card = page.locator('.limitEditor').first();
+  const cards = page.locator('.limitEditor');
+  for (const [index, limit] of input.limits.entries()) {
+    const entry = cards.nth(index);
+    assert.equal(await entry.locator(':scope > summary strong').innerText(), limit.model);
+    assert.equal(await entry.getByLabel('上下文窗口').inputValue(), String(limit.contextWindow));
+    assert.equal(await entry.getByLabel('单次输出上限').inputValue(), String(limit.maxTokens));
+  }
+  const card = cards.nth(1);
   await card.locator(':scope > summary').click();
   await card.getByText(/Pi 目录/).waitFor();
   await card.getByLabel('上下文窗口').fill('65536');
@@ -49,7 +67,7 @@ test('T309 T312 model limit previews, errors and restoring one model', async (t)
   await button('保存服务 · 2 个模型').click();
   await button('编辑服务').waitFor();
   const [saved] = await cli.services();
-  assert.equal(saved.revision, 2);
-  assert.deepEqual(saved.limits, [{ model: 'other', maxTokens: 1024 }]);
-  assert.equal(saved.effective[0].contextWindow, 1000000);
+  assert.equal(saved.revision, 3);
+  assert.deepEqual(saved.limits, [input.limits[0], { model: 'deepseek-flash', price }]);
+  assert.equal(saved.effective[1].contextWindow, 1000000);
 });

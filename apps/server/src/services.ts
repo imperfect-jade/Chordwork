@@ -299,13 +299,9 @@ export class Services {
         if (s.billing !== 'metered') delete info.price;
         return info;
       });
-      const first = effective[0];
-      if (!first) throw Error('Missing model');
       return {
         ...s,
         effective,
-        contextWindow: first.contextWindow,
-        maxTokens: first.maxTokens,
         hasKey: this.keys.has(s.id) || this.accounts.has(s.id),
       };
     });
@@ -380,25 +376,22 @@ export class Services {
   save(input: SaveService) {
     const old = input.previous ? this.current(input.previous) : undefined;
     if (old && !editable(old)) throw new ChatError(403, '请从启动环境修改此连接');
-    const { label, billing, models, maxTokens, contextWindow, tokenField, remember } = input;
+    const { label, billing, models, tokenField, remember } = input;
     const baseUrl = normalize(input.baseUrl);
     const changed =
       old &&
       (old.baseUrl !== baseUrl ||
         (old.protocol ?? 'chat-completions') !== (input.protocol ?? 'chat-completions'));
-    if (input.limits && (maxTokens !== undefined || contextWindow !== undefined))
-      throw new ChatError(400, '请仅使用逐模型参数');
-    const limits: ServiceRecord['limits'] = changed
-      ? []
-      : (input.limits ??
-        (maxTokens !== undefined || contextWindow !== undefined
-          ? models.map((model) => ({ model, maxTokens, contextWindow }))
-          : (old?.limits.filter((v) => models.includes(v.model)) ?? [])));
+    const overrides = input.limits;
     if (
-      new Set(limits.map((v) => v.model)).size !== limits.length ||
-      limits.some((v) => !models.includes(v.model))
+      overrides &&
+      (new Set(overrides.map((v) => v.model)).size !== overrides.length ||
+        overrides.some((v) => !models.includes(v.model)))
     )
       throw new ChatError(400, '模型参数重复或模型未启用');
+    const limits = changed
+      ? []
+      : (overrides ?? old?.limits.filter((v) => models.includes(v.model)) ?? []);
 
     if (
       input.protocol === 'gemini' &&
@@ -407,12 +400,7 @@ export class Services {
       throw new ChatError(400, '请填写不带 models/ 前缀的 Gemini 模型 ID');
     const secret =
       input.apiKey ??
-      (old &&
-      old.billing === billing &&
-      old.baseUrl === baseUrl &&
-      (old.protocol ?? 'chat-completions') === (input.protocol ?? 'chat-completions')
-        ? this.keys.get(old.id)
-        : undefined);
+      (old && old.billing === billing && !changed ? this.keys.get(old.id) : undefined);
     if (!secret && (remember || billing !== 'local' || !allowsAnonymous(baseUrl, input.protocol)))
       throw new ChatError(400, '需要输入 API 密钥。变更计费来源、协议或接口地址时不能沿用原密钥');
     if (secret && secret.length >= 6 && [label, baseUrl, ...models].some((v) => v.includes(secret)))

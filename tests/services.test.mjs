@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { inspectHost } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
+import { showResources } from '../apps/cli/dist/services.js';
 import { printHistory } from '../apps/cli/dist/terminal.js';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
@@ -29,16 +30,15 @@ async function serve(path = ':memory:', vault) {
     },
   };
 }
-function profile(baseUrl) {
+function profile(baseUrl, models = ['alpha', 'beta']) {
   return {
     label: '北京',
-    models: ['alpha', 'beta'],
+    models,
     baseUrl,
     apiKey: 'fake-credential',
     billing: 'metered',
     remember: false,
-    contextWindow: 32768,
-    maxTokens: 2048,
+    limits: models.map((model) => ({ model, contextWindow: 32768, maxTokens: 2048 })),
     tokenField: 'max_tokens',
   };
 }
@@ -239,8 +239,6 @@ test('listing a service does not contact a provider, explicit discovery uses GET
     apiKey: undefined,
     previous: ref(service),
     limits: [],
-    contextWindow: undefined,
-    maxTokens: undefined,
   });
   assert.equal(saved.effective[0].source, 'endpoint');
   assert.equal(saved.effective[0].contextWindow, 48000);
@@ -555,8 +553,7 @@ for (const [billing, label] of [
     );
     const data = profile(mock.config.baseUrl);
     await client.saveService({
-      ...data,
-      models: ['alpha'],
+      ...profile(mock.config.baseUrl, ['alpha']),
       billing,
       apiKey: billing === 'local' ? undefined : data.apiKey,
     });
@@ -626,25 +623,23 @@ test('T309 T310 model limits survive restart and remain scoped to the endpoint',
     await app.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const old = {
+  const input = {
     ...profile('https://api.deepseek.com'),
     models: ['deepseek-flash', 'unknown'],
-    contextWindow: 65536,
-    maxTokens: 65535,
+    limits: undefined,
   };
-  const { contextWindow, maxTokens, ...input } = old;
   const [s] = await app.client.saveService(input);
   const key = (await app.client.index()).models[0].key;
   await app.close();
   app = await serve(path);
   const [m] = await app.client.services();
-  const preview = await app.client.modelLimits({ baseUrl: old.baseUrl, models: old.models });
+  const preview = await app.client.modelLimits({ baseUrl: input.baseUrl, models: input.models });
   assert.deepEqual(preview, m.effective);
   assert.equal(
     (
       await app.client.modelLimits({
-        baseUrl: old.baseUrl,
-        models: old.models,
+        baseUrl: input.baseUrl,
+        models: input.models,
         protocol: 'anthropic',
       })
     )[0].source,
@@ -678,7 +673,120 @@ test('T309 T310 model limits survive restart and remain scoped to the endpoint',
   assert.equal(proxy.effective[0].source, 'estimate');
   assert.equal(proxy.effective[1].maxTokens, 4096);
   await assert.rejects(
-    app.client.saveService({ ...old, baseUrl: proxy.baseUrl, previous: ref(proxy) }),
+    app.client.saveService({
+      ...input,
+      baseUrl: proxy.baseUrl,
+      previous: ref(proxy),
+      limits: [{ model: 'unknown', contextWindow: 65536, maxTokens: 65535 }],
+    }),
     { status: 400 },
   );
+});
+
+test('C5a rejects removed service fields and invalid model overrides without writing', async (t) => {
+  const { client, close } = await serve();
+  t.after(close);
+  const input = { ...profile('https://example.invalid/v1'), limits: undefined };
+  const [saved] = await client.saveService(input);
+  const alpha = { model: 'alpha', maxTokens: 1024 };
+  for (const invalid of [
+    { contextWindow: 32768 },
+    { maxTokens: 2048 },
+    { contextWindow: 32768, limits: [alpha] },
+    { maxTokens: 2048, limits: [] },
+    { limits: [alpha, alpha] },
+    { limits: [{ model: 'missing' }] },
+    { protocol: 'responses', limits: [alpha, alpha] },
+    { baseUrl: 'https://other.invalid', limits: [{ model: 'missing' }] },
+  ]) {
+    await assert.rejects(client.saveService({ ...input, previous: ref(saved), ...invalid }), {
+      status: 400,
+    });
+    assert.deepEqual(await client.services(), [saved]);
+  }
+});
+
+test('C5a T309 T311 reordered models keep their own CLI and Pi request limits', async (t) => {
+  const { client, close } = await serve();
+  const mock = await modelServer(() => ({ parts: ['ok'] }));
+  t.after(async () => {
+    mock.close();
+    await close();
+  });
+  const data = profile(mock.config.baseUrl);
+  const limits = [
+    { model: 'alpha', contextWindow: 32768, maxTokens: 2048, price: { currency: 'USD', input: 1 } },
+    { model: 'beta', contextWindow: 65536, maxTokens: 4096 },
+  ];
+  const [saved] = await client.saveService({ ...data, limits });
+  const before = (await client.index()).models;
+  const edit = {
+    ...data,
+    apiKey: undefined,
+    protocol: 'chat-completions',
+    models: ['beta', 'alpha'],
+    limits: undefined,
+  };
+  const [updated] = await client.saveService({ ...edit, previous: ref(saved) });
+  assert.equal('contextWindow' in updated, false);
+  assert.equal('maxTokens' in updated, false);
+  assert.deepEqual(updated.limits, limits);
+  const log = t.mock.method(console, 'log', () => {});
+  try {
+    await showResources(client, false, true);
+  } finally {
+    log.mock.restore();
+  }
+  const [cli] = JSON.parse(log.mock.calls[0].arguments[0]).services;
+  assert.deepEqual(cli, updated);
+  assert.deepEqual(
+    cli.effective.map(({ model, contextWindow, maxTokens }) => [model, contextWindow, maxTokens]),
+    [
+      ['beta', 65536, 4096],
+      ['alpha', 32768, 2048],
+    ],
+  );
+  await client.modelLimits({ baseUrl: data.baseUrl, models: data.models });
+  assert.equal(mock.requests.length, 0);
+  for (const model of (await client.index()).models) {
+    assert.equal(model.key, before.find((m) => m.name === model.name).key);
+    const id = crypto.randomUUID();
+    for await (const event of client.events(AbortSignal.timeout(8000))) {
+      if (event.type === 'ready')
+        await client.send({
+          chatId: crypto.randomUUID(),
+          id,
+          version: 0,
+          modelKey: model.key,
+          input: 'test',
+        });
+      if (event.type === 'turn' && event.turn.id === id && event.turn.status !== 'running') {
+        assert.equal(event.turn.status, 'completed');
+        break;
+      }
+    }
+  }
+  assert.deepEqual(
+    mock.requests.map(({ body }) => [body.model, body.max_tokens]),
+    [
+      ['beta', 4096],
+      ['alpha', 2048],
+    ],
+  );
+  const [single] = await client.saveService({ ...edit, previous: ref(updated), models: ['alpha'] });
+  assert.deepEqual(single.limits, [limits[0]]);
+  const [reset] = await client.saveService({ ...edit, previous: ref(single), limits: [] });
+  assert.deepEqual(reset.limits, []);
+  for (const change of [{ protocol: 'responses' }, { baseUrl: 'https://other.invalid' }]) {
+    await assert.rejects(client.saveService({ ...edit, ...change, previous: ref(reset) }), {
+      status: 400,
+    });
+  }
+  const [changed] = await client.saveService({
+    ...data,
+    protocol: 'responses',
+    previous: ref(reset),
+    limits,
+  });
+  assert.deepEqual(changed.limits, []);
 });

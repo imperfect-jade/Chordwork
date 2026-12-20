@@ -70,8 +70,6 @@ export const profileRef = z.strictObject({ id: z.uuid(), revision: z.int().posit
 export const saveServiceSchema = z.strictObject({
   ...fields,
   limits: limits.optional(),
-  contextWindow: windowSize.optional(),
-  maxTokens: outputSize.optional(),
   previous: profileRef.optional(),
   remember: z.boolean(),
   apiKey: z
@@ -121,8 +119,6 @@ export const serviceSchema = profileRef.extend({
 export const serviceViewSchema = serviceSchema.extend({
   hasKey: z.boolean(),
   effective: effectiveLimits,
-  contextWindow: windowSize,
-  maxTokens: outputSize,
 });
 export const servicesSchema = z.array(serviceViewSchema);
 export const discoveredSchema = z.array(name).max(1000);

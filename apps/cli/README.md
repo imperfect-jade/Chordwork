@@ -114,8 +114,13 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 
 ## 模型窗口与输出
 
-`services --json` 的 effective 列出各模型生效值及来源。新增服务省略 limits 即自动识别。编辑时省略 limits 会保留同端点已有设置，传入空数组可全部恢复自动。指定 limits 时提交需要保留的所有覆盖项。例如以下字段只固定模型 alpha 的窗口，输出仍为自动。
+`services --json` 的 effective 列出各模型生效值及来源。新增服务省略 limits 即自动识别。编辑时省略 limits 会保留同端点已有设置，传入空数组可全部恢复自动。指定 limits 时提交需要保留的所有覆盖项。服务顶层的 `contextWindow` 和 `maxTokens` 已移除，提交会返回 400。下例固定两个模型各自的窗口和输出。若只恢复 alpha 的自动窗口和输出，保留其 model 和 price，并完整保留 beta。
 
 ```json
-{ "limits": [{ "model": "alpha", "contextWindow": 65536 }] }
+{
+  "limits": [
+    { "model": "alpha", "contextWindow": 65536, "maxTokens": 4096, "price": { "currency": "USD", "input": 1 } },
+    { "model": "beta", "contextWindow": 32768, "maxTokens": 2048 }
+  ]
+}
 ```

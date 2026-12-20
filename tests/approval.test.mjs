@@ -126,8 +126,11 @@ test('T116–122/T281 real Pi and MXC route read-only, delegated, high-risk and 
     label: 'fixture',
     billing: 'local',
     remember: false,
-    contextWindow: 32768,
-    maxTokens: 1024,
+    limits: [model, 'review-only'].map((model) => ({
+      model,
+      contextWindow: 32768,
+      maxTokens: 1024,
+    })),
     tokenField: 'auto',
   });
   const { models } = await web.index();

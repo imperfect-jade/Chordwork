@@ -84,8 +84,7 @@ test('P10 T333 Edge shows billing-specific usage for the selected conversation',
       billing,
       remember: false,
       apiKey: billing === 'local' ? undefined : mock.config.apiKey,
-      contextWindow: 32768,
-      maxTokens: 2048,
+      limits: [{ model: name, contextWindow: 32768, maxTokens: 2048 }],
       tokenField: 'max_tokens',
     });
     const model = (await cli.index()).models.find((m) => m.name === name);
