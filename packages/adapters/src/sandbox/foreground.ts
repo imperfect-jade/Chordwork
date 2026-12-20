@@ -163,7 +163,7 @@ export function prepareWindowsCommand(
     cwd: scope.cwd,
     toolchain: toolchain.tools,
     outputDirectory,
-    async run({ signal, onData, onChanges }) {
+    async run({ signal, onData, onChanges, onStarted }) {
       signal.throwIfAborted();
       // Two commands may inspect a project, but writes through the same project serialize.
       const key = scope.cwd.toLowerCase();
@@ -228,7 +228,14 @@ export function prepareWindowsCommand(
               configureContainerUi(request, toolchain.enumeratePaths);
               request.timeoutMs = timeout * 1000;
               const publish = (stream: AsyncIterable<string>) => publishOutput(stream, emit);
-              result = await runMxc({ request, signal, verify, stdout: publish, stderr: publish });
+              result = await runMxc({
+                request,
+                signal,
+                verify,
+                onStarted,
+                stdout: publish,
+                stderr: publish,
+              });
             }
             const changes = await tracker?.finish();
             if (changes) onChanges?.(changes);

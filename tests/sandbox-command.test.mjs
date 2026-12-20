@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   cpSync,
@@ -11,17 +11,20 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  ChatStore,
   localFolders,
   ProjectFiles,
   prepareWindowsCommand,
   windowsForegroundAvailable,
 } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
+import { CommandProcesses } from '@chordwork/core';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { windowsToolchain } from '../packages/adapters/dist/sandbox/toolchain.js';
@@ -936,4 +939,275 @@ test('T144 Windows MXC stops foreground PowerShell on cancellation and deadline'
   assert.equal(batches[0].files[0].before, null);
   assert.equal(batches[0].files[0].after.version, batches[1].files[0].before.version);
   assert.equal(existsSync(join(project, 'build', 'late.txt')), false);
+});
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+test('B2 T401 T402 MXC contains descendants after shell exit and owner loss', {
+  skip: !live,
+  timeout: 50000,
+}, async (t) => {
+  const { root, project, files, privateRoot } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The fixture self-expires even on platforms without a kill-on-close job.
+  writeFileSync(join(project, 'child.cjs'), 'setTimeout(()=>{},15000)');
+  writeFileSync(
+    join(project, 'launch.cjs'),
+    `
+ const child=require('node:child_process').spawn(process.execPath,['child.cjs'],{stdio:'ignore',windowsHide:true});
+ console.log('worker',child.pid);
+ child.unref();
+ `,
+  );
+  let output = '';
+  const before = Date.now();
+  const result = await prepareWindowsCommand(files, { command: 'node launch.cjs' }).run({
+    signal: AbortSignal.timeout(18000),
+    onData: (text) => {
+      output += text;
+    },
+  });
+  assert.equal(result.exitCode, 0, output);
+  const pid = Number(/worker (\d+)/.exec(output)?.[1]);
+  assert.ok(pid, output);
+  t.diagnostic(`shell returned after ${Date.now() - before} ms`);
+  assert.equal(alive(pid), false, 'descendant survived the shell');
+  writeFileSync(
+    join(project, 'running.cjs'),
+    "console.log('running',process.pid);setTimeout(()=>{},15000)",
+  );
+  const scratch = join(root, 'owner-temp');
+  mkdirSync(scratch);
+  const owner = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+ import {ProjectFiles,localFolders,prepareWindowsCommand} from '@chordwork/adapters';
+ const files=new ProjectFiles(localFolders.bind(process.argv[1],false,[]),process.argv[2]);
+ await prepareWindowsCommand(files,{command:'node running.cjs'}).run({signal:AbortSignal.timeout(18000),onData:text=>process.stdout.write(text)});
+ `,
+      project,
+      join(privateRoot, 'owner.sqlite'),
+    ],
+    {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      env: { ...process.env, TEMP: scratch, TMP: scratch },
+    },
+  );
+  t.after(() => {
+    if (owner.exitCode === null && !owner.killed) owner.kill();
+  });
+  const exited = once(owner, 'exit');
+  let line = '';
+  for await (const chunk of owner.stdout) {
+    line += chunk;
+    if (/running \d+/.test(line)) break;
+  }
+  const active = Number(/running (\d+)/.exec(line)?.[1]);
+  assert.ok(active, line);
+  assert.equal(alive(active), true);
+  owner.kill();
+  await exited;
+  for (let n = 0; n < 30 && alive(active); n++)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(alive(active), false, 'worker survived owner loss');
+});
+
+test('B2 T370 T371 T373 T391 T400 real read-only MXC workers survive turn cleanup and stop individually', {
+  skip: !live,
+  timeout: 50000,
+}, async (t) => {
+  const { root, files, privateRoot, project } = fixture();
+  const other = fixture();
+  const db = join(privateRoot, 'commands.sqlite');
+  let store = new ChatStore(db);
+  const manager = new CommandProcesses((ref, event) =>
+    assert.equal(store.recordCommandEvent(ref, event), true),
+  );
+  t.after(async () => {
+    await manager.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other.root, { recursive: true, force: true });
+  });
+  for (const folder of [project, other.project])
+    writeFileSync(
+      join(folder, 'watch.cjs'),
+      `
+ console.log('started',process.pid);
+ setInterval(()=>console.log('tick'),250);
+ setTimeout(()=>process.exit(0),24000);
+ `,
+    );
+  async function launch(workspace) {
+    const ref = {
+      chatId: crypto.randomUUID(),
+      turnId: crypto.randomUUID(),
+      id: crypto.randomUUID(),
+    };
+    const command = {
+      id: ref.id,
+      projectId: crypto.randomUUID(),
+      command: 'node watch.cjs',
+      state: 'running',
+      execution: 'read-only',
+      output: '',
+      outputStart: 0,
+    };
+    const owner = new AbortController();
+    const ready = Promise.withResolvers();
+    let launches = 0;
+    const prepared = prepareWindowsCommand(workspace, { command: command.command });
+    const done = manager.run(
+      ref,
+      command,
+      {
+        ...prepared,
+        run(options) {
+          launches++;
+          return prepared.run(options);
+        },
+      },
+      {
+        signal: owner.signal,
+        onData() {
+          if (/started (\d+)/.test(command.output)) ready.resolve();
+        },
+      },
+    );
+    await Promise.race([ready.promise, done.then(() => assert.fail(command.output))]);
+    const pid = Number(/started (\d+)/.exec(command.output)[1]);
+    assert.equal(manager.retain(ref, true), true);
+    await manager.finishTurn(ref.chatId, ref.turnId);
+    store.save(
+      { id: ref.chatId, version: 1, updated: 1, running: false },
+      { id: ref.turnId, chatId: ref.chatId, status: 'completed', commands: [command] },
+    );
+    owner.abort();
+    assert.equal(launches, 1);
+    return { pid, ref, done, command };
+  }
+  const first = await launch(files);
+  const second = await launch(other.files);
+  assert.notEqual(first.pid, second.pid);
+  assert.equal(alive(first.pid), true);
+  const read = ({ ref }) => store.findCommand(ref.chatId, ref.id).command;
+  for (let n = 0; n < 30 && !read(second).output.includes('tick'); n++)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.match(read(second).output, /tick/);
+  assert.equal(manager.stop({ ...first.ref, id: second.ref.id }), undefined);
+  await manager.stop(first.ref);
+  assert.equal((await first.done).state, 'cancelled');
+  assert.equal(alive(first.pid), false);
+  assert.equal(alive(second.pid), true);
+  await manager.close();
+  assert.equal((await second.done).state, 'cancelled');
+  assert.equal(alive(second.pid), false);
+  store.close();
+  store = new ChatStore(db);
+  assert.equal(read(first).stopReason, 'user');
+  assert.equal(read(second).stopReason, 'shutdown');
+  for (const worker of [first, second]) {
+    const saved = read(worker);
+    assert.equal(saved.state, 'cancelled');
+    assert.ok(Number.isInteger(saved.exitCode));
+    assert.ok(saved.startedAt <= saved.stopRequestedAt && saved.stopRequestedAt <= saved.exitedAt);
+    assert.equal(store.findTurn(worker.ref.turnId).status, 'completed');
+    assert.equal(saved.delivery, undefined);
+    assert.equal(saved.output.match(/started/g).length, 1);
+  }
+});
+
+test('B2 T372 T400 closing ChatApi stops its MXC command and leaves an unrelated listener alone', {
+  skip: !live,
+  timeout: 45000,
+}, async (t) => {
+  const { root, project, privateRoot } = fixture();
+  const file = join(privateRoot, 'service.sqlite');
+  const external = createServer((_req, res) => res.end('external'));
+  external.listen(0, '127.0.0.1');
+  await once(external, 'listening');
+  const url = `http://127.0.0.1:${external.address().port}`;
+  const mock = await modelServer(() => ({
+    tool: 'powershell',
+    args: { command: 'node watch.cjs' },
+  }));
+  const api = new ChatApi(file);
+  const server = createLocalServer(api);
+  let closing;
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    external.close();
+    mock.close();
+    await (closing ?? api.close());
+    rmSync(root, { recursive: true, force: true });
+  });
+  writeFileSync(
+    join(project, 'watch.cjs'),
+    "console.log('live',process.pid);setTimeout(()=>{},20000)",
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const cli = new ChatClient(`http://127.0.0.1:${server.address().port}`, api.cliToken);
+  const { key } = await setupModel(cli, mock);
+  const projectId = crypto.randomUUID(),
+    chatId = crypto.randomUUID(),
+    id = crypto.randomUUID();
+  await cli.createProject({
+    id: projectId,
+    name: 'owned',
+    root: project,
+    createFolder: false,
+    defaultPermission: 'read-only',
+  });
+  let pid;
+  for await (const event of cli.events(AbortSignal.timeout(25000))) {
+    if (event.type === 'ready')
+      await cli.send({
+        id,
+        chatId,
+        projectId,
+        bindingVersion: 0,
+        modelKey: key,
+        permission: 'read-only',
+        initialShell: 'powershell',
+        input: 'run',
+        version: 0,
+      });
+    if (event.type !== 'turn' || event.turn.id !== id) continue;
+    const command = event.turn.commands?.[0];
+    if (command?.output.includes('live ')) {
+      pid = Number(/live (\d+)/.exec(command.output)[1]);
+      assert.ok(command.startedAt);
+      break;
+    }
+    assert.equal(event.turn.status, 'running', event.turn.error);
+  }
+  assert.ok(pid && alive(pid));
+  closing = api.close();
+  await closing;
+  assert.equal(alive(pid), false);
+  assert.equal(await (await fetch(url)).text(), 'external');
+  const store = new ChatStore(file);
+  try {
+    const command = store.findTurn(id).commands[0];
+    assert.equal(command.stopReason, 'shutdown');
+    assert.equal(command.state, 'cancelled');
+    assert.ok(command.exitedAt);
+    assert.equal(mock.requests.length, 1);
+  } finally {
+    store.close();
+  }
 });

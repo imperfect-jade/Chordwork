@@ -164,6 +164,7 @@ export function commandTimeout(command: CommandRecord) {
 }
 
 export function commandExit(command: CommandRecord) {
+  if (command.state === 'running' && command.stopRequestedAt !== undefined) return ' · 正在停止';
   if (command.exitCode !== undefined) return ` · 退出码 ${command.exitCode}`;
   if (
     command.state === 'interrupted' ||

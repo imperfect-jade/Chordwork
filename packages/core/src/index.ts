@@ -32,6 +32,7 @@ export {
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './command-events.js';
+export * from './command-processes.js';
 export * from './error.js';
 export * from './loops.js';
 export * from './memory.js';

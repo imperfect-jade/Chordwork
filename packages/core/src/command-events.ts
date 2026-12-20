@@ -3,6 +3,8 @@ import type { CommandRecord } from '@chordwork/contracts';
 export type CommandRef = { chatId: string; turnId: string; id: string };
 export type CommandEvent =
   | { kind: 'output'; offset: number; text: string }
+  | { kind: 'stop'; at: number; reason: NonNullable<CommandRecord['stopReason']> }
+  | { kind: 'end'; at: number; state: 'cancelled' | 'timed-out' | 'failed'; exitCode?: number }
   | { kind: 'exit'; at: number; exitCode: number }
   | { kind: 'claim' | 'ack' };
 
@@ -15,6 +17,12 @@ export function applyCommandEvent(command: CommandRecord, event: CommandEvent): 
     return true;
   }
   if (command.dispatchedAt === undefined || command.exitCode !== undefined) return false;
+  if (event.kind === 'stop') {
+    if (command.state !== 'running' || command.stopRequestedAt !== undefined) return false;
+    command.stopReason = event.reason;
+    command.stopRequestedAt = event.at;
+    return true;
+  }
   if (event.kind === 'output') {
     if (
       command.state !== 'running' ||
@@ -32,17 +40,17 @@ export function applyCommandEvent(command: CommandRecord, event: CommandEvent): 
     command.outputStart = next - command.output.length;
     return true;
   }
-  if (
-    event.kind !== 'exit' ||
-    !Number.isSafeInteger(event.exitCode) ||
-    !Number.isSafeInteger(event.at) ||
-    event.at < 0
-  )
-    return false;
+  if (event.kind !== 'exit' && event.kind !== 'end') return false;
+  if (!Number.isSafeInteger(event.at) || event.at < 0) return false;
+  if (event.kind === 'end' && command.state !== 'running') return false;
   if (!['running', 'interrupted', 'cancelled', 'timed-out'].includes(command.state)) return false;
-  command.exitCode = event.exitCode;
-  command.exitedAt = event.at;
-  if (command.state === 'running') {
+  if (event.kind === 'exit' || event.exitCode !== undefined) {
+    if (!Number.isSafeInteger(event.exitCode)) return false;
+    command.exitCode = event.exitCode;
+    command.exitedAt = event.at;
+  }
+  if (event.kind === 'end') command.state = event.state;
+  else if (command.state === 'running') {
     command.state = event.exitCode === 0 ? 'completed' : 'failed';
     if (command.backgroundAt !== undefined) command.delivery = 'pending';
   }

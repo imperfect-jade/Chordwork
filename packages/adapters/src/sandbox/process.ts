@@ -13,6 +13,7 @@ interface Execution {
   request: ContainerRequest;
   signal: AbortSignal;
   verify(): void;
+  onStarted?: (() => void) | undefined;
   stdin?: string;
   stdout?: Consume;
   stderr?: Consume;
@@ -93,6 +94,7 @@ export async function runMxc(options: Execution, runtime?: MxcRuntime): Promise<
     // wait() takes over unclaimed pipes. Attach readers before waiting, and
     // let each one finish even when a sibling fails during output filtering.
     const pipes: Promise<void>[] = [];
+    options.onStarted?.();
     if (signal.aborted) stop();
     else {
       if (stdout) pipes.push(read(child, 'standardOutput', stdout));
@@ -126,8 +128,8 @@ export async function runMxc(options: Execution, runtime?: MxcRuntime): Promise<
   }
   if (killFailed) throw new ChatError(503, 'MXC 未确认进程停止');
   if (disposeFailed) throw new ChatError(503, 'MXC 无法释放进程');
-  if (signal.aborted) return { state: 'cancelled' };
-  if (result.timedOut) return { state: 'timed-out' };
+  if (signal.aborted) return { state: 'cancelled', exitCode: result.exitCode };
+  if (result.timedOut) return { state: 'timed-out', exitCode: result.exitCode };
   if (pipeFailed) throw new ChatError(503, 'MXC 进程管道异常');
   return { state: 'exited', exitCode: result.exitCode };
 }

@@ -249,7 +249,7 @@ export interface CommandOptions {
 }
 
 export type CommandResult =
-  { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out' };
+  { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out'; exitCode?: number };
 
 // Host only. File contents never travel in the command result sent to Pi.
 export interface DirectoryChange {
@@ -270,7 +270,7 @@ export interface PreparedCommand {
   toolchain?: CommandRecord['toolchain'];
   outputDirectory?: string | undefined;
   run(
-    options: CommandOptions & { onChanges?(changes: CommandChanges): void },
+    options: CommandOptions & { onStarted?(): void; onChanges?(changes: CommandChanges): void },
   ): Promise<CommandResult>;
 }
 

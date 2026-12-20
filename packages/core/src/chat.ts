@@ -20,8 +20,9 @@ import {
   matchesModelBinding,
   resolveLimit,
 } from '@chordwork/contracts';
-import { applyCommandEvent } from './command-events.js';
+import type { CommandEvent, CommandRef } from './command-events.js';
 import { commandApproval } from './command-policy.js';
+import { CommandProcesses } from './command-processes.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type FeedbackBatch, LoopMonitor } from './loops.js';
@@ -75,6 +76,7 @@ export interface ConversationStore {
   list(): Chat[];
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
+  recordCommandEvent(ref: CommandRef, event: CommandEvent): boolean;
   edit(turnId: string, path: string): Pick<FileEdit, 'before' | 'after'> | undefined;
   context(id: string): SavedContext | undefined;
   save(chat: Chat, turn: Turn, edits?: FileEdit[], context?: SavedContext, prior?: Turn): void;
@@ -294,6 +296,9 @@ function parseFrameReport(text: string): readonly number[] {
 
 export class Conversations {
   private jobs = new Map<string, Job>();
+  private readonly processes = new CommandProcesses((ref, event) =>
+    this.store.recordCommandEvent(ref, event),
+  );
   private closing = false;
 
   constructor(
@@ -1341,31 +1346,23 @@ export class Conversations {
           : [],
       );
       entry.state = 'running';
-      entry.dispatchedAt = Date.now();
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
-      this.publish(job);
-      const result = await prepared.run({
-        signal: options.signal,
-        onChanges: (batch) => recordCommand(entry, batch),
-        onData: (text) => {
-          this.watch(job);
-          if (
-            !applyCommandEvent(entry, {
-              kind: 'output',
-              offset: entry.outputStart + entry.output.length,
-              text,
-            })
-          )
-            return;
-          this.queuePublish(job);
-          options.onData(text);
+      return await this.processes.run(
+        { chatId: job.chat.id, turnId: job.turn.id, id: entry.id },
+        entry,
+        prepared,
+        {
+          signal: options.signal,
+          dispatched: () => this.publish(job),
+          changed: () => this.queuePublish(job),
+          onChanges: (batch) => recordCommand(entry, batch),
+          onData: (text) => {
+            this.watch(job);
+            this.queuePublish(job);
+            options.onData(text);
+          },
         },
-      });
-      if (result.state === 'exited') {
-        if (!applyCommandEvent(entry, { kind: 'exit', at: Date.now(), exitCode: result.exitCode }))
-          throw new ChatError(503, '无法核实命令退出结果');
-      } else entry.state = result.state;
-      return result;
+      );
     } catch (error) {
       if (entry.state !== 'denied') {
         entry.state = options.signal.aborted ? 'cancelled' : 'failed';
@@ -1521,6 +1518,7 @@ export class Conversations {
           ? error.message
           : reasons.provider;
     } finally {
+      await this.processes.finishTurn(chat.id, turn.id);
       this.pauseClock(job);
       clearTimeout(job.idle);
       clearTimeout(job.flush);
@@ -1607,12 +1605,14 @@ export class Conversations {
 
   async close() {
     this.closing = true;
+    const cleanup = this.processes.close();
     await Promise.all(
       [...this.jobs.values()].map((job) => {
         this.stop(job, 'cancelled');
         return job.done;
       }),
     );
+    await cleanup;
   }
 }
 

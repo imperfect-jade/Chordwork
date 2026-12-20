@@ -367,7 +367,10 @@ export async function exchange(
   let thought = options.resume?.thinking ?? '';
   let thinking = false;
   let notified = false;
-  const commandUpdates = new Map<string, { offset: number; state: CommandRecord['state'] }>();
+  const commandUpdates = new Map<
+    string,
+    { offset: number; state: CommandRecord['state']; stopping: boolean }
+  >();
   let lastLoop = '';
   let lastApproval: string | undefined;
   let editor: AbortController | undefined;
@@ -464,7 +467,12 @@ export async function exchange(
           if (offset < command.outputStart) console.error('［已省略较早的输出］');
           const delta = command.output.slice(Math.max(0, offset - command.outputStart));
           if (delta) process.stderr.write(clean(delta));
-          if (previous?.state !== command.state && command.state !== 'waiting' && previous) {
+          if (
+            previous &&
+            (previous.state !== command.state ||
+              (!previous.stopping && command.stopRequestedAt !== undefined)) &&
+            command.state !== 'waiting'
+          ) {
             const exitCode = commandExit(command);
             console.error(
               clean(
@@ -478,6 +486,7 @@ export async function exchange(
         commandUpdates.set(command.id, {
           offset: command.outputStart + command.output.length,
           state: command.state,
+          stopping: command.stopRequestedAt !== undefined,
         });
       }
       if (!json) {
