@@ -1,6 +1,7 @@
 import {
   type ChatClient,
   changeLabel,
+  inFileHistory,
   type Project,
   summarizeChanges,
   type Turn,
@@ -40,7 +41,7 @@ export default function ChangePanel({
   const choices = turns
     .flatMap((turn, index) => {
       if (!turn.changes?.length && turn.id !== selected?.turnId) return [];
-      const earlier = (turn.bindingVersion ?? 0) < project.fileHistoryFrom;
+      const earlier = !inFileHistory(turn, project.fileHistoryFrom);
       if (earlier && turn.id !== selected?.turnId) return [];
       const label = earlier
         ? `第 ${index + 1} 轮 · 原目录`

@@ -17,6 +17,15 @@ export const approvalModeSchema = z.enum(['ask', 'review', 'full']);
 export type ApprovalMode = z.infer<typeof approvalModeSchema>;
 export const permissionSchema = z.enum(['none', 'read-only', 'workspace-write']);
 export const bindingVersionSchema = z.int().nonnegative();
+
+// A move can change the operation binding while retaining earlier file history.
+// Callers still check project identity, permissions and context boundaries.
+export function inFileHistory(
+  turn: { bindingVersion?: number | undefined },
+  fileHistoryFrom: number,
+) {
+  return (turn.bindingVersion ?? 0) >= fileHistoryFrom;
+}
 export const approvalChangeSchema = z.union([
   z.strictObject({
     projectId: z.uuid(),

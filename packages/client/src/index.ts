@@ -4,6 +4,7 @@ export {
   available,
   blocked,
   effectiveLimit,
+  inFileHistory,
   type LimitAction,
   type LimitBook,
   limitKey,

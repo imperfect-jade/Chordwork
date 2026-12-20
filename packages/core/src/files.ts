@@ -1,4 +1,10 @@
-import type { CommandRecord, FileChange, TextFile, Turn } from '@chordwork/contracts';
+import {
+  type CommandRecord,
+  type FileChange,
+  inFileHistory,
+  type TextFile,
+  type Turn,
+} from '@chordwork/contracts';
 import { ChatError } from './error.js';
 import type { ruleScope } from './rules.js';
 import type { RequestBudget } from './runtime.js';
@@ -32,11 +38,7 @@ export function prepareReview(
   const turns = new Map<number, Turn>([[currentTurn, current]]);
   for (let i = history.length - 1; i >= contextStart; i--) {
     const prior = history[i];
-    if (
-      prior &&
-      (prior.changes || prior.commands?.length) &&
-      (prior.bindingVersion ?? 0) >= fileHistoryFrom
-    )
+    if (prior && (prior.changes || prior.commands?.length) && inFileHistory(prior, fileHistoryFrom))
       turns.set(i + 1, prior);
   }
   return {

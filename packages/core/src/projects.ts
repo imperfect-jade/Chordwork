@@ -21,8 +21,12 @@ export interface ProjectRecord
 }
 type FolderBinding = Pick<ProjectRecord, 'root' | 'identity' | 'host'>;
 
+export function matchesProjectBinding(project: ProjectRecord | undefined, bindingVersion = 0) {
+  return !!project && (project.bindingVersion ?? 0) === bindingVersion;
+}
+
 export function requireProjectBinding(project: ProjectRecord, bindingVersion = 0) {
-  if ((project.bindingVersion ?? 0) !== bindingVersion)
+  if (!matchesProjectBinding(project, bindingVersion))
     throw new ChatError(409, '项目工作文件夹已更新，请刷新并核对路径');
 }
 

@@ -1,4 +1,10 @@
-import { approvalNames, ChatClient, fullWarning, type RecoveryTarget } from '@chordwork/client';
+import {
+  approvalNames,
+  ChatClient,
+  fullWarning,
+  inFileHistory,
+  type RecoveryTarget,
+} from '@chordwork/client';
 import {
   Activity,
   ArrowUp,
@@ -140,7 +146,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const latestTurn = c.turns.at(-1);
   const latestRestorable = c.turns.findLastIndex(
     (turn) =>
-      (turn.bindingVersion ?? 0) >= (project?.fileHistoryFrom ?? 0) &&
+      project &&
+      inFileHistory(turn, project.fileHistoryFrom) &&
       turn.changes?.some((change) => !change.applied.undone),
   );
   const scroller = useRef<HTMLDivElement>(null);
@@ -412,7 +419,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                     review={reviewFile}
                     openRecovery={
                       project?.status === 'ready' &&
-                      (t.bindingVersion ?? 0) >= project.fileHistoryFrom &&
+                      inFileHistory(t, project.fileHistoryFrom) &&
                       !discussion &&
                       !c.running &&
                       c.online
@@ -463,7 +470,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             latestTurn &&
             !!latestTurn.changes?.length &&
             project &&
-            (latestTurn.bindingVersion ?? 0) >= project.fileHistoryFrom && (
+            inFileHistory(latestTurn, project.fileHistoryFrom) && (
               <ChangePill turn={latestTurn} review={reviewFile} />
             )}
           {c.notice && !projectSettings && (

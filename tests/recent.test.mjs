@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recentWork } from '@chordwork/core';
+import { inFileHistory } from '@chordwork/client';
+import { matchesProjectBinding, recentWork, requireProjectBinding } from '@chordwork/core';
 
 const project = { id: 'p', status: 'ready', defaultPermission: 'read-only', fileHistoryFrom: 0 };
 const chat = { projectId: 'p' };
@@ -46,9 +47,43 @@ test('T350–352 fold identical attempts, separate claims, versions and missing 
   assert.match(empty.summary, /待核实/);
   assert.equal(empty.details, undefined);
 });
+test('C2a a moved directory keeps history but invalidates prior operations', () => {
+  assert.equal(matchesProjectBinding(undefined, undefined), false);
+  for (const [bindingVersion, fileHistoryFrom, recorded, current, visible] of [
+    [undefined, 0, undefined, true, true],
+    [0, 0, undefined, true, true],
+    [1, 0, undefined, false, true],
+    [2, 2, 1, false, false],
+    [2, 2, 2, true, true],
+    [3, 2, 2, false, true],
+    [3, 2, 3, true, true],
+  ]) {
+    const target = { ...project, bindingVersion, fileHistoryFrom };
+    const entry = { ...turn, bindingVersion: recorded };
+    assert.equal(matchesProjectBinding(target, recorded), current);
+    if (current) requireProjectBinding(target, recorded);
+    else assert.throws(() => requireProjectBinding(target, recorded), { status: 409 });
+    assert.equal(inFileHistory(entry, fileHistoryFrom), visible);
+    const patch = (touched) => {
+      assert.ok(visible);
+      assert.equal(touched, entry.id);
+      return 'evidence';
+    };
+    const result = recentWork({ chat, turns: [entry] }, target, patch);
+    assert.equal(result.hasEvidence, visible);
+    assert.equal(result.details?.includes('evidence') ?? false, visible);
+  }
+  assert.equal(
+    recentWork({ chat, turns: [turn] }, undefined, () => assert.fail()).hasEvidence,
+    false,
+  );
+});
+
 test('T354 scope changes redact summaries and skip reading evidence', () => {
   for (const overrides of [
     { defaultPermission: 'none' },
+    { defaultPermission: undefined },
+    { id: 'other' },
     { fileHistoryFrom: 1 },
     { status: 'missing' },
   ]) {

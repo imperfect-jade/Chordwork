@@ -23,7 +23,7 @@ import { commandApproval } from './command-policy.js';
 import { ChatError, ProjectRulesError } from './error.js';
 import { type FileTask, prepareFiles, prepareReview } from './files.js';
 import { type FeedbackBatch, LoopMonitor } from './loops.js';
-import { type ProjectRecord, requireProjectBinding } from './projects.js';
+import { matchesProjectBinding, type ProjectRecord, requireProjectBinding } from './projects.js';
 import { ruleScope } from './rules.js';
 import type {
   AgentSession,
@@ -616,7 +616,7 @@ export class Conversations {
         if (
           job.stopped ||
           this.jobs.get(chatId) !== job ||
-          this.store.findProject(project.id)?.bindingVersion !== project.bindingVersion
+          !matchesProjectBinding(this.store.findProject(project.id), project.bindingVersion)
         )
           throw Error('Access expired');
       };
@@ -693,7 +693,7 @@ export class Conversations {
             const current = this.store.findProject(project.id);
             if (
               !current ||
-              current.bindingVersion !== project.bindingVersion ||
+              !matchesProjectBinding(current, project.bindingVersion) ||
               !workspacePermissions(job.chat.permission ?? current.defaultPermission).read
             )
               throw new ChatError(403, '报告授权已失效');
@@ -1078,7 +1078,7 @@ export class Conversations {
         (chat.projectId &&
           (!project ||
             project.sandboxRequired ||
-            (project.bindingVersion ?? 0) !== (turn.bindingVersion ?? 0)))
+            !matchesProjectBinding(project, turn.bindingVersion)))
       )
         throw new ChatError(403, '网页访问授权已失效');
     };

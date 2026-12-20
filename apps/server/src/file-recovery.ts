@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type ChatStore, type ProjectFiles, queryGit } from '@chordwork/adapters';
-import type {
-  FileChange,
-  FileRecovery,
-  RecoveryPreview,
-  RecoveryTarget,
+import {
+  type FileChange,
+  type FileRecovery,
+  inFileHistory,
+  type RecoveryPreview,
+  type RecoveryTarget,
 } from '@chordwork/contracts';
 import { ChatError, requireProjectBinding } from '@chordwork/core';
 
@@ -147,12 +148,13 @@ export class FileRecoveryService {
     const history = this.store.history(target.chatId);
     const index = history?.turns.findIndex((turn) => turn.id === target.turnId) ?? -1;
     const projectId = history?.chat.projectId;
-    if (!history || !projectId || history.chat.workflow || index < 0)
+    const turn = history?.turns[index];
+    if (!history || !projectId || history.chat.workflow || !turn)
       throw new ChatError(404, '找不到可恢复的项目回合');
     const project = this.store.findProject(projectId);
     if (!project) throw new ChatError(404, '找不到项目');
     requireProjectBinding(project, target.bindingVersion);
-    if ((history.turns[index]?.bindingVersion ?? 0) < (project.fileHistoryFrom ?? 0))
+    if (!inFileHistory(turn, project.fileHistoryFrom ?? 0))
       throw new ChatError(409, '这次修改属于此前的工作文件夹，可查看原差异');
     if (history.chat.running) throw new ChatError(409, '请先等待对话结束');
     const files = this.projectFiles(projectId);

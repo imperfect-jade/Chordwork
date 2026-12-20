@@ -1,4 +1,5 @@
-import type { History, Project } from '@chordwork/contracts';
+import { type History, inFileHistory, type Project } from '@chordwork/contracts';
+import { workspacePermissions } from './workspace.js';
 
 const states = {
   running: '执行中',
@@ -45,13 +46,13 @@ export function recentWork(
     (!project ||
       project.id !== chat.projectId ||
       project.status !== 'ready' ||
-      permission === 'none' ||
+      !workspacePermissions(permission).read ||
       chat.workflow)
   )
     return hidden;
   const visible = turns
     .slice(start)
-    .filter((t) => !project || (t.bindingVersion ?? 0) >= project.fileHistoryFrom);
+    .filter((t) => !project || inFileHistory(t, project.fileHistoryFrom));
   if (visible.at(-1) !== last) return hidden;
   let first = visible.length - 1;
   while (first > 0 && visible[first]?.continuedFrom === visible[first - 1]?.id) first--;
