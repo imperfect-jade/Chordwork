@@ -81,6 +81,7 @@ export class CommandProcesses {
         return false;
       clearTimeout(timer);
       command.backgroundAt = Date.now();
+      if (command.purpose === 'preview') command.retained = true;
       options.signal.removeEventListener('abort', cancel);
       options.release();
       options.changed?.();
@@ -194,6 +195,9 @@ export class CommandProcesses {
         (ids ? ids.includes(item.command.id) : !item.command.retained),
     );
     if (!pending.length || signal?.aborted) return;
+    // Only final turn cleanup stops verification helpers. Explicit waits never do.
+    if (!ids)
+      for (const item of pending) if (item.command.purpose === 'temporary') item.stop('turn');
     // Retention releases final cleanup only. An explicit wait still needs the exit.
     const finished = Promise.allSettled(
       pending.map((item) => {
@@ -222,9 +226,10 @@ export class CommandProcesses {
     }
   }
 
-  stop(ref: CommandRef) {
+  stop(ref: CommandRef, reason: 'agent' | 'user' = 'user') {
     const item = this.current(ref);
-    item?.stop('user');
+    if (reason === 'agent' && item?.command.retained) return;
+    item?.stop(reason);
     return item?.done;
   }
 

@@ -4,6 +4,7 @@ import {
   commandApproval,
   commandExit,
   commandFileStatus,
+  commandPurpose,
   commandTimeout,
   fileApprovalDetail,
   gitLabel,
@@ -38,6 +39,7 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
           {c.command.split('\n').length} 行 · {Array.from(c.command).length} 字符
         </span>
         <span>{commandApproval(c)}</span>
+        {c.purpose && <span>{commandPurpose(c)}</span>}
         <span>
           {!runsOnHost(c) && '禁用网络 · '}
           {commandTimeout(c)}

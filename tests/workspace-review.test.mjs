@@ -12,7 +12,7 @@ import {
 import { join } from 'node:path';
 import test from 'node:test';
 import { localFolders, ProjectFiles } from '@chordwork/adapters';
-import { ChatClient } from '@chordwork/client';
+import { ChatClient, showInTaskPanel } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer, setupModel } from './support/model.mjs';
 import { liveShell, projectApi } from './support/project-api.mjs';
@@ -83,7 +83,7 @@ async function session(t, reply, selectShell) {
     defaultPermission: 'workspace-write',
   });
   const chatId = crypto.randomUUID();
-  async function run(version, permission, onWaiting, waitMs = 15000) {
+  async function run(version, permission, onWaiting, waitMs = 15000, input = 'check fixture') {
     const id = crypto.randomUUID();
     let handled = false;
     for await (const e of cli.events(AbortSignal.timeout(waitMs))) {
@@ -96,7 +96,7 @@ async function session(t, reply, selectShell) {
           permission,
           initialShell: version === 0 ? 'powershell' : undefined,
           modelKey: key,
-          input: 'check fixture',
+          input,
         });
       if (e.type !== 'turn' || e.turn.id !== id) continue;
       const command = e.turn.commands?.[0];
@@ -542,4 +542,131 @@ test('B5 T380 T381 T410 detached MXC result waits for the next user input', {
   assert.equal((await cli.history(chatId)).turns[0].commands[0].delivery, 'delivered');
   await run(2, 'read-only');
   assert.doesNotMatch(JSON.stringify(requests[3].body.messages), new RegExp(id));
+});
+
+test('B5c panel policy separates purpose, importance and elapsed runtime', () => {
+  const task = { managed: true, state: 'running', startedAt: 1000, purpose: 'task' };
+  assert.equal(showInTaskPanel(task, 60999), false);
+  assert.equal(showInTaskPanel(task, 61000), true);
+  assert.equal(showInTaskPanel({ ...task, state: 'completed', exitedAt: 2000 }, 99000), false);
+  assert.equal(showInTaskPanel({ ...task, purpose: 'temporary' }, 99000), false);
+  assert.equal(showInTaskPanel({ ...task, userRequest: 'track build' }, 1001), true);
+  assert.equal(showInTaskPanel({ ...task, purpose: 'preview' }, 1001), true);
+});
+
+for (const mode of ['cleanup', 'explicit', 'cancel']) {
+  test(`B5c ${mode} keeps only requested preview and never relaunches`, {
+    timeout: 45000,
+  }, async (t) => {
+    const input = '请拉起预览供我使用，同时启动临时程序验证';
+    const command = 'Write-Output running; Start-Sleep -Seconds 60';
+    const launched = [];
+    const { cli, web, requests, projectId, chatId, run, root } = await session(
+      t,
+      (body, n) => {
+        if (n === 1)
+          return {
+            calls: [
+              {
+                tool: 'powershell',
+                args: { command, purpose: 'preview', userRequest: '拉起预览供我使用' },
+              },
+              { tool: 'powershell', args: { command, purpose: 'temporary' } },
+            ],
+          };
+        if (n === 2 && mode !== 'cleanup') {
+          const ids = [
+            ...JSON.stringify(body.messages).matchAll(/Command ([a-f0-9-]+) is running/g),
+          ].map((m) => m[1]);
+          if (mode === 'cancel') return { tool: 'wait_commands', args: { ids: [ids[1]] } };
+          return { tool: 'stop_command', args: { id: ids[1] } };
+        }
+        return { parts: ['finished'] };
+      },
+      async (kind) => ({
+        kind,
+        backgroundCommands: true,
+        prepareCommand: () => ({
+          cwd: root,
+          shell: { kind, path: 'powershell.exe' },
+          async run({ onStarted, signal }) {
+            launched.push(signal);
+            onStarted();
+            await new Promise((resolve) =>
+              signal.addEventListener('abort', resolve, { once: true }),
+            );
+            if (mode === 'cancel') await new Promise((resolve) => setTimeout(resolve, 150));
+            return { state: 'cancelled', exitCode: 1 };
+          },
+        }),
+      }),
+    );
+    await cli.setPermission({ projectId, mode: 'read-only' });
+    const stream = cli.events(AbortSignal.timeout(35000));
+    if (mode === 'cancel') await stream.next();
+    const result = run(0, 'read-only', undefined, 40000, input);
+    if (mode === 'cancel')
+      for await (const event of stream) {
+        if (event.turn?.commands?.[1]?.backgroundAt) {
+          await web.cancel(chatId, event.turn.id);
+          break;
+        }
+      }
+    const turn = await result;
+    const stored = (await cli.history(chatId)).turns[0];
+    assert.equal(stored.commands[0].state, 'running');
+    assert.equal(turn.status, stored.status);
+    assert.equal(turn.status, mode === 'cancel' ? 'paused' : 'completed');
+    assert.equal(turn.commands.length, 2);
+    const [preview, temp] = turn.commands;
+    assert.equal(preview.retained, true);
+    assert.equal(preview.state, 'running');
+    assert.equal(temp.state, 'cancelled');
+    assert.equal(temp.stopReason, mode === 'explicit' ? 'agent' : 'turn');
+    assert.ok(temp.exitedAt);
+    if (!liveShell) {
+      assert.equal(launched.length, 2);
+      assert.equal(launched[0].aborted, false);
+      assert.equal(launched[1].aborted, true);
+    }
+    const ref = { chatId, turnId: turn.id, id: preview.id };
+    const events = cli.events(AbortSignal.timeout(10000));
+    await events.next();
+    await web.controlCommand({ ...ref, action: 'stop' });
+    for await (const event of events)
+      if (
+        event.type === 'command-updated' &&
+        event.id === preview.id &&
+        (await cli.controlCommand({ ...ref, action: 'read' })).command.state === 'cancelled'
+      )
+        break;
+    assert.equal((await cli.controlCommand({ ...ref, action: 'read' })).command.state, 'cancelled');
+    if (mode === 'explicit') assert.equal(requests.length, 3);
+  });
+}
+
+test('B5c rejects an invented preview request before launch', { skip: liveShell }, async (t) => {
+  let launches = 0;
+  const { cli, projectId, run } = await session(
+    t,
+    (_, n) =>
+      n === 1
+        ? {
+            tool: 'powershell',
+            args: { command: 'echo test', purpose: 'preview', userRequest: 'show me a preview' },
+          }
+        : { parts: ['done'] },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => {
+        launches++;
+        throw Error('unexpected');
+      },
+    }),
+  );
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const turn = await run(0, 'read-only');
+  assert.equal(launches, 0);
+  assert.equal(turn.commands?.length ?? 0, 0);
 });

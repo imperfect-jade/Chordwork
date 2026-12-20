@@ -15,6 +15,7 @@ import {
   commandApproval,
   commandExit,
   commandFileStatus,
+  commandPurpose,
   commandTimeout,
   costSummary,
   emptyAnswers,
@@ -101,7 +102,7 @@ function fileApprovalSummary(turn: Turn) {
 
 function commandSummary(command: CommandRecord, chatId: string, turnId: string) {
   return [
-    `${shellLabel(command)} · ${command.state}${commandExit(command)}`,
+    `${shellLabel(command)} · ${command.state}${commandExit(command)}${command.purpose ? ` · ${commandPurpose(command)}` : ''}`,
     commandApproval(command),
     ...(command.shell ? [command.shell.path] : []),
     `完整命令 · ${command.command.split('\n').length} 行 · ${Array.from(command.command).length} 字符`,

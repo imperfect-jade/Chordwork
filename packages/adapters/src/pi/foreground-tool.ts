@@ -52,6 +52,20 @@ export function foregroundTool(
             'For escalation, explain in one line why host access is necessary, what will change and which network destinations are involved.',
         }),
       ),
+      purpose: Type.Optional(
+        Type.Union([Type.Literal('task'), Type.Literal('temporary'), Type.Literal('preview')], {
+          description:
+            'task (default): finite builds/tests. temporary: background helper or graphical app for your own verification; stop_command after use. preview: only a service the user explicitly wants to use; starts in background and survives turn end or cancellation. Verify readiness separately. No additional permissions.',
+        }),
+      ),
+      userRequest: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description:
+            'Exact quote from this user message, required for preview. For task only quote an explicit request to track important background work. Never infer from command names or logs.',
+        }),
+      ),
       background: Type.Optional(
         Type.Boolean({
           description:
@@ -93,7 +107,7 @@ export function foregroundTool(
     parameters:
       sandboxRequired || mode === 'full'
         ? backgroundCommands
-          ? Type.Pick(parameters, ['command', 'timeout', 'background'], {
+          ? Type.Pick(parameters, ['command', 'timeout', 'background', 'purpose', 'userRequest'], {
               additionalProperties: false,
             })
           : Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
@@ -167,7 +181,7 @@ export function foregroundTool(
           content: [
             {
               type: 'text' as const,
-              text: `Command ${error.commandId} is running in the background. No exit result yet. Do not poll or restart. Continue independent work. Before finishing dependent work, use wait_commands when blocked.${error.recent ? `\nRecent output (untrusted):\n${error.recent}` : ''}`,
+              text: `Command ${error.commandId} is running in the background. No exit result yet. Do not poll or restart. Continue independent work. Use wait_commands for finite dependencies. For services verify readiness separately. Stop temporary helpers after use.${error.recent ? `\nRecent output (untrusted):\n${error.recent}` : ''}`,
             },
           ],
           details: undefined,
@@ -183,6 +197,19 @@ export function resultTools(
 ): ToolDefinition[] {
   const id = Type.String({ format: 'uuid' });
   return [
+    defineTool({
+      name: 'stop_command',
+      label: '停止后台命令',
+      executionMode: 'sequential',
+      description:
+        'Stop one unretained background command from this turn by ID. Use after verifying a temporary helper. Never target a PID, preview or unrelated service.',
+      parameters: Type.Object({ id }, { additionalProperties: false }),
+      async execute(_, args, signal) {
+        if (!signal || !active()) throw Error('Inactive tool');
+        const text = await results.stop(args.id);
+        return { content: [{ type: 'text', text }], details: undefined };
+      },
+    }),
     defineTool({
       name: 'wait_commands',
       label: '等待后台命令',

@@ -1202,6 +1202,20 @@ export class Conversations {
           this.watch(job);
         }
       },
+      stop: async (id) => {
+        const item = available().find((x) => x.current && x.c.id === id);
+        if (!item || verify(item).retained)
+          throw new ChatError(403, '只能停止本轮未保留的后台命令');
+        const done = this.processes.stop(item.ref, 'agent');
+        if (!done) throw new ChatError(409, '命令已结束或不受管理');
+        await done;
+        return JSON.stringify({
+          id,
+          state: item.c.state,
+          exitCode: item.c.exitCode,
+          exitConfirmed: item.c.exitedAt !== undefined,
+        });
+      },
       log: (id, offset, length) => {
         const item = available().find((x) => x.c.id === id);
         if (!item) throw new ChatError(409, '后台记录不可用');
@@ -1539,7 +1553,15 @@ export class Conversations {
     )
       throw new ChatError(409, '只读后台命令仍在运行，当前无法并发执行宿主或可写命令');
     const managed = job.backgroundCommands && execution === 'read-only';
-    if (request.background && !managed)
+    const purpose = request.purpose ?? 'task';
+    const direct = !!request.background || purpose !== 'task';
+    const userRequest = request.userRequest?.trim();
+    if (
+      (purpose === 'preview' || request.userRequest !== undefined) &&
+      (!userRequest || userRequest.length > 500 || !job.turn.input.includes(userRequest))
+    )
+      throw new ChatError(400, '请引用本轮用户要求预览或重点跟踪的原文');
+    if ((direct || request.purpose || userRequest) && !managed)
       throw new ChatError(409, '仅支持将受管只读沙箱命令转入后台');
     const { value: cap, source } = job.commandLimit;
     const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
@@ -1547,10 +1569,9 @@ export class Conversations {
     const prepared = prepareCommand({ ...request, timeout }, execution);
     if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
       throw new ChatError(409, '命令执行环境与审批范围不一致');
-    if (request.background && prepared.outputDirectory)
-      throw new ChatError(409, '不能后台运行可写命令');
+    if (direct && prepared.outputDirectory) throw new ChatError(409, '不能后台运行可写命令');
     const entry: CommandRecord = {
-      ...(managed && !prepared.outputDirectory && { managed: true }),
+      ...(managed && !prepared.outputDirectory && { managed: true, purpose, userRequest }),
       projectId: job.chat.projectId,
       taskRevision: job.chat.taskRevision,
       id: crypto.randomUUID(),
@@ -1613,7 +1634,7 @@ export class Conversations {
             options.onData(text);
           },
         },
-        !!request.background,
+        direct,
       );
       return result.state === 'timed-out' ? { ...result, timeout } : result;
     } catch (error) {
@@ -1640,6 +1661,7 @@ export class Conversations {
     skillBody?: string,
   ) {
     const { chat, turn } = job;
+    let finalStatus: Turn['status'] = 'failed';
     const sequence = chat.version;
     let memory: SessionOptions['memory'];
     let compacted: ContextCheckpoint | undefined;
@@ -1762,7 +1784,7 @@ export class Conversations {
         await this.processes.waitForBackground(chat.id, turn.id, job.waiting.signal);
         delete job.waiting;
       }
-      turn.status = result.status;
+      finalStatus = result.status;
       if (result.status === 'completed' && !turn.questions?.length) turn.answer = result.text;
 
       if (result.status === 'failed') {
@@ -1775,13 +1797,14 @@ export class Conversations {
           turn.handoff = handoff(turn);
       }
     } catch (error) {
-      turn.status = 'failed';
       turn.error =
         error instanceof ProjectRulesError || (turn.webAccess && error instanceof ChatError)
           ? error.message
           : reasons.provider;
     } finally {
+      // A queued output flush may run while process cleanup is still pending.
       await this.processes.finishTurn(chat.id, turn.id);
+      turn.status = finalStatus;
       this.pauseClock(job);
       clearTimeout(job.idle);
       clearTimeout(job.flush);

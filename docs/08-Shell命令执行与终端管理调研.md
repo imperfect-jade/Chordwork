@@ -139,7 +139,7 @@ Remove-Item Env:CHORDWORK_TEST_MXC, Env:PI_OFFLINE
 
 ### 后台进程的生命周期
 
-**已确认，尚未实现。** 同一条 `npm run dev` 可以用于自动化测试，也可以用于用户验收。Agent 在启动时说明用途与结束条件，服务端记录来源项目、会话、任务和进程身份。用户可在 Web 或 TUI 查看并调整保留方式。不能只凭命令名称判断。
+**B5c 已实现 Windows 只读进程用途。真实预览交付待 B7。** 同一条 `npm run dev` 可以用于自动化测试，也可以用于用户验收。Agent 在启动时说明用途与结束条件，服务端记录来源项目、会话、任务和进程身份。用户可在 Web 或 TUI 查看并调整保留方式。不能只凭命令名称判断。
 
 | 用户目标 | 生命周期 | 用户应看到什么 |
 | --- | --- | --- |
@@ -148,6 +148,13 @@ Remove-Item Env:CHORDWORK_TEST_MXC, Env:PI_OFFLINE
 | 监听文件或热更新 | 按用户要求持续运行。单次重新构建完成不结束监听 | 监听范围、最近构建结果和停止入口 |
 | 执行耗时构建或渲染 | 可以同时推进独立步骤，进程退出后只登记一次结果 | 运行中、实际退出结果、产物与待验证项 |
 | 复用用户或其他任务已启动的服务 | 仅按授权使用，原有管理归属不变。本次任务结束时不得清理该进程 | 标明复用来源，不能仅凭端口或同名命令认领进程 |
+
+**B5c 实现核对。** [Codex 进程管理器](https://github.com/openai/codex/blob/main/codex-rs/core/src/unified_exec/process_manager.rs)按受管句柄停止进程，[异步监听器](https://github.com/openai/codex/blob/main/codex-rs/core/src/unified_exec/async_watcher.rs)处理输出与退出。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/jobs/tool-jobs/README.md)提供 job_output、job_list 和 job_kill。Pi 1.10.0 的 BashOperations.exec 返回退出码，未提供用途或跨回合保留字段。继续使用 Pi 自定义工具和现有 MXC 管理器。以下用途与面板筛选由 Chordwork 定义。
+
+- `task` 默认用于有限任务，普通构建仍需等待实际结果。明确要求跟踪的任务可引用本轮用户原话 `userRequest`。
+- `temporary` 直接后台运行。验证完成后 Agent 用 `stop_command` 停止本轮未保留的受管进程并等待结果。正常收尾也清理临时程序。显式等待不触发提前清理。
+- `preview` 直接后台运行，要求提供 `userRequest`，确认实际启动后才保留。服务端检查原文出处，不根据命令名推断目的。引用只能证明文字来源，语义由 Agent 判断，不增加命令权限。预览进程的存活不能证明地址可用。
+- 用户保留优先于 Agent 清理。服务关闭仍清理本实例的受管进程。没有通过 PID、命令名或端口停止外部进程的入口。
 
 只清理本次启动且用途已结束的临时进程。例如用户在测试期间要求「测完留着给我看」，更新原服务的保留方式，两端同步显示，避免再次启动。清理前按最新有效决定复核归属。已退出的任务保留实际结果，不能仅因修改保留方式而重启。调整保留方式不扩大权限、不重置执行时间或绕过资源限制。见[验收用例](modules/acceptance.md) T370–T373。
 

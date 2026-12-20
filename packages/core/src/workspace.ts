@@ -236,6 +236,7 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   backgroundCommands?: boolean;
   commandTools?: string[];
   results?: {
+    stop(id: string): Promise<string>;
     notice(): string | undefined;
     received(): void;
     wait(ids: string[], mode: 'any' | 'all', signal: AbortSignal): Promise<string>;
@@ -249,6 +250,8 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
 
 export type RunningCommand = { state: 'running'; id: string };
 export interface CommandRequest {
+  purpose?: CommandRecord['purpose'];
+  userRequest?: string | undefined;
   background?: boolean | undefined;
   command: string;
   sandbox_permissions?: 'use_default' | 'require_escalated' | undefined;
