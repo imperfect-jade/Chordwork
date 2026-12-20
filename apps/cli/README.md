@@ -129,3 +129,9 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
   ]
 }
 ```
+
+## 命令时限与任务时长
+
+`command-timeout project <项目 ID> 480` 设置每条 Shell 命令最多运行 8 分钟。用 `command-timeout chat <会话 ID>` 查看生效值及来源，末尾加 `inherit` 恢复跟随，或加 `unlimited` 明确不限。全局示例为 `command-timeout global 600`。设置影响新回合，Agent 可为具体命令缩短时限。
+
+`duration project <项目 ID> 720` 独立限制任务执行时长。先触及的限制生效。等待用户批准不计入命令运行时间。

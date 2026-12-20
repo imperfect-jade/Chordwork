@@ -1211,3 +1211,65 @@ test('B2 T372 T400 closing ChatApi stops its MXC command and leaves an unrelated
     store.close();
   }
 });
+
+test('B3 T388 MXC and host support unbounded silent commands and explicit limits over one minute', {
+  skip: !live,
+  timeout: 180000,
+}, async () => {
+  await Promise.all(
+    [false, true].flatMap((host) =>
+      [undefined, 150].map(async (timeout) => {
+        const { root, files } = fixture();
+        try {
+          const command = 'Start-Sleep -Seconds 123; Write-Output finished';
+          const prepared = prepareWindowsCommand(files, { command, timeout }, undefined, { host });
+          let text = '';
+          const result = await prepared.run({
+            signal: AbortSignal.timeout(165000),
+            onData: (chunk) => {
+              text += chunk;
+            },
+          });
+          assert.equal(result.state, 'exited');
+          assert.equal(result.exitCode, 0, text);
+          assert.match(text, /finished/);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    ),
+  );
+});
+
+test('B3 T388 reject unsupported Pi host timer before dispatch', { skip: !live }, () => {
+  assert.throws(
+    () =>
+      prepareWindowsCommand(
+        {},
+        { command: 'echo test', timeout: 2147484 },
+        {},
+        {
+          host: true,
+        },
+      ),
+    /2147483/,
+  );
+});
+
+test('B3 T388 unconfirmed MXC exit blocks the next project writer', { skip: !live }, async (t) => {
+  const { root, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const prepare = () =>
+    prepareWindowsCommand(files, { command: 'Write-Output test' }, undefined, { writable: true });
+  const options = { signal: AbortSignal.timeout(30000), onData() {} };
+  await assert.rejects(
+    prepare().run({
+      ...options,
+      onStarted() {
+        throw Error('lost after spawn');
+      },
+    }),
+    { status: 503, message: /无法确认/ },
+  );
+  await assert.rejects(prepare().run(options), { status: 409, message: /退出状态未知/ });
+});

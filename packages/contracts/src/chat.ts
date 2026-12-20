@@ -16,11 +16,15 @@ const money = z.strictObject({
   currency: z.string().regex(/^[A-Z]{3}$/),
   nano: z.int().positive(),
 });
+const durationChange = z
+  .union([z.int().positive().max(9007199254740), z.null(), z.literal('inherit')])
+  .optional();
 const limitSetting = z.strictObject({
   revision: count,
   replyMinutes: z.int().positive().optional(),
   requests: maxRequests.nullable().optional(),
   amount: money.nullable().optional(),
+  commandSeconds: z.int().positive().optional().nullable(),
   seconds: z.int().positive().optional().nullable(),
 });
 const limitBook = z.record(z.string(), limitSetting);
@@ -32,14 +36,15 @@ export const limitAction = z
     revision: count,
     replyMinutes: z.int().positive().max(35791).optional(),
     requests: z.union([maxRequests, z.null(), z.literal('inherit')]).optional(),
-    seconds: z
-      .union([z.int().positive().max(9007199254740), z.null(), z.literal('inherit')])
-      .optional(),
+    seconds: durationChange,
+    commandSeconds: durationChange,
     amount: z.union([money, z.null(), z.literal('inherit')]).optional(),
   })
   .refine(
     (a) =>
-      [a.requests, a.amount, a.seconds, a.replyMinutes].filter((x) => x !== undefined).length === 1,
+      [a.requests, a.amount, a.seconds, a.commandSeconds, a.replyMinutes].filter(
+        (x) => x !== undefined,
+      ).length === 1,
   )
   .refine((a) => a.replyMinutes === undefined || a.scope === 'global')
   .refine((a) => (a.scope === 'global' ? !a.id && !Object.values(a).includes('inherit') : !!a.id));
@@ -215,7 +220,8 @@ const commandSchema = z.object({
   exitedAt: count.optional(),
   delivery: z.enum(['pending', 'sending', 'delivered']).optional(),
   timeout: z.int().positive().optional(),
-  timeoutSource: z.enum(['agent', 'default']).optional(),
+  timeoutSource: z.enum(['agent', 'default', ...limitSource.options]).optional(),
+  taskRemainingMs: count.optional(),
   exitCode: z.int().optional(),
   error: z.string().optional(),
 });

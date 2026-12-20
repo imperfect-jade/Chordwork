@@ -137,6 +137,13 @@ test('T326 T338 browsers ignore local limits and share versioned server settings
   await duration.locator('input').fill('300');
   await duration.getByText('保存').click();
   await first.getByText(/执行时长 · 300 秒/).waitFor();
+  await first.getByText(/单条命令时限 ·/).click();
+  const shell = first
+    .locator('.limitSettings form')
+    .filter({ has: first.getByLabel('项目命令秒数') });
+  await shell.locator('input').fill('480');
+  await shell.getByText('保存').click();
+  await first.getByText(/单条命令时限 · 480 秒/).waitFor();
   await first.getByText(/消费上限 ·/).click();
   const money = first
     .locator('.limitSettings form')
@@ -148,6 +155,7 @@ test('T326 T338 browsers ignore local limits and share versioned server settings
   const saved = (await cli.index()).limits[`project:${id}`];
   assert.equal(saved.requests, 3);
   assert.equal(saved.seconds, 300);
+  assert.equal(saved.commandSeconds, 480);
   assert.deepEqual(saved.amount, { currency: 'CNY', nano: 1250000000 });
 
   // Hold both writes until each browser has constructed a request from the same revision.
@@ -182,7 +190,7 @@ test('T326 T338 browsers ignore local limits and share versioned server settings
     requests: winner,
   });
   assert.equal(mock.requests.length, 2);
-  assert.equal(posts.length, 6);
+  assert.equal(posts.length, 7);
   assert.deepEqual(await first.evaluate(() => window.limitProbe()), { value: '3', access: [] });
   assert.deepEqual(await second.evaluate(() => window.limitProbe()), { value: '0', access: [] });
 });

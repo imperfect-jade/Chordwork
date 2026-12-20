@@ -126,6 +126,12 @@ export class CommandProcesses {
     return item?.done;
   }
 
+  cancelTurn(chatId: string, turnId: string) {
+    for (const item of this.active.values())
+      if (item.ref.chatId === chatId && item.ref.turnId === turnId && !item.command.retained)
+        item.stop('turn');
+  }
+
   async finishTurn(chatId: string, turnId: string) {
     const items = [...this.active.values()].filter(
       (item) => item.ref.chatId === chatId && item.ref.turnId === turnId,

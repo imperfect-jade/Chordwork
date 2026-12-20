@@ -503,3 +503,100 @@ for (const minutes of [5, 8]) {
     await engine.close();
   });
 }
+
+for (const [name, user, agent, task, expected, source] of [
+  ['silent', undefined, undefined, undefined, undefined, undefined],
+  ['user', 480, undefined, 720, 480, 'project'],
+  ['shorter', 480, 180, 720, 180, 'agent'],
+  ['longer', 480, 1200, 720, 480, 'project'],
+  ['task first', 480, undefined, 120, 480, 'project'],
+])
+  test(`B3 T365 T385–387 silent command and independent deadlines: ${name}`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    const store = new ChatStore(':memory:');
+    t.after(() => store.close());
+    const projectId = crypto.randomUUID();
+    const permission = name === 'user' ? 'workspace-write' : 'read-only';
+    store.findProject = () => ({ id: projectId, defaultPermission: permission });
+    if (user)
+      store.setLimit({ scope: 'project', id: projectId, revision: 0, commandSeconds: user });
+    if (task) store.setLimit({ scope: 'global', revision: 0, seconds: task });
+    const start = Promise.withResolvers(),
+      end = Promise.withResolvers(),
+      closed = Promise.withResolvers();
+    let cancelled = 0,
+      launches = 0;
+    const engine = new Conversations(
+      store,
+      async (_key, _history, _discussion, work) => ({
+        async run() {
+          await work.workspace.command(
+            { command: 'build', timeout: agent },
+            { signal: new AbortController().signal, onData() {} },
+          );
+          return { status: 'completed', text: 'done' };
+        },
+        async cancel() {
+          cancelled++;
+          end.resolve({ state: 'cancelled' });
+        },
+        async close() {
+          closed.resolve();
+        },
+      }),
+      () => {},
+      () => ({
+        files: { checkAvailable: () => '/fixture' },
+        selectShell: async () => ({
+          kind: 'bash',
+          prepareCommand: (request) => ({
+            cwd: '/fixture',
+            shell: { kind: 'bash', path: '/bin/bash' },
+            async run({ onStarted, signal }) {
+              launches++;
+              onStarted?.();
+              start.resolve({ request, signal });
+              return end.promise;
+            },
+          }),
+        }),
+      }),
+    );
+    const turn = engine.send({ ...message(), projectId, permission }, model);
+    if (name === 'user') {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(900000);
+      assert.equal(launches, 0);
+      assert.equal(cancelled, 0);
+      engine.decideCommand({
+        chatId: turn.chatId,
+        turnId: turn.id,
+        id: turn.commands[0].id,
+        allow: true,
+      });
+    }
+    const { request, signal } = await start.promise;
+    const [cmd] = turn.commands;
+    assert.equal(request.timeout, expected);
+    assert.equal(cmd.timeout, expected);
+    assert.equal(cmd.timeoutSource, source);
+    t.mock.timers.tick(119999);
+    assert.equal(cancelled, 0);
+    if (name === 'task first') {
+      t.mock.timers.tick(1);
+      assert.equal(cancelled, 1);
+      assert.ok(signal.aborted);
+    } else {
+      t.mock.timers.tick(name === 'shorter' ? 60001 : 10001);
+      assert.equal(cancelled, 0);
+      end.resolve(name === 'shorter' ? { state: 'timed-out' } : { state: 'exited', exitCode: 0 });
+    }
+    await closed.promise;
+    assert.equal(launches, 1);
+    assert.equal(
+      turn.executedMs,
+      name === 'task first' ? 120000 : name === 'shorter' ? 180000 : 130000,
+    );
+    assert.equal(turn.status, name === 'task first' ? 'failed' : 'completed');
+    if (name === 'shorter') assert.equal(cmd.state, 'timed-out');
+  });

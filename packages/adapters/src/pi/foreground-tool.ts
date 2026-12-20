@@ -43,8 +43,8 @@ export function foregroundTool(
       timeout: Type.Optional(
         Type.Integer({
           minimum: 1,
-          maximum: 60,
-          description: 'Execution timeout in seconds. Default is 30.',
+          description:
+            'Optional execution timeout in whole seconds. No default. User and task limits still apply.',
         }),
       ),
     },
@@ -119,7 +119,11 @@ export function foregroundTool(
               options.onData(Buffer.from(`[Exit code ${result.exitCode}. No visible output.]`));
             if (result.state === 'exited') return { exitCode: result.exitCode };
             throw new Error(
-              result.state === 'cancelled' ? 'aborted' : `timeout:${args.timeout ?? 30}`,
+              result.state === 'cancelled'
+                ? 'aborted'
+                : result.timeout === undefined
+                  ? 'Command timed out'
+                  : `timeout:${result.timeout}`,
             );
           },
         },

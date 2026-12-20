@@ -27,6 +27,7 @@ const usage = `Chordwork
   quota <对话 ID> end [确认编号]
   reply-wait [分钟]
   duration global|project|chat [项目或会话 ID] [秒数|unlimited|inherit]
+  command-timeout global|project|chat [项目或会话 ID] [秒数|unlimited|inherit]
   spending global|project|chat [项目或会话 ID] [USD=金额|unlimited|inherit]
   limits global|project|chat [项目或会话 ID] [次数|unlimited|inherit]
   memory [--stdin] | status | pair | models | list | resources [项目 ID] | mcp [项目 ID | --check-web-access | on | off | status | revoke 对话ID]
@@ -89,6 +90,7 @@ async function main() {
     command === 'limits' ||
     (command === 'reply-wait' && args.length <= 2) ||
     command === 'duration' ||
+    command === 'command-timeout' ||
     command === 'spending' ||
     (['approval', 'project-approval'].includes(command) &&
       (args.length === 3 || (args.length === 4 && rest[0] === '--confirm-full'))) ||
@@ -232,7 +234,13 @@ async function main() {
     console.log(json ? JSON.stringify({ minutes }) : `用户回复等待时间 ${minutes} 分钟`);
     return;
   }
-  if (command === 'limits' || command === 'duration' || command === 'spending') {
+  if (
+    command === 'limits' ||
+    command === 'duration' ||
+    command === 'command-timeout' ||
+    command === 'spending'
+  ) {
+    const timeField = command === 'command-timeout' ? 'commandSeconds' : 'seconds';
     if (id !== 'global' && id !== 'project' && id !== 'chat') throw new Error(usage);
     const target = id === 'global' ? undefined : input;
     const value = id === 'global' ? input : rest[0];
@@ -259,9 +267,9 @@ async function main() {
         scope: id,
         id: target,
         revision: index.limits?.[limitKey(id, target)]?.revision ?? 0,
-        ...(command === 'duration'
+        ...(command === 'duration' || command === 'command-timeout'
           ? {
-              seconds:
+              [timeField]:
                 value === 'inherit' ? 'inherit' : value === 'unlimited' ? null : Number(value),
             }
           : command === 'spending'
@@ -280,17 +288,17 @@ async function main() {
       });
       index = await client.index();
     }
-    if (command === 'duration') {
+    if (command === 'duration' || command === 'command-timeout') {
       const limit = resolveLimit(
         index.limits,
-        'seconds',
+        timeField,
         project,
         id === 'chat' ? target : undefined,
       );
       console.log(
         json
           ? JSON.stringify(limit)
-          : `执行时长 ${limit.value === null ? '不限' : `${limit.value} 秒`} · ${limit.source}`,
+          : `${timeField === 'seconds' ? '执行时长' : '单条命令时限'} ${limit.value === null ? '不限' : `${limit.value} 秒`} · ${limit.source}`,
       );
       return;
     }

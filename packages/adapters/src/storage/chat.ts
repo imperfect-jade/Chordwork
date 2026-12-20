@@ -383,6 +383,9 @@ export class ChatStore implements ConversationStore, ProjectStore {
         ...(action.replyMinutes !== undefined && { replyMinutes: action.replyMinutes }),
         revision: revision + 1,
         ...(requests !== undefined && { requests: requests === 'inherit' ? undefined : requests }),
+        ...(action.commandSeconds !== undefined && {
+          commandSeconds: action.commandSeconds === 'inherit' ? undefined : action.commandSeconds,
+        }),
         ...(action.seconds !== undefined && {
           seconds: action.seconds === 'inherit' ? undefined : action.seconds,
         }),

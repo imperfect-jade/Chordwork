@@ -110,7 +110,9 @@ interface Reviewer {
       shell: string;
       cwd: string;
       justification: string;
-      timeout: number;
+      timeout: number | null;
+      timeoutSource: CommandRecord['timeoutSource'];
+      taskRemainingMs: number | undefined;
       denied: string[];
     },
     budget: RequestBudget,
@@ -136,6 +138,7 @@ interface Job {
   stopped?: 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
+  commandLimit: ReturnType<typeof resolveLimit<'commandSeconds'>>;
   web?: AbortController;
   webMode?: Turn['approvalMode'];
   trace?: TraceSink;
@@ -578,6 +581,7 @@ export class Conversations {
       usage: null,
     };
     const job: Job = {
+      commandLimit: resolveLimit(limits, 'commandSeconds', project?.id, chatId),
       monitor: new LoopMonitor(),
       chat,
       turn,
@@ -859,6 +863,7 @@ export class Conversations {
   private watch(job: Job) {
     if (job.stopped || job.approval || job.question) return;
     clearTimeout(job.idle);
+    if (job.commandActive && job.turn.commands?.at(-1)?.state === 'running') return;
     job.idle = setTimeout(() => this.stop(job, 'timeout'), 120_000);
   }
 
@@ -1163,7 +1168,7 @@ export class Conversations {
 
   private async authorize(
     job: Job,
-    entry: CommandRecord & { timeout: number },
+    entry: CommandRecord,
     prepared: PreparedCommand,
     signal: AbortSignal,
   ) {
@@ -1219,7 +1224,9 @@ export class Conversations {
               shell: prepared.shell.kind,
               cwd: entry.cwd,
               justification: entry.justification ?? '',
-              timeout: entry.timeout,
+              timeout: entry.timeout ?? null,
+              timeoutSource: entry.timeoutSource,
+              taskRemainingMs: entry.taskRemainingMs,
               denied,
             },
             job.budget,
@@ -1303,10 +1310,13 @@ export class Conversations {
           : job.turn.permission === 'workspace-write'
             ? 'workspace-write'
             : 'read-only';
-    const prepared = prepareCommand(request, execution);
+    const { value: cap, source } = job.commandLimit;
+    const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
+    const timeout = userBound ? cap : request.timeout;
+    const prepared = prepareCommand({ ...request, timeout }, execution);
     if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
       throw new ChatError(409, '命令执行环境与审批范围不一致');
-    const entry: CommandRecord & { timeout: number } = {
+    const entry: CommandRecord = {
       projectId: job.chat.projectId,
       taskRevision: job.chat.taskRevision,
       id: crypto.randomUUID(),
@@ -1320,8 +1330,11 @@ export class Conversations {
       state: 'waiting',
       output: '',
       outputStart: 0,
-      timeout: request.timeout ?? 30,
-      timeoutSource: request.timeout === undefined ? 'default' : 'agent',
+      timeout,
+      timeoutSource: userBound ? source : timeout === undefined ? undefined : 'agent',
+      taskRemainingMs: job.turn.seconds
+        ? Math.max(0, job.turn.seconds * 1000 - this.elapsed(job))
+        : undefined,
     };
     job.commandActive = true;
     job.turn.commands ??= [];
@@ -1347,7 +1360,8 @@ export class Conversations {
       );
       entry.state = 'running';
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
-      return await this.processes.run(
+      clearTimeout(job.idle);
+      const result = await this.processes.run(
         { chatId: job.chat.id, turnId: job.turn.id, id: entry.id },
         entry,
         prepared,
@@ -1363,6 +1377,7 @@ export class Conversations {
           },
         },
       );
+      return result.state === 'timed-out' ? { ...result, timeout } : result;
     } catch (error) {
       if (entry.state !== 'denied') {
         entry.state = options.signal.aborted ? 'cancelled' : 'failed';
@@ -1584,6 +1599,7 @@ export class Conversations {
   private stop(job: Job, reason: NonNullable<Job['stopped']>) {
     if (job.stopped) return;
     job.stopped = reason;
+    this.processes.cancelTurn(job.chat.id, job.turn.id);
     job.probe?.abort();
     job.reviewStop?.abort();
     job.question?.reject();

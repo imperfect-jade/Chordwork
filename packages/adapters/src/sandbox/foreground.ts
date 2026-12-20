@@ -26,10 +26,10 @@ import { queryGit } from './git.js';
 import { editGitIndex } from './git-edit.js';
 import { prepareGitOperation } from './git-version.js';
 import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } from './mxc.js';
-import { runMxc } from './process.js';
+import { runMxc, UnconfirmedExit } from './process.js';
 import { windowsToolchain } from './toolchain.js';
 
-const writing = new Set<string>();
+const writing = new Map<string, 'running' | 'unknown'>();
 class ShellUnavailable extends ChatError {}
 
 // Capture $? inside the block as in Pi, but defer exit until the formatter
@@ -139,9 +139,13 @@ export function prepareWindowsCommand(
   const { command } = input;
   if (!command.trim() || command.length > 8000 || command.includes('\0'))
     throw new ChatError(400, '命令为空或超出长度限制');
-  const timeout = input.timeout ?? 30;
-  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 60)
-    throw new ChatError(400, '前台命令时限需在 1 到 60 秒之间');
+  const timeout = input.timeout;
+  if (timeout !== undefined) {
+    if (!Number.isSafeInteger(timeout * 1000) || !Number.isInteger(timeout) || timeout < 1)
+      throw new ChatError(400, '命令时限需要正整数秒且能安全换算为毫秒');
+    if (host && timeout * 1000 > 2147483647)
+      throw new ChatError(400, 'Pi 宿主命令计时器最多支持 2147483 秒，请缩短时限或取消单条时限');
+  }
 
   const scope = files.commandScope();
   const outputDirectory = host || writable ? scope.cwd : undefined;
@@ -167,9 +171,14 @@ export function prepareWindowsCommand(
       signal.throwIfAborted();
       // Two commands may inspect a project, but writes through the same project serialize.
       const key = scope.cwd.toLowerCase();
+      if (outputDirectory && writing.get(key) === 'unknown')
+        throw new ChatError(
+          409,
+          '上次可写命令的退出状态未知，已阻止新的可写命令。请先核实进程已停止，再重启服务。',
+        );
       if (outputDirectory && writing.has(key))
         throw new ChatError(409, '此项目已有可写命令正在运行');
-      if (outputDirectory) writing.add(key);
+      if (outputDirectory) writing.set(key, 'running');
       try {
         const base = await realpath(tmpdir());
         if (contains(scope.cwd, base))
@@ -226,7 +235,9 @@ export function prepareWindowsCommand(
                 },
               );
               configureContainerUi(request, toolchain.enumeratePaths);
-              request.timeoutMs = timeout * 1000;
+              // offlineMxcRequest also serves short probes. Shell lifetimes are independent.
+              if (timeout === undefined) delete request.timeoutMs;
+              else request.timeoutMs = timeout * 1000;
               const publish = (stream: AsyncIterable<string>) => publishOutput(stream, emit);
               result = await runMxc({
                 request,
@@ -241,6 +252,7 @@ export function prepareWindowsCommand(
             if (changes) onChanges?.(changes);
             return result;
           } catch (error) {
+            if (outputDirectory && error instanceof UnconfirmedExit) writing.set(key, 'unknown');
             if (error instanceof ChatError) throw new ChatError(error.status, mask(error.message));
             throw error;
           } finally {
@@ -250,7 +262,7 @@ export function prepareWindowsCommand(
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }
       } finally {
-        if (outputDirectory) writing.delete(key);
+        if (outputDirectory && writing.get(key) === 'running') writing.delete(key);
       }
     },
   };
@@ -366,7 +378,7 @@ async function runHost(
   powershell: string,
   command: string,
   cwd: string,
-  timeout: number,
+  timeout: number | undefined,
   signal: AbortSignal,
   onData: (s: string) => void,
 ): Promise<CommandResult> {
@@ -403,7 +415,7 @@ async function runHost(
   try {
     const { exitCode } = await operations.exec(command, cwd, {
       signal,
-      timeout,
+      ...(timeout !== undefined && { timeout }),
       env,
       onData: (data) => {
         output.write(data);

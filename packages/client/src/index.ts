@@ -153,14 +153,18 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
 }
 
 export function commandTimeout(command: CommandRecord) {
-  if (command.timeout === undefined) return '未设进程时限';
-  const source =
-    command.timeoutSource === 'agent'
-      ? 'Agent 指定 '
-      : command.timeoutSource === 'default'
-        ? '默认 '
-        : '';
-  return `${source}${command.timeout} 秒`;
+  const labels = {
+    agent: 'Agent 指定',
+    default: '默认',
+    global: '全局上限',
+    project: '项目上限',
+    chat: '会话上限',
+  };
+  const source = command.timeoutSource ? `${labels[command.timeoutSource]} ` : '';
+  const limit = command.timeout === undefined ? '未设进程时限' : `${source}${command.timeout} 秒`;
+  return command.taskRemainingMs === undefined
+    ? limit
+    : `${limit} · 提出命令时任务剩余 ${Math.ceil(command.taskRemainingMs / 1000)} 秒${command.timeout === undefined ? '' : '，先到者生效'}`;
 }
 
 export function commandExit(command: CommandRecord) {

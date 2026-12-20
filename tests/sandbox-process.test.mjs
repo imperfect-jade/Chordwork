@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 import { configureContainerUi, offlineMxcRequest } from '../packages/adapters/dist/sandbox/mxc.js';
-import { runMxc } from '../packages/adapters/dist/sandbox/process.js';
+import { runMxc, UnconfirmedExit } from '../packages/adapters/dist/sandbox/process.js';
 
 // A synthetic MXC SDK exercises lifecycle races on every CI platform.
 function fixture() {
@@ -190,7 +190,11 @@ test('T168 MXC wait failure cannot leave a pending output callback after the cal
     await new Promise((resolve) => setImmediate(resolve));
     events.push('handled');
   };
-  await assert.rejects(runMxc(options, sdk), { status: 503 });
+  await assert.rejects(runMxc(options, sdk), UnconfirmedExit);
+  assert.deepEqual(
+    events.filter((e) => e === 'kill' || e === 'dispose'),
+    ['kill', 'dispose'],
+  );
   assert.ok(events.includes('handled'));
   assert.equal(getEventListeners(options.signal, 'abort').length, 0);
 });

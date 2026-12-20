@@ -217,8 +217,8 @@ test('B1 T409 Web and CLI share command evidence without replaying execution', a
     const turn = await run(version, 'workspace-write', (d) => cli.decideCommand(d));
     const [command] = turn.commands;
     assert.equal(command.projectId, projectId);
-    assert.equal(command.timeout, version ? 30 : 9);
-    assert.equal(command.timeoutSource, version ? 'default' : 'agent');
+    assert.equal(command.timeout, version ? undefined : 9);
+    assert.equal(command.timeoutSource, version ? undefined : 'agent');
     assert.equal(command.exitCode, 0);
     assert.ok(command.exitedAt >= command.dispatchedAt);
     assert.equal(command.delivery, undefined);
@@ -231,4 +231,41 @@ test('B1 T409 Web and CLI share command evidence without replaying execution', a
   assert.notEqual(history.turns[0].commands[0].id, history.turns[1].commands[0].id);
   assert.equal(launches, 2);
   assert.equal(requests.length, 4);
+});
+
+test('B3 T386 Pi approval, execution and timeout report use the same project cap', async (t) => {
+  let launches = 0;
+  const { root, web, cli, run, projectId, requests } = await session(
+    t,
+    (_, n) =>
+      n === 1
+        ? { tool: 'powershell', args: { command: 'echo test', timeout: 1200 } }
+        : { parts: ['done'] },
+    async (mode) => ({
+      kind: mode,
+      prepareCommand: (request) => ({
+        cwd: root,
+        shell: { kind: mode, path: 'powershell.exe' },
+        async run() {
+          launches++;
+          assert.equal(request.timeout, 480);
+          return { state: 'timed-out' };
+        },
+      }),
+    }),
+  );
+  await web.setLimit({ scope: 'project', id: projectId, revision: 0, commandSeconds: 480 });
+  await web.setLimit({ scope: 'global', revision: 0, seconds: 720 });
+  const turn = await run(0, 'workspace-write', async (d) => {
+    const [cmd] = (await web.history(d.chatId)).turns[0].commands;
+    assert.equal(cmd.timeout, 480);
+    assert.equal(cmd.timeoutSource, 'project');
+    assert.ok(cmd.taskRemainingMs > 0 && cmd.taskRemainingMs <= 720000);
+    return cli.decideCommand(d);
+  });
+  assert.equal(launches, 1);
+  assert.equal(turn.commands[0].state, 'timed-out');
+  assert.equal(turn.status, 'completed');
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[1].body.messages), /timed out after 480 seconds/);
 });

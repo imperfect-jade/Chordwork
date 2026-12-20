@@ -3,6 +3,8 @@ import { ChatError, type CommandResult } from '@chordwork/core';
 import type { ContainerRequest, MxcProcess, WaitResult } from '@microsoft/mxc-sdk/v1';
 import { inspectMxc } from './mxc.js';
 
+export class UnconfirmedExit extends ChatError {}
+
 export type MxcRuntime = Pick<
   typeof import('@microsoft/mxc-sdk/v1'),
   'getPlatformSupport' | 'probe' | 'spawn'
@@ -113,7 +115,8 @@ export async function runMxc(options: Execution, runtime?: MxcRuntime): Promise<
     await drained;
     drained = undefined;
   } catch {
-    throw new ChatError(503, 'MXC 无法确认进程执行结果');
+    stop();
+    throw new UnconfirmedExit(503, 'MXC 无法确认进程执行结果');
   } finally {
     signal.removeEventListener('abort', stop);
     stopping = true;

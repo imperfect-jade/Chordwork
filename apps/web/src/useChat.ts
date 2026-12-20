@@ -65,7 +65,9 @@ export function useChat(client: ChatClient, onExpired: () => void) {
     scope: LimitAction['scope'],
     target: string | undefined,
     requests: LimitAction['requests'],
-    extra: Partial<Pick<LimitAction, 'amount' | 'seconds' | 'replyMinutes'>> = {},
+    extra: Partial<
+      Pick<LimitAction, 'amount' | 'seconds' | 'commandSeconds' | 'replyMinutes'>
+    > = {},
   ) {
     setSetting(true);
     setNotice('');

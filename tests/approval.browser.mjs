@@ -90,7 +90,7 @@ test('T117 owner takes over a live Pi review and denies it in the browser', {
   await takeover.click();
   await page
     .locator('.approvalBody .commandScope')
-    .getByText(/默认 30 秒/)
+    .getByText(/未设进程时限/)
     .waitFor();
   await page.getByRole('button', { name: '拒绝', exact: true }).click();
   release.resolve();

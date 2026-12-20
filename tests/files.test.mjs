@@ -3726,4 +3726,16 @@ test('T326/T338 CLI and Web inherit per-turn limits independently of file permis
   assert.equal((await web.index()).limits.global.replyMinutes, 8);
   await web.setLimit({ scope: 'global', revision: 2, replyMinutes: 5 });
   assert.deepEqual(await command(['reply-wait']), { minutes: 5 });
+  assert.deepEqual(await command(['command-timeout', 'project', id, '480']), {
+    source: 'project',
+    value: 480,
+  });
+  assert.deepEqual(await command(['command-timeout', 'chat', input.chatId, 'unlimited']), {
+    source: 'chat',
+    value: null,
+  });
+  assert.deepEqual(await command(['command-timeout', 'chat', input.chatId, 'inherit']), {
+    source: 'project',
+    value: 480,
+  });
 });

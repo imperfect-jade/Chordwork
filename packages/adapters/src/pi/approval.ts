@@ -10,7 +10,9 @@ interface ReviewInput {
   shell: string;
   cwd: string;
   justification: string;
-  timeout: number;
+  timeout: number | null;
+  timeoutSource?: string | undefined;
+  taskRemainingMs?: number | undefined;
   denied?: string[];
 }
 

@@ -23,7 +23,7 @@ export function LimitSelect({
     scope: LimitAction['scope'],
     id: string | undefined,
     value: LimitAction['requests'],
-    extra?: Partial<Pick<LimitAction, 'amount' | 'seconds' | 'replyMinutes'>>,
+    extra?: Partial<Pick<LimitAction, 'amount' | 'seconds' | 'commandSeconds' | 'replyMinutes'>>,
   ) => Promise<void>;
 }) {
   const selected = index.limits?.[limitKey(scope, target)]?.requests;
@@ -68,7 +68,7 @@ export function Limits({
 }) {
   const { value, source } = effectiveLimit(index.limits, project, chat);
   const props = { index, change, disabled };
-  const duration = resolveLimit(index.limits, 'seconds', project, chat);
+
   const amount = resolveLimit(index.limits, 'amount', project, chat);
   const targets = [
     ['global', undefined],
@@ -111,45 +111,57 @@ export function Limits({
         <LimitSelect {...props} scope="global" />
         {project && <LimitSelect {...props} scope="project" target={project} />}
         {chat && <LimitSelect {...props} scope="chat" target={chat} />}
-        <details>
-          <summary>
-            执行时长 · {duration.value === null ? '不限' : `${duration.value} 秒`}（
-            {labels[duration.source]}）
-          </summary>
-          <small>纯人工等待停计。输入秒数，0 表示不限，留空跟随上级。</small>
-          {targets.map(([scope, id]) => {
-            if (scope !== 'global' && !id) return null;
-            const row = index.limits?.[limitKey(scope, id)];
-            return (
-              <form
-                key={`${scope}-${id}-${row?.revision}`}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const raw = new FormData(e.currentTarget).get('seconds');
-                  void change(scope, id, undefined, {
-                    seconds: !raw && scope !== 'global' ? 'inherit' : Number(raw) || null,
-                  });
-                }}
-              >
-                {labels[scope]}{' '}
-                <input
-                  type="number"
-                  min={0}
-                  name="seconds"
-                  aria-label={`${labels[scope]}执行秒数`}
-                  defaultValue={
-                    row?.seconds ?? (row?.seconds === null || scope === 'global' ? 0 : '')
-                  }
-                  placeholder="跟随"
-                />{' '}
-                秒
-                <button type="submit" disabled={disabled}>
-                  保存
-                </button>
-              </form>
-            );
-          })}
-        </details>
+        {(['seconds', 'commandSeconds'] as const).map((field) => {
+          const duration = resolveLimit(index.limits, field, project, chat);
+          const perCommand = field === 'commandSeconds';
+          return (
+            <details key={field}>
+              <summary>
+                {perCommand ? '单条命令时限' : '执行时长'} ·{' '}
+                {duration.value === null ? '不限' : `${duration.value} 秒`}（
+                {labels[duration.source]}）
+              </summary>
+              <small>
+                {perCommand
+                  ? '新回合生效。命令启动后计时，Agent 只能缩短时限。'
+                  : '纯人工等待停计。'}
+                输入秒数，0 表示不限，留空跟随上级。
+              </small>
+              {targets.map(([scope, id]) => {
+                if (scope !== 'global' && !id) return null;
+                const row = index.limits?.[limitKey(scope, id)];
+                return (
+                  <form
+                    key={`${scope}-${id}-${row?.revision}`}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const raw = new FormData(e.currentTarget).get(field);
+                      void change(scope, id, undefined, {
+                        [field]: !raw && scope !== 'global' ? 'inherit' : Number(raw) || null,
+                      });
+                    }}
+                  >
+                    {labels[scope]}{' '}
+                    <input
+                      type="number"
+                      min={0}
+                      name={field}
+                      aria-label={`${labels[scope]}${perCommand ? '命令' : '执行'}秒数`}
+                      defaultValue={
+                        row?.[field] ?? (row?.[field] === null || scope === 'global' ? 0 : '')
+                      }
+                      placeholder="跟随"
+                    />{' '}
+                    秒
+                    <button type="submit" disabled={disabled}>
+                      保存
+                    </button>
+                  </form>
+                );
+              })}
+            </details>
+          );
+        })}
         <details>
           <summary>
             消费上限 ·{' '}

@@ -249,7 +249,8 @@ export interface CommandOptions {
 }
 
 export type CommandResult =
-  { state: 'exited'; exitCode: number } | { state: 'cancelled' | 'timed-out'; exitCode?: number };
+  | { state: 'exited'; exitCode: number }
+  | { state: 'cancelled' | 'timed-out'; exitCode?: number; timeout?: number | undefined };
 
 // Host only. File contents never travel in the command result sent to Pi.
 export interface DirectoryChange {
