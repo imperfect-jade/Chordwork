@@ -207,7 +207,11 @@ test('database excludes another writer, preserves partial text and never replays
   );
   assert.throws(() => new ChatStore(file), /locked/);
   store.close();
+  const first = new ChatStore(file);
+  const recovered = first.history(chatId);
+  first.close();
   const restarted = new ChatStore(file);
+  assert.deepEqual(restarted.history(chatId), recovered);
   t.after(() => restarted.close());
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(restarted.list()[0].running, false);

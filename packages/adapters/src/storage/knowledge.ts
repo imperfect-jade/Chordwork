@@ -4,11 +4,11 @@ import type { KnowledgeTools, ProjectRecord, ProjectSource, Turn } from '@chordw
 import { containsSecret } from '../sensitive.js';
 
 export const knowledgeTables = `
- CREATE TABLE IF NOT EXISTS project_knowledge(
+ CREATE TABLE project_knowledge(
  seq INTEGER PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, id TEXT NOT NULL,
  version INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL, source TEXT NOT NULL,
  path TEXT, digest TEXT, revoked INTEGER NOT NULL, UNIQUE(project,workspace,id,version));
- CREATE INDEX IF NOT EXISTS knowledge_scope ON project_knowledge(project,workspace,title,version);
+ CREATE INDEX knowledge_scope ON project_knowledge(project,workspace,title,version);
 `;
 type Row = {
   id: string;

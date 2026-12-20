@@ -24,6 +24,8 @@ import { containsSecret } from '../sensitive.js';
 import { knowledge, knowledgeTables } from './knowledge.js';
 import { TraceStore } from './trace.js';
 
+const storageVersion = 1;
+
 // Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
   private db: DatabaseSync;
@@ -34,28 +36,36 @@ export class ChatStore implements ConversationStore, ProjectStore {
     const sqlite: typeof import('node:sqlite') = createRequire(import.meta.url)('node:sqlite');
     this.db = new sqlite.DatabaseSync(path);
     try {
-      this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
-        BEGIN EXCLUSIVE;
-        CREATE TABLE IF NOT EXISTS personal_settings(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL);
+      this.db.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE');
+      const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0 && !this.db.prepare('SELECT 1 FROM main.sqlite_schema LIMIT 1').get()) {
+        this.db.exec(`
+        PRAGMA user_version=${storageVersion};
+        CREATE TABLE installation(id INTEGER PRIMARY KEY CHECK(id=1),device TEXT NOT NULL);
+        CREATE TABLE personal_settings(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL);
         ${knowledgeTables}
-        CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS web_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS web_grants(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL,binding INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS revoke_web AFTER UPDATE OF enabled ON web_settings WHEN NEW.enabled=0 BEGIN DELETE FROM web_grants; END;
-        INSERT OR IGNORE INTO web_settings VALUES(1,0);
-        CREATE TABLE IF NOT EXISTS reviewer(id INTEGER PRIMARY KEY CHECK(id=1),key TEXT);
-        CREATE TABLE IF NOT EXISTS model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
-        UPDATE model_services SET data=json_set(json_remove(data,'$.contextWindow','$.maxTokens'),'$.limits',json('[]'),'$.revision',json_extract(data,'$.revision')+1)
-          WHERE json_type(data,'$.limits') IS NULL;
-        CREATE TABLE IF NOT EXISTS request_limits(scope TEXT PRIMARY KEY,data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
-        CREATE TABLE IF NOT EXISTS context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
-        CREATE INDEX IF NOT EXISTS file_edits_path ON file_edits(path);
+        CREATE TABLE chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE transfers(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL REFERENCES projects(id),created INTEGER NOT NULL);
+        CREATE TABLE web_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
+        CREATE TABLE web_grants(chat TEXT PRIMARY KEY REFERENCES chats(id),project TEXT NOT NULL,binding INTEGER NOT NULL);
+        CREATE TRIGGER revoke_web AFTER UPDATE OF enabled ON web_settings WHEN NEW.enabled=0 BEGIN DELETE FROM web_grants; END;
+        INSERT INTO web_settings VALUES(1,0);
+        CREATE TABLE reviewer(id INTEGER PRIMARY KEY CHECK(id=1),key TEXT);
+        CREATE TABLE model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+        CREATE TABLE request_limits(scope TEXT PRIMARY KEY,data TEXT NOT NULL);
+        CREATE TABLE turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
+        CREATE TABLE context_checkpoints(chat TEXT PRIMARY KEY REFERENCES chats(id),data TEXT NOT NULL);
+        CREATE TABLE file_edits(turn TEXT NOT NULL REFERENCES turns(id),path TEXT NOT NULL,original TEXT,edited TEXT NOT NULL,PRIMARY KEY(turn,path));
+        CREATE INDEX file_edits_path ON file_edits(path);
+        `);
+      } else if (version !== storageVersion) {
+        throw new Error(
+          `数据库格式不兼容（检测到 ${version}，需要 ${storageVersion}）。已停止启动，原库保留。请将 CHORDWORK_HOME 指向新的空测试目录再启动。新目录无法查看原设置、额度、历史和撤销记录，请重新核对配置。`,
+        );
+      }
+      this.db.exec(`
         CREATE TEMP TABLE file_captures(chat TEXT,version TEXT,content BLOB NOT NULL,PRIMARY KEY(chat,version)) WITHOUT ROWID;
-        UPDATE projects SET data=json_set(data,'$.defaultPermission','none') WHERE json_type(data,'$.defaultPermission') IS NULL;
         UPDATE turns SET data=json_set(data,'$.compaction.state','failed') WHERE json_extract(data,'$.compaction.state')='started';
         UPDATE turns SET data=json_remove(json_set(data,'$.status','interrupted'),'$.fileApproval','$.webApproval') WHERE json_extract(data,'$.status')='running';
         UPDATE chats SET data=json_remove(json_set(data,'$.running',json('false')),'$.awaitingReply') WHERE json_extract(data,'$.running')=1;`);
@@ -397,11 +407,11 @@ export class ChatStore implements ConversationStore, ProjectStore {
   }
 
   deviceId() {
-    this.db.exec(
-      'CREATE TABLE IF NOT EXISTS installation(id INTEGER PRIMARY KEY CHECK(id=1),device TEXT NOT NULL)',
-    );
-    this.db.prepare('INSERT OR IGNORE INTO installation VALUES(1,?)').run(randomUUID());
-    return String(this.db.prepare('SELECT device FROM installation WHERE id=1').get()?.device);
+    const row = this.db.prepare('SELECT device FROM installation WHERE id=1').get();
+    if (row) return String(row.device);
+    const device = randomUUID();
+    this.db.prepare('INSERT INTO installation VALUES(1,?)').run(device);
+    return device;
   }
 
   knowledge(...args: Parameters<NonNullable<ConversationStore['knowledge']>>) {

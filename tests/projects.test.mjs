@@ -22,10 +22,11 @@ import { projectTemp } from './support/project-temp.mjs';
 
 const uuid = () => crypto.randomUUID();
 
-test('T115 upgrading a pre-project database preserves prior chats and rolls back a failed transfer', async (t) => {
+test('T115 current database preserves prior chats and rolls back a failed transfer', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'cw-upgrade-'));
   const file = join(home, 'chat.sqlite');
-  const old = new DatabaseSync(file);
+  await new ChatApi(file).close();
+  const db = new DatabaseSync(file);
   const chat = {
     id: uuid(),
     title: '原会话',
@@ -45,14 +46,11 @@ test('T115 upgrading a pre-project database preserves prior chats and rolls back
     error: null,
     usage: null,
   };
-  old.exec(`CREATE TABLE chats(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,data TEXT NOT NULL);
-    CREATE TABLE turns(id TEXT PRIMARY KEY,chat TEXT NOT NULL REFERENCES chats(id),seq INTEGER NOT NULL,data TEXT NOT NULL, UNIQUE(chat,seq));
-    CREATE TABLE model_services(id TEXT PRIMARY KEY,data TEXT NOT NULL);
-    CREATE TRIGGER fail_transfer BEFORE UPDATE ON chats WHEN (SELECT COUNT(*) FROM projects)>0
+  db.exec(`CREATE TRIGGER fail_transfer BEFORE UPDATE ON chats WHEN (SELECT COUNT(*) FROM projects)>0
     BEGIN SELECT RAISE(ABORT,'injected write failure'); END;`);
-  old.prepare('INSERT INTO chats VALUES(?,?,?)').run(chat.id, 1, JSON.stringify(chat));
-  old.prepare('INSERT INTO turns VALUES(?,?,?,?)').run(turn.id, chat.id, 1, JSON.stringify(turn));
-  old.close();
+  db.prepare('INSERT INTO chats VALUES(?,?,?)').run(chat.id, 1, JSON.stringify(chat));
+  db.prepare('INSERT INTO turns VALUES(?,?,?,?)').run(turn.id, chat.id, 1, JSON.stringify(turn));
+  db.close();
   const api = new ChatApi(file);
   const server = createLocalServer(api);
   t.after(async () => {
@@ -442,12 +440,12 @@ test('project defaults and chat overrides survive restart without changing sibli
   await assert.rejects(again.setPermission({ projectId: p.id, mode: 'anything' }), { status: 400 });
 });
 
-test('legacy project rows gain no ongoing file permission on upgrade', async (t) => {
+test('missing current project permission grants no file access', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cw-legacy-'));
   const file = join(root, 'db.sqlite');
   const id = uuid();
+  await new ChatApi(file).close();
   const db = new DatabaseSync(file);
-  db.exec('CREATE TABLE projects(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
   db.prepare('INSERT INTO projects VALUES(?,?)').run(
     id,
     JSON.stringify({
