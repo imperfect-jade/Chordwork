@@ -25,6 +25,8 @@ import { knowledge, knowledgeTables } from './knowledge.js';
 import { TraceStore } from './trace.js';
 
 const storageVersion = 1;
+type CommandState = NonNullable<Turn['commands']>[number]['state'];
+const activeCommandStates: readonly CommandState[] = ['waiting', 'running', 'reviewing'];
 
 // Each row holds one application record. Context summaries are private to the runtime.
 export class ChatStore implements ConversationStore, ProjectStore {
@@ -76,13 +78,14 @@ export class ChatStore implements ConversationStore, ProjectStore {
             WHERE json_extract(value,'$.state')='running'
           ) OR EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.commands')
-            WHERE json_extract(value,'$.state') IN ('waiting','running','reviewing')
+            WHERE json_extract(value,'$.state') IN (${activeCommandStates.map(() => '?').join(',')})
+               OR json_extract(value,'$.review.decision')='pending'
           ) OR EXISTS (
             SELECT 1 FROM json_each(turns.data,'$.changes')
             WHERE json_extract(value,'$.applied.capture')='temporary'
           )`,
         )
-        .all();
+        .all(...activeCommandStates);
       for (const row of interrupted) {
         const turn: Turn = JSON.parse(String(row.data));
         for (const change of turn.changes ?? []) {
@@ -99,12 +102,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
             command.review.decision = 'ask';
             command.review.reason = '服务中断，代审已失效';
           }
-          if (
-            command.state === 'reviewing' ||
-            command.state === 'waiting' ||
-            command.state === 'running'
-          )
-            command.state = 'interrupted';
+          if (activeCommandStates.includes(command.state)) command.state = 'interrupted';
         }
         this.updateTurn(turn);
       }

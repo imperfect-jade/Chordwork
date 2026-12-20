@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import test from 'node:test';
 import { ChatStore } from '@chordwork/adapters';
+import { Conversations } from '@chordwork/core';
 
 function database(t) {
   const root = mkdtempSync(join(tmpdir(), 'cw-format-'));
@@ -83,4 +84,151 @@ test('corrupt file and broken current schema are not treated as empty databases'
   const before = readFileSync(current);
   assert.throws(() => new ChatStore(current), /no such table: turns/);
   assert.deepEqual(readFileSync(current), before);
+});
+
+test('C1a recovery is selective, atomic and stable across two restarts', async (t) => {
+  const file = database(t);
+  const path = join(dirname(file), 'original.txt');
+  const bytes = Buffer.from('unchanged\r\n');
+  writeFileSync(path, bytes);
+  const store = new ChatStore(file);
+  function seed(extra, running = false) {
+    const chatId = crypto.randomUUID();
+    const turn = {
+      id: crypto.randomUUID(),
+      chatId,
+      input: 'test',
+      answer: 'partial',
+      created: 1,
+      omitted: 0,
+      status: running ? 'running' : 'completed',
+      error: null,
+      usage: null,
+      ...extra,
+    };
+    store.save(
+      {
+        id: chatId,
+        running,
+        updated: 1,
+        version: 1,
+        title: 'test',
+        ...(running && { awaitingReply: true }),
+      },
+      turn,
+    );
+    return turn;
+  }
+  const command = (state) => ({
+    id: crypto.randomUUID(),
+    state,
+    command: 'echo test',
+    cwd: dirname(file),
+    output: 'kept',
+    outputStart: 0,
+    timeout: 1,
+  });
+  const pending = { decision: 'pending', reason: '', usage: null };
+  const expired = { ...pending, decision: 'ask', reason: '服务中断，代审已失效' };
+  const terminal = ['completed', 'failed', 'denied', 'cancelled', 'timed-out', 'interrupted'].map(
+    command,
+  );
+  terminal[0].exitCode = 0;
+  terminal[1].exitCode = 7;
+  terminal[2].review = { ...pending, decision: 'deny', reason: 'blocked' };
+  const untouched = seed({ commands: terminal });
+  const orphan = seed({ commands: [{ ...terminal[1], review: pending }] });
+  const recovery = seed({ recoveries: [{ state: 'running' }, { state: 'completed' }] });
+  const backup = seed({ changes: [{ path, applied: { capture: 'temporary' } }] });
+  const active = [
+    command('waiting'),
+    { ...command('reviewing'), review: pending },
+    command('running'),
+  ];
+  const isolated = active.map(({ state }) => seed({ commands: [command(state)] }));
+  const mixed = seed(
+    {
+      commands: [...terminal, ...active],
+      fileApproval: { id: crypto.randomUUID() },
+      webApproval: { id: crypto.randomUUID() },
+      compaction: { state: 'started' },
+    },
+    true,
+  );
+  store.close();
+
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TRIGGER fail_repair BEFORE UPDATE ON turns
+    WHEN json_extract(NEW.data,'$.changes[0].applied.capture')='expired'
+    BEGIN SELECT RAISE(ABORT,'injected recovery failure'); END`);
+  const snapshot = () =>
+    db.prepare('SELECT data FROM chats UNION ALL SELECT data FROM turns').all();
+  const before = snapshot();
+  db.close();
+  assert.throws(() => new ChatStore(file), /injected recovery failure/);
+  db.open();
+  assert.deepEqual(snapshot(), before);
+  db.exec('DROP TRIGGER fail_repair');
+  db.close();
+
+  const hits = [];
+  const all = StatementSync.prototype.all;
+  t.mock.method(StatementSync.prototype, 'all', function (...args) {
+    const rows = all.apply(this, args);
+    if (this.sourceSQL.includes('json_each(turns.data')) hits.push(rows.length);
+    return rows;
+  });
+  const open = t.mock.fn();
+  let recovered;
+  for (let i = 0; i < 2; i++) {
+    const current = new ChatStore(file);
+    try {
+      assert.deepEqual(current.findTurn(untouched.id), untouched);
+      assert.deepEqual(current.findTurn(orphan.id), {
+        ...orphan,
+        commands: [{ ...terminal[1], review: expired }],
+      });
+      assert.deepEqual(current.findTurn(recovery.id).recoveries, [
+        { state: 'interrupted', error: '服务在恢复过程中中断，请核对剩余文件的实际状态' },
+        { state: 'completed' },
+      ]);
+      assert.equal(current.findTurn(backup.id).changes[0].applied.capture, 'expired');
+      for (const turn of isolated) {
+        assert.deepEqual(current.findTurn(turn.id), {
+          ...turn,
+          commands: [{ ...turn.commands[0], state: 'interrupted' }],
+        });
+      }
+      const restored = current.findTurn(mixed.id);
+      assert.equal(restored.status, 'interrupted');
+      assert.equal(restored.compaction.state, 'failed');
+      assert.equal(restored.fileApproval, undefined);
+      assert.equal(restored.webApproval, undefined);
+      assert.equal(current.findChat(mixed.chatId).awaitingReply, undefined);
+      assert.deepEqual(restored.commands, [
+        ...terminal,
+        ...active.map((c) => ({
+          ...c,
+          state: 'interrupted',
+          ...(c.review && { review: expired }),
+        })),
+      ]);
+      const engine = new Conversations(current, open, () => {});
+      const request = { chatId: mixed.chatId, turnId: mixed.id, allow: true };
+      assert.throws(() => engine.decideCommand({ ...request, id: active[0].id }), /失效/);
+      assert.throws(() => engine.takeOverReview({ ...request, id: active[1].id }), /失效/);
+      assert.throws(() => engine.decideFile({ ...request, id: mixed.fileApproval.id }), /失效/);
+      assert.throws(() => engine.decideWeb({ ...request, id: mixed.webApproval.id }), /失效/);
+      await engine.close();
+    } finally {
+      current.close();
+    }
+    db.open();
+    if (i === 0) recovered = snapshot();
+    else assert.deepEqual(snapshot(), recovered);
+    db.close();
+  }
+  assert.equal(open.mock.callCount(), 0);
+  assert.deepEqual(hits, [7, 0]);
+  assert.deepEqual(readFileSync(path), bytes);
 });
