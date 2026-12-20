@@ -3,12 +3,27 @@ import { ChatError } from '@chordwork/core';
 import { contains } from '../storage/paths.js';
 
 // Include earlier waiters so a stream of child writes cannot starve their parent.
-const writers = new Set<{ root: string; done: EventTarget; unknown: boolean }>();
+const writers = new Set<{
+  root: string;
+  done: EventTarget;
+  unknown: boolean;
+  persistent: boolean;
+}>();
 
-export async function reserveWriter(root: string, signal: AbortSignal, onQueued?: () => void) {
+export async function reserveWriter(
+  root: string,
+  signal: AbortSignal,
+  onQueued?: () => void,
+  persistent = false,
+) {
   signal.throwIfAborted();
-  const current = { root, done: new EventTarget(), unknown: false };
+  const current = { root, done: new EventTarget(), unknown: false, persistent };
   const conflicts = [...writers].filter((w) => overlaps(root, w.root));
+  if (conflicts.some((w) => w.persistent && !w.unknown))
+    throw new ChatError(
+      409,
+      '重叠目录存在已申请的宿主预览。请先核对命令记录并停止该预览，或取消当前操作。',
+    );
   writers.add(current);
   const release = (unknown = false) => {
     if (unknown) current.unknown = true;

@@ -256,6 +256,11 @@ export function waitingForWrite(command: CommandRecord) {
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
+  if (command.execution === 'escalated' && command.purpose === 'preview') {
+    if (command.state === 'waiting')
+      return '将以当前用户权限在沙箱外启动预览，能访问账户文件和网络。本轮完成或终止后仍会运行，请在命令记录中单独停止。服务产生的文件修改不纳入本轮撤销。';
+    return '宿主预览的文件修改不纳入本轮撤销。';
+  }
   if (command.artifact && command.state === 'waiting')
     return `后台构建将获得整个输出子目录的写入权限，可覆盖或删除其中的文件。预期产物为 ${command.artifact.path}。本轮停止时清理进程。`;
   if (command.execution === 'escalated' && command.state === 'waiting')

@@ -63,16 +63,26 @@ export class CommandProcesses {
     options.signal.throwIfAborted();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const control = new AbortController();
+    const canBackground = prepared.host
+      ? command.execution === 'escalated' &&
+        command.approval === 'user' &&
+        command.purpose === 'preview' &&
+        !!command.userRequest &&
+        options.direct &&
+        !prepared.artifact &&
+        !!prepared.outputDirectory
+      : prepared.artifact
+        ? command.execution === 'workspace-write' &&
+          !!prepared.outputDirectory &&
+          prepared.artifact === command.artifact?.path
+        : command.execution === 'read-only' && !prepared.outputDirectory;
+    if (prepared.host && options.direct && !canBackground)
+      throw new ChatError(403, '宿主后台预览需要本人批准');
     const background = () => {
       if (
         !options.release ||
         !command.managed ||
-        prepared.host ||
-        (prepared.artifact
-          ? command.execution !== 'workspace-write' ||
-            !prepared.outputDirectory ||
-            prepared.artifact !== command.artifact?.path
-          : command.execution !== 'read-only' || !!prepared.outputDirectory) ||
+        !canBackground ||
         command.startedAt === undefined ||
         command.state !== 'running' ||
         control.signal.aborted ||

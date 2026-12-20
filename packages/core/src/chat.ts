@@ -1460,7 +1460,10 @@ export class Conversations {
     signal: AbortSignal,
   ) {
     const mode = job.turn.approvalMode ?? 'ask';
-    const route = entry.artifact ? 'user' : commandApproval(entry);
+    const route =
+      entry.artifact || (entry.execution === 'escalated' && entry.purpose === 'preview')
+        ? 'user'
+        : commandApproval(entry);
     if (route === 'full' || route === 'policy') {
       entry.approval = route;
       return true;
@@ -1620,7 +1623,9 @@ export class Conversations {
       job.turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
     )
       throw new ChatError(409, '后台命令仍在运行，当前无法并发执行宿主或全项目可写命令');
-    const managed = job.backgroundCommands && (execution === 'read-only' || artifact);
+    const hostPreview = execution === 'escalated' && purpose === 'preview';
+    const managed =
+      job.backgroundCommands && (execution === 'read-only' || artifact || hostPreview);
     const userRequest = request.userRequest?.trim();
     if (
       (purpose === 'preview' || request.userRequest !== undefined) &&
@@ -1628,7 +1633,7 @@ export class Conversations {
     )
       throw new ChatError(400, '请引用本轮用户要求预览或重点跟踪的原文');
     if ((direct || request.purpose || userRequest) && !managed)
-      throw new ChatError(409, '仅支持将受管只读沙箱命令转入后台');
+      throw new ChatError(409, '当前权限不支持此后台执行方式');
     if (
       request.inputs &&
       (purpose !== 'task' || !request.inputs.length || request.inputs.length > 16)
@@ -1653,13 +1658,13 @@ export class Conversations {
       throw new ChatError(409, '命令执行环境与审批范围不一致');
     if (
       prepared.artifact !== request.artifact ||
-      (direct && !!prepared.outputDirectory !== artifact) ||
+      (direct && !!prepared.outputDirectory !== (artifact || hostPreview)) ||
       (artifact && prepared.outputDirectory === prepared.cwd)
     )
       throw new ChatError(409, '无法核实后台任务的独立输出目录');
     const entry: CommandRecord = {
       ...(managed &&
-        (!prepared.outputDirectory || artifact) && { managed: true, purpose, userRequest }),
+        (!prepared.outputDirectory || direct) && { managed: true, purpose, userRequest }),
       requiresArtifact: request.requiresArtifact,
       ...(request.artifact && { artifact: { path: request.artifact } }),
       projectId: job.chat.projectId,

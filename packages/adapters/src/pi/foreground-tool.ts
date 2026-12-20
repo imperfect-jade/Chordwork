@@ -42,7 +42,7 @@ export function foregroundTool(
       sandbox_permissions: Type.Optional(
         Type.Union([Type.Literal('use_default'), Type.Literal('require_escalated')], {
           description:
-            'Default is sandboxed. Only request require_escalated when this exact command needs host access.',
+            'Default is offline. For a user-requested browser preview needing host access, use purpose=preview and require_escalated with an exact userRequest and justification. Requires explicit approval, runs outside the sandbox and remains active after the turn. Never retry a started service. Verify readiness and actual address before sharing.',
         }),
       ),
       justification: Type.Optional(
@@ -92,7 +92,7 @@ export function foregroundTool(
       background: Type.Optional(
         Type.Boolean({
           description:
-            'Background project access is read-only except for an explicitly approved artifact directory. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
+            'Sandbox background project access is read-only except for an explicitly approved artifact directory. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
         }),
       ),
       timeout: Type.Optional(

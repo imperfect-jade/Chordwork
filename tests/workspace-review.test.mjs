@@ -1066,3 +1066,177 @@ for (const scenario of ['new', 'replaced', 'old', 'failed', 'changed', 'denied']
     if (scenario === 'changed') assert.match(text, /inputs_changed/);
   });
 }
+
+for (const mode of ['deny', 'finish', 'cancel']) {
+  test(`B7b T370 explicit host preview approval and cleanup: ${mode}`, {
+    skip: !liveShell || process.env.CHORDWORK_TEST_LOOPBACK !== '1',
+    timeout: 55000,
+  }, async (t) => {
+    const input = '请为我启动本机预览';
+    const nonce = crypto.randomUUID();
+    const { root, web, cli, chatId, requests, run } = await session(t, (body, n) => {
+      if (n === 1)
+        return {
+          tool: 'powershell',
+          args: {
+            command: 'npm.cmd --offline run dev',
+            purpose: 'preview',
+            userRequest: input,
+            sandbox_permissions: 'require_escalated',
+            justification: '启动本机回环预览，供浏览器访问',
+          },
+        };
+      const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+      if (n === 2 && mode === 'finish')
+        return { tool: 'write', args: { path: 'notes.md', content: 'independent work' } };
+      if (n === 2 && mode === 'cancel' && id) return { tool: 'wait_commands', args: { ids: [id] } };
+      return { parts: ['done'] };
+    });
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'fixture', scripts: { dev: 'node serve.cjs' } }),
+    );
+    writeFileSync(
+      join(root, 'serve.cjs'),
+      `
+   require('node:fs').appendFileSync('starts.txt','1');
+   const server=require('node:http').createServer((req,res)=>res.end('${nonce}'));
+   server.listen(0,'127.0.0.1',()=>console.log('port',server.address().port));
+   setTimeout(()=>process.exit(1),35000);
+ `,
+    );
+    let approved = 0;
+    const stream = web.events(AbortSignal.timeout(32000));
+    await stream.next();
+    const result = run(
+      0,
+      'workspace-write',
+      (d) => {
+        approved++;
+        assert.equal(existsSync(join(root, 'starts.txt')), false);
+        return cli.decideCommand({ ...d, allow: mode !== 'deny' });
+      },
+      42000,
+      input,
+    );
+    let port;
+    for await (const event of stream) {
+      const c = event.turn?.commands?.[0];
+      if (event.turn?.status && event.turn.status !== 'running' && !c?.retained) break;
+      if (mode === 'deny') continue;
+      if (event.type === 'command-updated' || c?.backgroundAt) {
+        const turnId = event.turn?.id ?? event.turnId;
+        const id = c?.id ?? event.id;
+        if (!turnId || !id) continue;
+        const command = (await cli.controlCommand({ chatId, turnId, id, action: 'read' })).command;
+        port = command.output.match(/port (\d+)/)?.[1];
+        if (!port) continue;
+        if (mode === 'cancel') await web.cancel(chatId, turnId);
+        break;
+      }
+    }
+    const turn = await result;
+    assert.equal(approved, 1, JSON.stringify(turn.commands));
+    const command = turn.commands[0];
+    assert.equal(command.execution, 'escalated');
+    assert.equal(command.approval, 'user');
+    if (mode === 'deny') {
+      assert.equal(command.state, 'denied');
+      assert.equal(existsSync(join(root, 'starts.txt')), false);
+      return;
+    }
+    assert.ok(port, JSON.stringify(command));
+    assert.equal(command.retained, true);
+    assert.equal(turn.status, mode === 'cancel' ? 'paused' : 'completed');
+    assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8'), '1');
+    const url = `http://127.0.0.1:${port}/`;
+    assert.equal(await (await fetch(url)).text(), nonce);
+    const ref = { chatId, turnId: turn.id, id: command.id };
+    const events = cli.events(AbortSignal.timeout(12000));
+    await events.next();
+    await web.controlCommand({ ...ref, action: 'stop' });
+    for await (const event of events) {
+      if (
+        event.type === 'command-updated' &&
+        event.id === command.id &&
+        (await cli.controlCommand({ ...ref, action: 'read' })).command.state === 'cancelled'
+      )
+        break;
+    }
+    await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
+    assert.equal(requests.length, mode === 'finish' ? 3 : 2);
+    if (mode === 'finish') {
+      assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'independent work');
+      assert.deepEqual(
+        (await cli.history(chatId)).turns[0].changes.map((c) => c.path),
+        ['notes.md'],
+      );
+    }
+  });
+}
+
+test('B7b explicit host preview still requires user approval and a scoped quote', {
+  skip: liveShell,
+}, async (t) => {
+  const input = 'start preview';
+  const args = {
+    command: 'echo test',
+    purpose: 'preview',
+    userRequest: input,
+    sandbox_permissions: 'require_escalated',
+    justification: 'local preview',
+  };
+  let launched = 0;
+  const { root, cli, run } = await session(
+    t,
+    (_, n) => {
+      if (n === 1)
+        return { tool: 'powershell', args: { ...args, userRequest: 'invented request' } };
+      if (n === 2) return { tool: 'powershell', args };
+      return { parts: ['done'] };
+    },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => ({
+        cwd: root,
+        outputDirectory: root,
+        host: true,
+        shell: { kind, path: 'powershell.exe' },
+        async run() {
+          launched++;
+          return { state: 'exited', exitCode: 0 };
+        },
+      }),
+    }),
+  );
+  const turn = await run(
+    0,
+    'workspace-write',
+    (decision) => cli.decideCommand({ ...decision, allow: false }),
+    15000,
+    input,
+  );
+  assert.equal(turn.commands.length, 1);
+  const [command] = turn.commands;
+  assert.equal(command.state, 'denied');
+  assert.equal(command.approval, 'user');
+  assert.match(commandFileStatus({ ...command, state: 'waiting' }), /沙箱外.*本轮完成或终止/);
+  assert.equal(launched, 0);
+});
+
+test('B7b overlapping writers do not hang behind a persistent host preview', async () => {
+  const root = join(process.cwd(), crypto.randomUUID());
+  const signal = AbortSignal.timeout(2500);
+  const release = await reserveWriter(root, signal, undefined, true);
+  try {
+    await assert.rejects(reserveWriter(join(root, 'build'), signal), {
+      status: 409,
+      message: /宿主预览/,
+    });
+    (await reserveWriter(`${root}-other`, signal))();
+  } finally {
+    release();
+  }
+  (await reserveWriter(root, signal))();
+});

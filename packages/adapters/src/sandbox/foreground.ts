@@ -175,8 +175,9 @@ export function prepareWindowsCommand(
     artifact: input.artifact,
     async run({ signal, onData, onChanges, onStarted, onQueued, beforeStart }) {
       signal.throwIfAborted();
+      const hostPreview = host && input.purpose === 'preview';
       const release = outputDirectory
-        ? await reserveWriter(outputDirectory, signal, onQueued)
+        ? await reserveWriter(outputDirectory, signal, onQueued, hostPreview)
         : undefined;
       let unknown = false;
       let endPreview: (() => void) | undefined;
@@ -197,7 +198,7 @@ export function prepareWindowsCommand(
               artifact?.verify();
               beforeStart?.();
               if (input.purpose === 'preview') endPreview = trackPreview(scope.cwd);
-              if (onChanges && outputDirectory)
+              if (onChanges && outputDirectory && !hostPreview)
                 tracker = trackOutput(files, artifact?.directory ?? '', outputDirectory);
             }
             let result: CommandResult;
