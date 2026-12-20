@@ -99,4 +99,37 @@ test('T338 browser migration preserves explicit settings and blocks stale overri
   assert.equal(saved.requests, 3);
   assert.equal(saved.seconds, 300);
   assert.deepEqual(saved.amount, { currency: 'CNY', nano: 1250000000 });
+
+  // Hold both writes until each browser has constructed a request from the same revision.
+  await second.locator('.limitSettings > summary').click();
+  await second.getByText(/消费上限 · CNY 1.25/).waitFor();
+  const ready = Promise.withResolvers();
+  const writes = [];
+  const results = await Promise.all(
+    [first, second].map(async (page, i) => {
+      await page.route('**/v1/limits', async (route) => {
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 2) ready.resolve();
+        await ready.promise;
+        await route.continue();
+      });
+      const response = page.waitForResponse(
+        (r) => r.url().endsWith('/v1/limits') && r.request().method() === 'POST',
+      );
+      await page.getByLabel('项目每轮请求上限').selectOption(String(8 + i));
+      return (await response).status();
+    }),
+  );
+  assert.deepEqual(results.toSorted(), [200, 409]);
+  assert.deepEqual(
+    writes.map((w) => w.revision),
+    [saved.revision, saved.revision],
+  );
+  const winner = 8 + results.indexOf(200);
+  assert.deepEqual((await cli.index()).limits[`project:${id}`], {
+    ...saved,
+    revision: saved.revision + 1,
+    requests: winner,
+  });
+  assert.equal(mock.requests.length, 1);
 });

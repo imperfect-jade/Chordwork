@@ -40,7 +40,7 @@ test('T309 T312 model limit previews, errors and restoring one model', async (t)
   await button('模型服务').click();
   await button('编辑服务').click();
   const card = page.locator('.limitEditor').first();
-  await card.locator('summary').click();
+  await card.locator(':scope > summary').click();
   await card.getByText(/Pi 目录/).waitFor();
   await card.getByLabel('上下文窗口').fill('65536');
   await card.getByLabel('单次输出上限').fill('65535');

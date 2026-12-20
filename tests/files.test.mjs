@@ -1808,8 +1808,7 @@ test('Pi writes only observed versions, coalesces edits and supports versioned u
   assert.equal((await web.readFile(id, path)).text, '80');
   assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
 });
-test('CLI creates, reads, searches, reviews and undoes Pi changes', async (t) => {
-  if (skipSearch) return t.skip('MXC search backend unavailable');
+test('CLI creates, reads, reviews and undoes Pi changes', async (t) => {
   const { web, command, id } = await setup(t);
   const path = '文稿/说明.md';
   await command(['files', 'mkdir', id, '文稿']);
@@ -1818,7 +1817,13 @@ test('CLI creates, reads, searches, reviews and undoes Pi changes', async (t) =>
   assert.equal(file.bom, false);
   assert.deepEqual(await command(['files', 'read', id, path]), file);
   assert.equal((await command(['files', 'list', id, '文稿'])).entries[0].path, path);
-  assert.equal((await command(['files', 'search', id, 'text', '草稿'])).hits[0].path, path);
+  await t.test(
+    'CLI searches saved text',
+    { skip: skipSearch && 'MXC search backend unavailable' },
+    async () => {
+      assert.equal((await command(['files', 'search', id, 'text', '草稿'])).hits[0].path, path);
+    },
+  );
   const mock = await modelServer((_, n) =>
     n === 1
       ? { tool: 'read', args: { path } }

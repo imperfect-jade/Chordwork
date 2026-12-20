@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ChatClient } from '@chordwork/client';
+import { ChatClient, resolveLimit } from '@chordwork/client';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer } from './support/model.mjs';
@@ -301,6 +301,126 @@ test('T60 a split text turn uses one summary request and restores its complete t
   const context = JSON.stringify(mock.requests[3].body.messages);
   assert.match(context, /split-summary.*retained-question-marker.*reply-start.*reply-end/);
   assert.doesNotMatch(context, /old-request-marker/);
+});
+
+test('C0 current task amendment survives compaction and restart but not project replacement', async (t) => {
+  const root = projectTemp('cw-current-task-');
+  mkdirSync(join(root, 'data'));
+  const path = join(root, 'data', 'chat.sqlite');
+  const mock = await modelServer((body) => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return { parts: ['updated'] };
+    const input =
+      typeof last.content === 'string' ? last.content : last.content.map((p) => p.text).join('');
+    if (input.startsWith('render-private'))
+      return {
+        tool: 'update_task',
+        args: { action: 'create', revision: 0, goal: 'render-private', constraints: ['old-limit'] },
+      };
+    if (input === 'new-limit')
+      return {
+        tool: 'update_task',
+        args: { action: 'amend', revision: 1, constraints: ['new-limit'], replace: 'old-limit' },
+      };
+    if (input.startsWith('compact-now')) return { input: 16000, parts: ['ok'] };
+    if (input.includes('<conversation>')) return { parts: ['private-summary'] };
+    return { parts: ['reply'] };
+  });
+  let app = await serve(path);
+  t.after(async () => {
+    mock.close();
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  mock.config.contextWindow = 18500;
+  const model = await setupSmallWindow(app.web, mock);
+  const project = await app.web.createProject({
+    id: crypto.randomUUID(),
+    name: 'task',
+    root: join(root, 'src'),
+    createFolder: true,
+    defaultPermission: 'read-only',
+  });
+  const chatId = crypto.randomUUID();
+  let version = 0;
+  async function send(input, bindingVersion = 0) {
+    const turn = {
+      ...message(model, chatId, version++),
+      input,
+      projectId: project.id,
+      permission: 'read-only',
+      bindingVersion,
+    };
+    const last = (await collect(app.cli, turn, () => app.web.send(turn))).at(-1);
+    assert.equal(last.status, 'completed', last.error);
+    return last;
+  }
+  const initial = (await send('render-private old-limit')).taskUpdates.at(-1);
+  const amended = (await send('new-limit')).taskUpdates.at(-1);
+  assert.equal(amended.id, initial.id);
+  assert.equal(amended.revision, 2);
+  assert.deepEqual(
+    amended.constraints.map((c) => c.text),
+    ['new-limit'],
+  );
+  const filler = ' context'.repeat(950);
+  await send(`first${filler}`);
+  await send(`second${filler}`);
+  const compacted = await send(`compact-now${filler}`);
+  assert.equal(compacted.compaction?.state, 'completed');
+  assert.equal(compacted.compaction.requests, 1);
+  const amount = { currency: 'USD', nano: 2000000000 };
+  await app.cli.setLimit({ scope: 'global', revision: 0, amount });
+  await app.web.setLimit({ scope: 'project', id: project.id, revision: 0, seconds: 300 });
+  await app.cli.setLimit({ scope: 'chat', id: chatId, revision: 0, requests: 4 });
+  const limits = (await app.web.index()).limits;
+  const before = await app.cli.history(chatId);
+  const count = mock.requests.length;
+  await app.close();
+  app = await serve(path);
+  assert.deepEqual(await app.web.history(chatId), before);
+  for (const client of [app.web, app.cli]) {
+    const book = (await client.index()).limits;
+    assert.deepEqual(book, limits);
+    for (const [field, source, value] of [
+      ['requests', 'chat', 4],
+      ['seconds', 'project', 300],
+      ['amount', 'global', amount],
+    ]) {
+      assert.deepEqual(resolveLimit(book, field, project.id, chatId), { source, value });
+    }
+  }
+  await app.web.setLimit({ scope: 'global', revision: 1, amount: null });
+  const restored = await setupSmallWindow(app.cli, mock, (await app.cli.services())[0]);
+  assert.equal(restored.key, model.key);
+  assert.equal(mock.requests.length, count);
+  await send('continue');
+  const resumed = JSON.stringify(mock.requests.at(-1).body.messages);
+  assert.match(resumed, /private-summary/);
+  assert.match(resumed, /render-private/);
+  assert.match(resumed, /new-limit/);
+  const taskMessage = mock.requests
+    .at(-1)
+    .body.messages.find((m) =>
+      JSON.stringify(m.content).includes('Task state and unverified turns'),
+    );
+  assert.ok(taskMessage);
+  const context = JSON.stringify(taskMessage.content);
+  assert.match(context, /new-limit/);
+  assert.doesNotMatch(context, /old-limit/);
+  const replacement = { projectId: project.id, root: join(root, 'new'), bindingVersion: 0 };
+  mkdirSync(replacement.root);
+  const preview = await app.cli.previewRebind(replacement);
+  assert.equal(preview.sameDirectory, false);
+  await app.cli.rebindProject(replacement, preview.confirmation);
+  assert.equal((await app.web.history(chatId)).chat.taskRevision, undefined);
+  await app.web.setPermission({ chatId, mode: 'read-only', bindingVersion: 1 });
+  await send('fresh project', 1);
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests.at(-1).body.messages),
+    /render-private|private-summary|old-limit|new-limit/,
+  );
+  assert.equal(mock.requests.length, count + 2);
 });
 
 test('T26/T64 file compaction obeys the request limit and is isolated by access and directory identity', async (t) => {
