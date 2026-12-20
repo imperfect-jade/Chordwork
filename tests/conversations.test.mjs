@@ -600,3 +600,76 @@ for (const [name, user, agent, task, expected, source] of [
     assert.equal(turn.status, name === 'task first' ? 'failed' : 'completed');
     if (name === 'shorter') assert.equal(cmd.state, 'timed-out');
   });
+
+test('B4 T363 T393 simultaneous read-only jobs count once and stop independently while asking', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const store = new ChatStore(':memory:');
+  t.after(() => store.close());
+  const projectId = crypto.randomUUID();
+  store.findProject = () => ({ id: projectId, defaultPermission: 'read-only' });
+  store.setLimit({ scope: 'global', revision: 0, seconds: 30 });
+  const live = [],
+    ready = Promise.withResolvers(),
+    closed = Promise.withResolvers();
+  const engine = new Conversations(
+    store,
+    async (_key, _history, _discussion, work, ctx) => ({
+      async run() {
+        for (let i = 0; i < 2; i++)
+          await work.workspace.command(
+            { command: 'test', background: true },
+            { signal: new AbortController().signal, onData() {} },
+          );
+        ready.resolve();
+        await ctx.ask(
+          [{ id: 'name', title: 'name', choices: [] }],
+          new AbortController().signal,
+          async () => {},
+        );
+        return { status: 'completed', text: 'done' };
+      },
+      async cancel() {},
+      async close() {
+        closed.resolve();
+      },
+    }),
+    () => {},
+    () => ({
+      files: { checkAvailable: () => '/fixture' },
+      selectShell: async () => ({
+        kind: 'bash',
+        backgroundCommands: true,
+        prepareCommand: () => ({
+          cwd: '/fixture',
+          shell: { kind: 'bash', path: '/bin/bash' },
+          async run({ signal, onStarted }) {
+            const done = Promise.withResolvers();
+            live.push({ done, signal });
+            onStarted();
+            return done.promise;
+          },
+        }),
+      }),
+    }),
+  );
+  const turn = engine.send({ ...message(), projectId, permission: 'read-only' }, model);
+  await ready.promise;
+  assert.equal(live.length, 2);
+  t.mock.timers.tick(5000);
+  const ref = { chatId: turn.chatId, turnId: turn.id };
+  engine.controlCommand({ ...ref, id: turn.commands[0].id, action: 'stop' });
+  assert.ok(live[0].signal.aborted);
+  assert.ok(!live[1].signal.aborted);
+  live[0].done.resolve({ state: 'cancelled', exitCode: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(7000);
+  live[1].done.resolve({ state: 'exited', exitCode: 0 });
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(60000);
+  assert.equal(turn.executedMs, 12000);
+  assert.equal(turn.commands[1].state, 'completed');
+  await engine.replyQuestion({ ...ref, id: turn.questions[0].id, response: { message: 'ok' } });
+  await closed.promise;
+  assert.equal(turn.executedMs, 12000);
+  assert.equal(turn.status, 'completed');
+});

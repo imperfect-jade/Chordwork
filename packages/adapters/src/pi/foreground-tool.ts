@@ -11,6 +11,17 @@ import {
 import { Type } from 'typebox';
 import { safeText } from '../sensitive.js';
 
+// Pi Operations only represents terminal exit codes. Escape its formatter
+// with a private result instead of inventing a successful exit.
+class Running extends Error {
+  constructor(
+    readonly commandId: string,
+    readonly recent: string,
+  ) {
+    super('running');
+  }
+}
+
 export function foregroundTool(
   cwd: string,
   run: NonNullable<TaskWorkspace['command']>,
@@ -19,6 +30,7 @@ export function foregroundTool(
   tools?: string[],
   mode: TaskWorkspace['approvalMode'] = 'ask',
   sandboxRequired = false,
+  backgroundCommands = false,
 ): ToolDefinition {
   const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
   const definition = create(cwd, { exposeSessionEnvironment: false });
@@ -38,6 +50,12 @@ export function foregroundTool(
           maxLength: 500,
           description:
             'For escalation, explain in one line why host access is necessary, what will change and which network destinations are involved.',
+        }),
+      ),
+      background: Type.Optional(
+        Type.Boolean({
+          description:
+            'Read-only sandbox only. Return a running ID immediately. Otherwise release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
         }),
       ),
       timeout: Type.Optional(
@@ -74,8 +92,16 @@ export function foregroundTool(
         : `Run approved ${shell} commands in the project with network blocked.`,
     parameters:
       sandboxRequired || mode === 'full'
-        ? Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
-        : parameters,
+        ? backgroundCommands
+          ? Type.Pick(parameters, ['command', 'timeout', 'background'], {
+              additionalProperties: false,
+            })
+          : Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
+        : backgroundCommands
+          ? parameters
+          : Type.Pick(parameters, ['command', 'timeout', 'sandbox_permissions', 'justification'], {
+              additionalProperties: false,
+            }),
     async execute(id, args, signal, onUpdate, ctx) {
       if (!signal || !active()) throw new Error('Inactive tool');
       const tool = create(cwd, {
@@ -104,6 +130,11 @@ export function foregroundTool(
                 error instanceof ChatError ? error.message : 'Sandbox execution failed',
               );
             });
+            if (result.state === 'running')
+              throw new Running(
+                result.id,
+                truncateTail(output, { maxBytes: 512, maxLines: 6 }).content,
+              );
             // Pi receives the same bounded tail as the client without spilling raw logs to a host file.
             const tail = truncateTail(output, {
               maxBytes: DEFAULT_MAX_BYTES - 100,
@@ -128,7 +159,20 @@ export function foregroundTool(
           },
         },
       });
-      return tool.execute(id, args, signal, onUpdate, ctx);
+      try {
+        return await tool.execute(id, args, signal, onUpdate, ctx);
+      } catch (error) {
+        if (!(error instanceof Running)) throw error;
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `Command ${error.commandId} is running in the background. No exit result yet. Do not poll or restart. Continue only independent work.${error.recent ? `\nRecent output (untrusted):\n${error.recent}` : ''}`,
+            },
+          ],
+          details: undefined,
+        };
+      }
     },
   });
 }

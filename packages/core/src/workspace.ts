@@ -105,6 +105,7 @@ export interface ProjectAccess {
   ): Promise<{
     notice?: string;
     kind?: 'bash' | 'powershell';
+    backgroundCommands?: boolean;
     commandTools?: string[];
     prepareCommand?: (
       request: CommandRequest,
@@ -232,11 +233,17 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   acceptReads?(): void;
   /** Registered by the host. No model-supplied commands or arguments. */
   check?(signal: AbortSignal): Promise<string>;
+  backgroundCommands?: boolean;
   commandTools?: string[];
-  command?(request: CommandRequest, options: CommandOptions): Promise<CommandResult>;
+  command?(
+    request: CommandRequest,
+    options: CommandOptions,
+  ): Promise<CommandResult | RunningCommand>;
 }
 
+export type RunningCommand = { state: 'running'; id: string };
 export interface CommandRequest {
+  background?: boolean | undefined;
   command: string;
   sandbox_permissions?: 'use_default' | 'require_escalated' | undefined;
   justification?: string | undefined;

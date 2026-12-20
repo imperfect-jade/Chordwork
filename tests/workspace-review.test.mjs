@@ -15,7 +15,7 @@ import { localFolders, ProjectFiles } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { modelServer, setupModel } from './support/model.mjs';
-import { projectApi } from './support/project-api.mjs';
+import { liveShell, projectApi } from './support/project-api.mjs';
 import { projectTemp } from './support/project-temp.mjs';
 
 function disk(t, shutdown) {
@@ -83,10 +83,10 @@ async function session(t, reply, selectShell) {
     defaultPermission: 'workspace-write',
   });
   const chatId = crypto.randomUUID();
-  async function run(version, permission, onWaiting) {
+  async function run(version, permission, onWaiting, waitMs = 15000) {
     const id = crypto.randomUUID();
     let handled = false;
-    for await (const e of cli.events(AbortSignal.timeout(15000))) {
+    for await (const e of cli.events(AbortSignal.timeout(waitMs))) {
       if (e.type === 'ready')
         await web.send({
           id,
@@ -268,4 +268,132 @@ test('B3 T386 Pi approval, execution and timeout report use the same project cap
   assert.equal(turn.status, 'completed');
   assert.equal(requests.length, 2);
   assert.match(JSON.stringify(requests[1].body.messages), /timed out after 480 seconds/);
+});
+
+for (const direct of [true, false]) {
+  test(`B4 T374 T375 T377 T391 T392 T399 ${direct ? 'direct' : 'manual'} handoff across paired clients`, {
+    timeout: 35000,
+  }, async (t) => {
+    const done = Promise.withResolvers();
+    t.after(() => done.resolve({ state: 'cancelled' }));
+    const resumed = Promise.withResolvers();
+    let launches = 0,
+      stops = 0,
+      write;
+    const { web, cli, root, run, projectId, chatId, requests } = await session(
+      t,
+      (_, n) => {
+        if (n === 1)
+          return {
+            tool: 'powershell',
+            args: {
+              command: 'Write-Output ready; Start-Sleep -Seconds 30',
+              ...(direct && { background: true }),
+            },
+          };
+        resumed.resolve();
+        return { parts: ['independent work'] };
+      },
+      async (kind) => ({
+        kind,
+        backgroundCommands: true,
+        prepareCommand: () => ({
+          cwd: root,
+          shell: { kind, path: 'powershell.exe' },
+          async run({ onStarted, onData, signal }) {
+            launches++;
+            write = onData;
+            signal.addEventListener('abort', () => {
+              stops++;
+            });
+            onStarted();
+            onData('ready');
+            return done.promise;
+          },
+        }),
+      }),
+    );
+    await cli.setPermission({ projectId, mode: 'read-only' });
+    const stream = web.events(AbortSignal.timeout(25000));
+    await stream.next();
+    const result = run(0, 'read-only', undefined, 30000);
+    let ref;
+    for await (const event of stream) {
+      const c = event.turn?.commands?.[0];
+      if (!c?.output.includes('ready')) continue;
+      ref = { chatId, turnId: event.turn.id, id: c.id };
+      assert.equal(!!c.backgroundAt, direct);
+      break;
+    }
+    assert.ok(ref);
+    const before = await cli.controlCommand({ ...ref, action: 'read' });
+    assert.ok(before.actions.includes('stop'));
+    assert.equal(before.actions.includes('background'), !direct);
+    await assert.rejects(
+      web.controlCommand({ ...ref, turnId: crypto.randomUUID(), action: 'stop' }),
+      { status: 404 },
+    );
+    const switches = await Promise.all(
+      [cli, web].map((client) => client.controlCommand({ ...ref, action: 'background' })),
+    );
+    assert.ok(switches[0].command.backgroundAt);
+    assert.deepEqual(switches[0].command.backgroundAt, switches[1].command.backgroundAt);
+    await resumed.promise;
+    assert.match(JSON.stringify(requests[1].body.messages), new RegExp(ref.id));
+    assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /Exit code 0/);
+    if (!direct) assert.match(JSON.stringify(requests[1].body.messages), /Recent output.*ready/);
+    if (!liveShell) {
+      write('after');
+      const delta = await web.controlCommand({ ...ref, action: 'read', offset: 5 });
+      assert.equal(delta.command.output, 'after');
+      assert.equal(delta.command.outputStart, 5);
+    }
+    const stop = await cli.controlCommand({ ...ref, action: 'stop' });
+    assert.equal(stop.command.state, 'running');
+    assert.ok(stop.command.stopRequestedAt);
+    if (!liveShell) {
+      await web.controlCommand({ ...ref, action: 'stop' });
+      assert.equal(stops, 1);
+      assert.equal(launches, 1);
+      done.resolve({ state: 'cancelled', exitCode: 1 });
+    }
+    const turn = await result;
+    assert.equal(turn.commands[0].state, 'cancelled');
+    assert.equal(turn.status, 'completed');
+    const stale = await web.controlCommand({ ...ref, action: 'background' });
+    assert.equal(stale.command.state, 'cancelled');
+    assert.deepEqual(stale.actions, []);
+    assert.equal(requests.length, 2);
+    await cli.setPermission({ projectId, mode: 'none' });
+    await assert.rejects(web.controlCommand({ ...ref, action: 'read' }), { status: 403 });
+  });
+}
+
+test('B4 T376 real MXC hands off once after 10s and retains the natural nonzero exit', {
+  skip: !liveShell,
+  timeout: 45000,
+}, async (t) => {
+  const { cli, run, requests, projectId } = await session(t, (_, n) =>
+    n === 1
+      ? {
+          tool: 'powershell',
+          args: {
+            command: 'Write-Output first; Start-Sleep -Seconds 13; Write-Output last; exit 7',
+            timeout: 25,
+          },
+        }
+      : { parts: ['independent work'] },
+  );
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const turn = await run(0, 'read-only', undefined, 40000);
+  assert.equal(turn.commands.length, 1);
+  const [c] = turn.commands;
+  assert.ok(c.backgroundAt - c.startedAt >= 9900 && c.backgroundAt < c.exitedAt);
+  assert.equal(c.exitCode, 7);
+  assert.equal(c.state, 'failed');
+  assert.match(c.output, /first[\s\S]+last/);
+  assert.equal(c.delivery, 'pending');
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[1].body.messages), new RegExp(c.id));
+  assert.ok(turn.executedMs >= 13000);
 });

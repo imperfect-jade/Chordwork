@@ -1,10 +1,12 @@
 // Optional production-build browser regression. Resolve an external Playwright via NODE_PATH.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { ChatStore } from '@chordwork/adapters';
 import { ChatClient } from '@chordwork/client';
 import { printHistory } from '../apps/cli/dist/terminal.js';
@@ -197,4 +199,101 @@ test('B1 T409 browser and terminal read the same interrupted and exited commands
     await page.getByText(text).first().waitFor();
   }
   assert.deepEqual(await cli.history(chatId), history);
+});
+
+test('B4 T375 T399 Edge hands an MXC process to the CLI and reconnects', {
+  timeout: 50000,
+  skip: process.env.CHORDWORK_TEST_MXC !== '1' || process.platform !== 'win32',
+}, async (t) => {
+  const root = projectTemp('cw-handoff-browser-');
+  mkdirSync(join(root, 'state'));
+  const mock = await modelServer((_, n) =>
+    n === 1
+      ? { tool: 'powershell', args: { command: 'Write-Output handoff; Start-Sleep -Seconds 30' } }
+      : { parts: ['独立步骤已返回'] },
+  );
+  const api = new ChatApi(join(root, 'state', 'chats.sqlite'));
+  const server = createLocalServer(api);
+  t.after(async () => {
+    mock.close();
+    server.close();
+    server.closeAllConnections();
+    await api.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const cli = new ChatClient(origin, api.cliToken);
+  const { key } = await setupModel(cli, mock);
+
+  const chatId = crypto.randomUUID();
+
+  const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(`${origin}/#pair=${await cli.pairingCode()}`);
+
+  const projectId = crypto.randomUUID();
+  await cli.createProject({
+    id: projectId,
+    name: 'approval',
+    root: join(root, 'project'),
+    createFolder: true,
+    defaultPermission: 'read-only',
+  });
+
+  const turnId = crypto.randomUUID();
+  await cli.send({
+    id: turnId,
+    chatId,
+    projectId,
+    version: 0,
+    initialShell: 'powershell',
+    permission: 'read-only',
+    modelKey: key,
+    input: '后台任务验收',
+  });
+  await page.getByText('后台任务验收', { exact: true }).first().click();
+  async function expand() {
+    await page.locator('.commandHistory > summary').click();
+    await page.locator('.commandHistory > details > summary').click();
+  }
+  await expand();
+  await page.getByRole('button', { name: '转入后台', exact: true }).click();
+  await page
+    .getByText(/后台运行中/)
+    .first()
+    .waitFor();
+  const [turn] = (await cli.history(chatId)).turns;
+  const [command] = turn.commands;
+  const port = String(server.address().port);
+  writeFileSync(join(root, 'state', `cli-${port}.token`), api.cliToken);
+  const processAction = async (action) =>
+    JSON.parse(
+      (
+        await promisify(execFile)(
+          process.execPath,
+          ['apps/cli/dist/main.js', 'process', chatId, turnId, command.id, action, '--json'],
+          {
+            env: { ...process.env, CHORDWORK_HOME: join(root, 'state'), CHORDWORK_PORT: port },
+            windowsHide: true,
+          },
+        )
+      ).stdout,
+    );
+  await page.reload();
+  await expand();
+  await page.getByRole('button', { name: '停止命令', exact: true }).waitFor();
+  const snapshot = await processAction('read');
+  assert.equal(snapshot.command.backgroundAt, command.backgroundAt);
+  assert.deepEqual(snapshot.actions, ['stop']);
+  await processAction('stop');
+  await page
+    .locator('.commandHistory .commandTitle')
+    .getByText(/取消|停止/)
+    .waitFor();
+  assert.equal((await processAction('read')).command.state, 'cancelled');
+  assert.equal(mock.requests.length, 2);
 });

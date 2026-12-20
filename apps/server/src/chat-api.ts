@@ -24,6 +24,7 @@ import {
   cancelSchema,
   catalogSchema,
   checkServiceSchema,
+  commandControlSchema,
   commandDecisionSchema,
   connectionSchema,
   createProjectSchema,
@@ -636,6 +637,8 @@ export class ChatApi {
         this.engine.takeOverReview(parse(reviewTakeoverSchema, data));
         return reply(res, { ok: true });
       }
+      if (path === '/v1/commands/control')
+        return reply(res, this.engine.controlCommand(parse(commandControlSchema, data)));
       if (path === '/v1/commands/decision') {
         this.engine.decideCommand(parse(commandDecisionSchema, data));
         return reply(res, { ok: true });

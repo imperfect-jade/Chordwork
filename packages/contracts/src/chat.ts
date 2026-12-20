@@ -216,6 +216,7 @@ const commandSchema = z.object({
   stopRequestedAt: count.optional(),
   stopReason: z.enum(['turn', 'user', 'shutdown']).optional(),
   retained: z.boolean().optional(),
+  managed: z.literal(true).optional(),
   backgroundAt: count.optional(),
   exitedAt: count.optional(),
   delivery: z.enum(['pending', 'sending', 'delivered']).optional(),
@@ -224,6 +225,15 @@ const commandSchema = z.object({
   taskRemainingMs: count.optional(),
   exitCode: z.int().optional(),
   error: z.string().optional(),
+});
+export const commandControlSchema = reviewTakeoverSchema.extend({
+  action: z.enum(['read', 'background', 'stop']),
+  offset: count.optional(),
+});
+export type CommandControl = z.infer<typeof commandControlSchema>;
+export const commandSnapshotSchema = z.object({
+  command: commandSchema,
+  actions: z.array(z.enum(['background', 'stop'])),
 });
 export type CommandDecision = z.infer<typeof commandDecisionSchema>;
 export type CommandRecord = z.infer<typeof commandSchema>;

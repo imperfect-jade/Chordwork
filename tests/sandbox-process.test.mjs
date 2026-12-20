@@ -334,3 +334,57 @@ test('B2 T370 T371 T372 turn cleanup checks the latest retention decision and re
     assert.equal(new CommandProcesses().stop(a.ref), undefined);
   }
 });
+
+for (const seconds of [9, 60])
+  test(`B4 T376 foreground wait vs ${seconds}s execution`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    const { CommandProcesses } = await import('@chordwork/core');
+    const manager = new CommandProcesses();
+    const { ref, command } = managed(manager);
+    command.managed = true;
+    const start = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    const controller = new AbortController();
+    let launches = 0;
+    const answer = manager.execute(
+      ref,
+      command,
+      {
+        async run({ onStarted, signal }) {
+          launches++;
+          await start.promise;
+          onStarted();
+          await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+          assert.equal(signal.aborted, false);
+          finished.resolve();
+          return seconds === 9
+            ? { state: 'exited', exitCode: 7 }
+            : { state: 'timed-out', exitCode: 1 };
+        },
+      },
+      { signal: controller.signal, onData() {} },
+      false,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(30000);
+    assert.equal(command.backgroundAt, undefined);
+    start.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(9000);
+    assert.equal(command.backgroundAt, undefined);
+    if (seconds === 9) {
+      assert.deepEqual(await answer, { state: 'exited', exitCode: 7 });
+      assert.equal(manager.background(ref), false);
+    } else {
+      t.mock.timers.tick(1000);
+      assert.deepEqual(await answer, { state: 'running', id: ref.id });
+      controller.abort();
+      assert.equal(command.backgroundAt - command.startedAt, 10000);
+      t.mock.timers.tick(50000);
+      await finished.promise;
+      await manager.waitForBackground(ref.chatId, ref.turnId);
+      assert.equal(command.state, 'timed-out');
+      assert.equal(command.exitedAt - command.startedAt, 60000);
+    }
+    assert.equal(launches, 1);
+  });

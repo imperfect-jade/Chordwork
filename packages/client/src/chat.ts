@@ -2,9 +2,11 @@ import {
   type AccountProvider,
   type ApprovalChange,
   type ChatEvent,
+  type CommandControl,
   type CommandDecision,
   type CreateProject,
   chatSchema,
+  commandSnapshotSchema,
   type DebugAction,
   type DebugQuery,
   type Discussion,
@@ -439,6 +441,11 @@ export class ChatClient {
 
   async takeOverReview(data: Omit<CommandDecision, 'allow'>) {
     await this.request('commands/takeover', data);
+  }
+  async controlCommand(input: CommandControl) {
+    return commandSnapshotSchema.parse(
+      await (await this.request('commands/control', input)).json(),
+    );
   }
   async decideCommand(decision: CommandDecision) {
     await this.request('commands/decision', decision);

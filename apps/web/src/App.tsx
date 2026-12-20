@@ -414,6 +414,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               <Suspense fallback={<p>正在显示消息…</p>}>
                 {c.turns.map((t, index) => (
                   <Message
+                    client={client}
                     key={t.id}
                     turn={t}
                     review={reviewFile}

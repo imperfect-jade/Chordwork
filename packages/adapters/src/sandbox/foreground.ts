@@ -107,6 +107,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
           return {
             kind,
             commandTools,
+            backgroundCommands: !host,
             ...(failures.length && { notice: `${failures.join('；')}。本轮使用 ${name}` }),
             prepareCommand: (request, execution) =>
               prepareWindowsCommand(files, request, chain, {

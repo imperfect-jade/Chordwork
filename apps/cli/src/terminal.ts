@@ -369,7 +369,7 @@ export async function exchange(
   let notified = false;
   const commandUpdates = new Map<
     string,
-    { offset: number; state: CommandRecord['state']; stopping: boolean }
+    { background: boolean; offset: number; state: CommandRecord['state']; stopping: boolean }
   >();
   let lastLoop = '';
   let lastApproval: string | undefined;
@@ -463,6 +463,17 @@ export async function exchange(
             command.state !== 'waiting'
           )
             console.error(clean(commandApproval(command)));
+          if (
+            command.managed &&
+            command.state === 'running' &&
+            (previous?.state !== 'running' ||
+              (!previous.background && command.backgroundAt !== undefined))
+          )
+            console.error(
+              clean(
+                `\n${command.backgroundAt !== undefined ? '后台' : '前台'} · process ${chatId} ${turn.id} ${command.id} read|background|stop`,
+              ),
+            );
           const offset = previous?.offset ?? 0;
           if (offset < command.outputStart) console.error('［已省略较早的输出］');
           const delta = command.output.slice(Math.max(0, offset - command.outputStart));
@@ -484,6 +495,7 @@ export async function exchange(
           }
         }
         commandUpdates.set(command.id, {
+          background: command.backgroundAt !== undefined,
           offset: command.outputStart + command.output.length,
           state: command.state,
           stopping: command.stopRequestedAt !== undefined,

@@ -5,6 +5,7 @@ import {
   adjustQuota,
   blocked,
   ChatClient,
+  commandExit,
   effectiveLimit,
   getHealth,
   limitKey,
@@ -50,6 +51,7 @@ const usage = `Chordwork
   recent <对话 ID> [details] | intervene <对话 ID> <回合 ID>
   guide <对话 ID> <回合 ID> "指导内容"
   loop <对话 ID> <回合 ID> <提示 ID> normal|intervene
+  process <对话 ID> <回合 ID> <命令 ID> read|background|stop [输出偏移]
   takeover <对话 ID> <回合 ID> <命令 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
@@ -98,6 +100,9 @@ async function main() {
     (command === 'intervene' && args.length === 3) ||
     (command === 'guide' && args.length === 4) ||
     (command === 'loop' && args.length === 5 && ['normal', 'intervene'].includes(rest[1] ?? '')) ||
+    (command === 'process' &&
+      (args.length === 5 ||
+        (args.length === 6 && rest[1] === 'read' && /^\d+$/.test(rest[2] ?? '')))) ||
     (command === 'takeover' && args.length === 4) ||
     (command === 'reviewer' && args.length === 2) ||
     (['shell', 'permission'].includes(command) && args.length === 3) ||
@@ -400,6 +405,34 @@ async function main() {
         : choice === 'normal'
           ? '已确认正常'
           : '已请求停止，请在下一条消息中说明如何调整',
+    );
+    return;
+  }
+  if (command === 'process' && id && input && rest[0]) {
+    const action = rest[1];
+    if (action !== 'read' && action !== 'background' && action !== 'stop') throw new Error(usage);
+    const offset = Number(rest[2] ?? 0);
+    const result = await client.controlCommand({
+      chatId: id,
+      turnId: input,
+      id: rest[0],
+      action,
+      offset,
+    });
+    const c = result.command;
+    console.log(
+      json
+        ? JSON.stringify(result)
+        : clean(
+            [
+              `${c.id} · ${c.backgroundAt === undefined ? '前台' : '后台'} · ${c.state}${commandExit(c)}`,
+              c.outputStart > offset ? '［已省略较早的输出］' : '',
+              c.output,
+              c.error,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          ),
     );
     return;
   }

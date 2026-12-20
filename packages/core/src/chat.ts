@@ -1,6 +1,7 @@
 import type {
   Chat,
   ChatEvent,
+  CommandControl,
   CommandDecision,
   CommandRecord,
   History,
@@ -138,6 +139,7 @@ interface Job {
   stopped?: 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
+  backgroundCommands?: boolean;
   commandLimit: ReturnType<typeof resolveLimit<'commandSeconds'>>;
   web?: AbortController;
   webMode?: Turn['approvalMode'];
@@ -792,6 +794,8 @@ export class Conversations {
             workspace.sandboxRequired = job.sandboxRequired;
             workspace.approvalMode = effective;
             workspace.shell = selected.kind;
+            job.backgroundCommands = workspace.backgroundCommands =
+              !!selected.backgroundCommands && turn.permission === 'read-only';
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
               this.runCommand(job, prepare, recordCommand, request, options);
@@ -822,6 +826,14 @@ export class Conversations {
     if (job.turn.seconds && this.elapsed(job) >= job.turn.seconds * 1000)
       this.stop(job, 'duration');
     return !job.stopped;
+  }
+  private pauseForUser(job: Job) {
+    if (
+      !job.turn.commands?.some(
+        (c) => c.backgroundAt !== undefined && c.state === 'running' && !c.retained,
+      )
+    )
+      this.pauseClock(job);
   }
   private pauseClock(job: Job) {
     job.turn.executedMs = this.elapsed(job);
@@ -888,7 +900,7 @@ export class Conversations {
     };
     job.turn.questions ??= [];
     job.turn.questions.push(record);
-    this.pauseClock(job);
+    this.pauseForUser(job);
     job.chat.awaitingReply = true;
     clearTimeout(job.idle);
     const wait = new Promise<QuestionReply['response']>((resolve, reject) => {
@@ -1057,6 +1069,64 @@ export class Conversations {
       throw new ChatError(409, '代审已结束或失效');
     job.reviewStop.abort('已由本人接管本次审批');
   }
+  controlCommand(input: CommandControl) {
+    const { chatId, turnId, id, action, offset = 0 } = input;
+    const job = this.jobs.get(chatId);
+    const active = job?.turn.id === turnId ? job : undefined;
+    const chat = active?.chat ?? this.store.history(chatId)?.chat;
+    const turn = active?.turn ?? this.store.findTurn(turnId);
+    const command = turn?.commands?.find((c) => c.id === id);
+    if (
+      !chat ||
+      turn?.chatId !== chatId ||
+      !command?.managed ||
+      !command.projectId ||
+      command.projectId !== chat.projectId
+    )
+      throw new ChatError(404, '未找到该会话的受管命令');
+    const project = this.store.findProject(command.projectId);
+    if (
+      !project ||
+      !matchesProjectBinding(project, turn.bindingVersion) ||
+      !workspacePermissions(chat.permission ?? project.defaultPermission).read
+    )
+      throw new ChatError(403, '项目授权或绑定已失效');
+    if (!this.access) throw new ChatError(403, '项目访问已停用');
+    this.access(project).files.checkAvailable();
+    if (action !== 'read' && command.state === 'running') {
+      if (!active || active.stopped) throw new ChatError(409, '命令已不受当前回合管理');
+      if (action === 'background') {
+        if (!this.processes.background(input)) throw new ChatError(409, '当前命令无法转入后台');
+      } else {
+        const stopping = this.processes.stop(input);
+        if (!stopping) throw new ChatError(409, '命令已不受当前回合管理');
+        void stopping.catch(() => {
+          /* execution records the failure */
+        });
+      }
+      this.publish(active);
+    }
+    const actions: ('stop' | 'background')[] = [];
+    if (
+      active &&
+      !active.stopped &&
+      command.state === 'running' &&
+      command.stopRequestedAt === undefined
+    ) {
+      actions.push('stop');
+      if (command.startedAt !== undefined && command.backgroundAt === undefined)
+        actions.push('background');
+    }
+    const skip = Math.min(command.output.length, Math.max(0, offset - command.outputStart));
+    return {
+      command: {
+        ...command,
+        outputStart: command.outputStart + skip,
+        output: command.output.slice(skip),
+      },
+      actions,
+    };
+  }
   decideCommand(decision: CommandDecision) {
     this.decide(decision, 'command');
   }
@@ -1148,7 +1218,7 @@ export class Conversations {
     try {
       clearTimeout(job.idle);
       delete job.idle;
-      this.pauseClock(job);
+      this.pauseForUser(job);
       this.publish(job);
       const allow = await result;
       if (tool?.approval) {
@@ -1310,13 +1380,24 @@ export class Conversations {
           : job.turn.permission === 'workspace-write'
             ? 'workspace-write'
             : 'read-only';
+    if (
+      execution !== 'read-only' &&
+      job.turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
+    )
+      throw new ChatError(409, '只读后台命令仍在运行，当前无法并发执行宿主或可写命令');
+    const managed = job.backgroundCommands && execution === 'read-only';
+    if (request.background && !managed)
+      throw new ChatError(409, '仅支持将受管只读沙箱命令转入后台');
     const { value: cap, source } = job.commandLimit;
     const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
     const timeout = userBound ? cap : request.timeout;
     const prepared = prepareCommand({ ...request, timeout }, execution);
     if (Boolean(prepared.host) !== (execution === 'full' || execution === 'escalated'))
       throw new ChatError(409, '命令执行环境与审批范围不一致');
+    if (request.background && prepared.outputDirectory)
+      throw new ChatError(409, '不能后台运行可写命令');
     const entry: CommandRecord = {
+      ...(managed && !prepared.outputDirectory && { managed: true }),
       projectId: job.chat.projectId,
       taskRevision: job.chat.taskRevision,
       id: crypto.randomUUID(),
@@ -1361,14 +1442,17 @@ export class Conversations {
       entry.state = 'running';
       if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
       clearTimeout(job.idle);
-      const result = await this.processes.run(
+      const result = await this.processes.execute(
         { chatId: job.chat.id, turnId: job.turn.id, id: entry.id },
         entry,
         prepared,
         {
           signal: options.signal,
           dispatched: () => this.publish(job),
-          changed: () => this.queuePublish(job),
+          changed: () => {
+            if (job.approval || job.question) this.pauseForUser(job);
+            this.queuePublish(job);
+          },
           onChanges: (batch) => recordCommand(entry, batch),
           onData: (text) => {
             this.watch(job);
@@ -1376,6 +1460,7 @@ export class Conversations {
             options.onData(text);
           },
         },
+        !!request.background,
       );
       return result.state === 'timed-out' ? { ...result, timeout } : result;
     } catch (error) {
@@ -1514,6 +1599,14 @@ export class Conversations {
         },
         job.trace,
       );
+      if (
+        result.status === 'completed' &&
+        !job.stopped &&
+        turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
+      ) {
+        clearTimeout(job.idle);
+        await this.processes.waitForBackground(chat.id, turn.id);
+      }
       turn.status = result.status;
       if (result.status === 'completed' && !turn.questions?.length) turn.answer = result.text;
 

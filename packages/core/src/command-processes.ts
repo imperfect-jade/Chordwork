@@ -1,13 +1,15 @@
 import type { CommandRecord } from '@chordwork/contracts';
 import { applyCommandEvent, type CommandEvent, type CommandRef } from './command-events.js';
 import { ChatError } from './error.js';
-import type { CommandResult, PreparedCommand } from './workspace.js';
+import type { CommandResult, PreparedCommand, RunningCommand } from './workspace.js';
 
 type StopReason = NonNullable<CommandRecord['stopReason']>;
 type Active = {
   ref: CommandRef;
   command: CommandRecord;
   retainable: boolean;
+  background(): boolean;
+  detached: boolean;
   stop(reason: StopReason): void;
   done: Promise<CommandResult>;
 };
@@ -19,11 +21,30 @@ export class CommandProcesses {
   private closing = false;
   constructor(private readonly persist?: (ref: CommandRef, event: CommandEvent) => void) {}
 
+  async execute(
+    ref: CommandRef,
+    command: CommandRecord,
+    prepared: PreparedCommand,
+    options: Parameters<CommandProcesses['run']>[3],
+    direct: boolean,
+  ) {
+    if (!command.managed) return this.run(ref, command, prepared, options);
+    return new Promise<RunningCommand | CommandResult>((resolve, reject) => {
+      this.run(ref, command, prepared, {
+        ...options,
+        release: () => resolve({ state: 'running', id: command.id }),
+        direct,
+      }).then(resolve, reject);
+    });
+  }
+
   async run(
     ref: CommandRef,
     command: CommandRecord,
     prepared: PreparedCommand,
     options: Omit<Parameters<PreparedCommand['run']>[0], 'onStarted'> & {
+      release?(): void;
+      direct?: boolean;
       dispatched?(): void;
       changed?(): void;
     },
@@ -39,11 +60,36 @@ export class CommandProcesses {
     )
       throw new ChatError(409, '命令已派发或服务正在关闭');
     options.signal.throwIfAborted();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const control = new AbortController();
+    const background = () => {
+      if (
+        !options.release ||
+        !command.managed ||
+        command.execution !== 'read-only' ||
+        prepared.host ||
+        prepared.outputDirectory ||
+        command.startedAt === undefined ||
+        command.state !== 'running' ||
+        control.signal.aborted ||
+        this.closing
+      )
+        return false;
+      if (command.backgroundAt !== undefined) return true;
+      if (command.timeout !== undefined && Date.now() - command.startedAt >= command.timeout * 1000)
+        return false;
+      clearTimeout(timer);
+      command.backgroundAt = Date.now();
+      options.signal.removeEventListener('abort', cancel);
+      options.release();
+      options.changed?.();
+      return true;
+    };
     const record = (event: CommandEvent) => {
       if (!applyCommandEvent(command, event)) throw new ChatError(503, '无法核实命令事件');
-      if (command.backgroundAt !== undefined) this.persist?.(ref, event);
-      else if (event.kind === 'output') options.onData(event.text);
+      if (this.active.get(ref.id)?.detached) this.persist?.(ref, event);
+      else if (event.kind === 'output' && command.backgroundAt === undefined)
+        options.onData(event.text);
       else options.changed?.();
     };
     const stop = (reason: StopReason) => {
@@ -65,7 +111,13 @@ export class CommandProcesses {
           ...(options.onChanges && { onChanges: options.onChanges }),
           signal: control.signal,
           onStarted: () => {
+            if (command.startedAt !== undefined) return;
             command.startedAt = Date.now();
+            if (options.release) {
+              if (options.direct) background();
+              else if (command.timeout === undefined || command.timeout > 10)
+                timer = setTimeout(background, 10000);
+            }
             options.changed?.();
           },
           onData: (text) =>
@@ -90,6 +142,7 @@ export class CommandProcesses {
       })
       .finally(() => {
         options.signal.removeEventListener('abort', cancel);
+        clearTimeout(timer);
         this.active.delete(ref.id);
       });
     this.active.set(ref.id, {
@@ -97,6 +150,8 @@ export class CommandProcesses {
       command,
       stop,
       done,
+      background,
+      detached: false,
       retainable: command.execution === 'read-only' && !prepared.host && !prepared.outputDirectory,
     });
     return done;
@@ -120,6 +175,23 @@ export class CommandProcesses {
     return true;
   }
 
+  background(ref: CommandRef) {
+    return this.current(ref)?.background() ?? false;
+  }
+
+  private forTurn(chatId: string, turnId: string) {
+    return [...this.active.values()].filter(
+      (item) => item.ref.chatId === chatId && item.ref.turnId === turnId,
+    );
+  }
+
+  async waitForBackground(chatId: string, turnId: string) {
+    const pending = this.forTurn(chatId, turnId).filter(
+      (item) => item.command.backgroundAt !== undefined && !item.command.retained,
+    );
+    await Promise.allSettled(pending.map((item) => item.done));
+  }
+
   stop(ref: CommandRef) {
     const item = this.current(ref);
     item?.stop('user');
@@ -127,23 +199,21 @@ export class CommandProcesses {
   }
 
   cancelTurn(chatId: string, turnId: string) {
-    for (const item of this.active.values())
-      if (item.ref.chatId === chatId && item.ref.turnId === turnId && !item.command.retained)
-        item.stop('turn');
+    for (const item of this.forTurn(chatId, turnId)) if (!item.command.retained) item.stop('turn');
   }
 
   async finishTurn(chatId: string, turnId: string) {
-    const items = [...this.active.values()].filter(
-      (item) => item.ref.chatId === chatId && item.ref.turnId === turnId,
-    );
+    const items = this.forTurn(chatId, turnId);
     // Freeze the latest retention decision before waiting for temporary jobs.
     for (const item of items) item.retainable = false;
     const temporary = items.filter((item) => !item.command.retained);
     for (const item of temporary) item.stop('turn');
     await Promise.allSettled(temporary.map((item) => item.done));
     for (const item of items)
-      if (item.command.retained && item.command.state === 'running')
-        item.command.backgroundAt = Date.now();
+      if (item.command.retained && item.command.state === 'running') {
+        item.detached = true;
+        item.command.backgroundAt ??= Date.now();
+      }
   }
 
   async close() {

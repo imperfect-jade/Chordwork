@@ -1,4 +1,9 @@
-import { pendingQuestion, type RecoveryTarget, type Turn } from '@chordwork/client';
+import {
+  type ChatClient,
+  pendingQuestion,
+  type RecoveryTarget,
+  type Turn,
+} from '@chordwork/client';
 import { Check, Copy } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -55,11 +60,13 @@ function Thinking({ text, running }: { text: string; running: boolean }) {
 }
 
 const Message = memo(function Message({
+  client,
   turn,
   review,
   openRecovery,
   canCheckpoint,
 }: {
+  client: ChatClient;
   turn: Turn;
   review: Review;
   openRecovery: ((target: RecoveryTarget) => void) | undefined;
@@ -74,7 +81,9 @@ const Message = memo(function Message({
         ? '等待你确认文件操作'
         : turn.commands?.some((cmd) => cmd.state === 'waiting')
           ? '等待你批准命令'
-          : '正在生成',
+          : turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
+            ? '后台命令运行中'
+            : '正在生成',
     failed: turn.error ?? '生成失败',
     completed: '',
     cancelled: '已停止生成',
@@ -163,7 +172,7 @@ const Message = memo(function Message({
           })}
           {turn.handoff && <div className="handoff">{turn.handoff}</div>}
           {turn.shellNotice && <p role="status">{turn.shellNotice}</p>}
-          <CommandHistory commands={turn.commands ?? []} />
+          <CommandHistory client={client} turn={turn} />
           {!!turn.changes?.length && (
             <ChangeCard
               turn={turn}

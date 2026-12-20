@@ -135,3 +135,15 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 `command-timeout project <项目 ID> 480` 设置每条 Shell 命令最多运行 8 分钟。用 `command-timeout chat <会话 ID>` 查看生效值及来源，末尾加 `inherit` 恢复跟随，或加 `unlimited` 明确不限。全局示例为 `command-timeout global 600`。设置影响新回合，Agent 可为具体命令缩短时限。
 
 `duration project <项目 ID> 720` 独立限制任务执行时长。先触及的限制生效。等待用户批准不计入命令运行时间。
+
+## 查看与控制只读命令
+
+Windows MXC 只读项目会话中的命令启动后，可在另一个终端使用输出中的三个 ID。以下命令使用同一服务，末尾可加 `--json`。
+
+```text
+process <对话 ID> <回合 ID> <命令 ID> read
+process <对话 ID> <回合 ID> <命令 ID> background
+process <对话 ID> <回合 ID> <命令 ID> stop
+```
+
+`read` 末尾可加 UTF-16 偏移量。下一次从 `command.outputStart + command.output.length` 继续。返回起点大于请求偏移时表示较早的内容已经截断。命令输出保留最近 16000 个字符。`background` 只结束前台等待，命令持续运行。到 10 秒仍在运行时自动切换。命令时限先到时优先停止。`stop` 仅请求停止选定命令，退出状态以实际记录为准。关闭客户端不会停止服务端命令。

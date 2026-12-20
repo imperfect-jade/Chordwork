@@ -1,4 +1,5 @@
 import {
+  type ChatClient,
   type CommandRecord,
   commandApproval,
   commandExit,
@@ -219,7 +220,56 @@ export function ApprovalCard({
   );
 }
 
-export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
+function ProcessActions({
+  client,
+  turn,
+  command,
+}: {
+  client: ChatClient;
+  turn: Turn;
+  command: CommandRecord;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function act(action: 'background' | 'stop') {
+    setBusy(true);
+    setError('');
+    try {
+      await client.controlCommand({ action, chatId: turn.chatId, turnId: turn.id, id: command.id });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '命令状态已变化');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      {command.stopRequestedAt !== undefined
+        ? '正在停止'
+        : command.startedAt === undefined
+          ? '启动中'
+          : command.backgroundAt !== undefined
+            ? '后台运行中'
+            : '前台运行中'}{' '}
+      · <code>{command.id}</code>{' '}
+      {command.stopRequestedAt === undefined && (
+        <>
+          {command.startedAt !== undefined && command.backgroundAt === undefined && (
+            <button disabled={busy} type="button" onClick={() => void act('background')}>
+              转入后台
+            </button>
+          )}
+          <button disabled={busy} type="button" onClick={() => void act('stop')}>
+            停止命令
+          </button>
+        </>
+      )}
+      {error && <span role="alert">{error}</span>}
+    </div>
+  );
+}
+export function CommandHistory({ client, turn }: { client: ChatClient; turn: Turn }) {
+  const commands = turn.commands ?? [];
   const records = commands.filter((c) => c.state !== 'waiting');
   if (!records.length) return null;
   const failed = records.filter((c) =>
@@ -248,11 +298,15 @@ export function CommandHistory({ commands }: { commands: CommandRecord[] }) {
                 {shellLabel(c)} · {c.command.split('\n')[0]}
               </span>
               <span>
+                {c.backgroundAt !== undefined ? '后台 · ' : ''}
                 {states[c.state]}
                 {commandExit(c)}
               </span>
             </span>
           </summary>
+          {c.managed && c.state === 'running' && (
+            <ProcessActions client={client} turn={turn} command={c} />
+          )}
           <CommandDetail command={c} />
         </details>
       ))}
