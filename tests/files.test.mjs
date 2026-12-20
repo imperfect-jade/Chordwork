@@ -2432,6 +2432,49 @@ test('T346 explicit conflicting task clauses stop without another model request'
   assert.equal(turn.status, 'paused');
   assert.match(turn.handoff, /需要你的指导.*PNG.*JPEG/);
 });
+test('C3 conflict guidance preserves quota and never repeats the completed write', async (t) => {
+  const acceptance = ['only PNG', 'only JPEG'];
+  const { web, cli, input, requests, dir } = await directoryTurn(
+    t,
+    (_, n) =>
+      [
+        {
+          tool: 'update_task',
+          args: { action: 'create', revision: 0, goal: 'export', acceptance },
+        },
+        { tool: 'write', args: { path: 'src/once.txt', content: 'once' } },
+        { tool: 'update_task', args: { action: 'conflict', revision: 1, acceptance } },
+        { parts: ['PNG selected'] },
+      ][n - 1],
+    true,
+  );
+  const paused = await runTurn(web, {
+    ...input,
+    input: 'export only PNG, only JPEG',
+    maxRequests: 6,
+  });
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.loop.state, 'conflict');
+  assert.equal(requests.length, 3);
+  assert.equal(paused.changes.length, 1);
+  const file = join(dir, 'once.txt');
+  assert.equal(readFileSync(file, 'utf8'), 'once');
+  writeFileSync(file, 'external edit');
+  const guidance = { chatId: input.chatId, turnId: input.id, input: 'use PNG' };
+  for await (const event of web.events(AbortSignal.timeout(12000))) {
+    if (event.type === 'ready') await cli.guide(guidance);
+    if (event.type !== 'turn' || event.turn.continuedFrom !== paused.id || event.chat.running)
+      continue;
+    assert.equal(event.turn.status, 'completed');
+    assert.equal(event.turn.maxRequests, 6);
+    assert.equal(event.turn.requests, 4);
+    assert.equal(event.turn.changes.length, 0);
+    break;
+  }
+  await assert.rejects(web.guide(guidance), { status: 409 });
+  assert.equal(requests.length, 4);
+  assert.equal(readFileSync(file, 'utf8'), 'external edit');
+});
 test('T181/T337 project turns continue beyond twenty calls by default and respect custom limits', async (t) => {
   const { web, cli, input, requests, dir } = await directoryTurn(t, (_, n) =>
     n === 22

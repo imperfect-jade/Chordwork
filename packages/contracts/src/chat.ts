@@ -204,16 +204,9 @@ export type CommandDecision = z.infer<typeof commandDecisionSchema>;
 export type CommandRecord = z.infer<typeof commandSchema>;
 export const pairingSchema = z.strictObject({ code: z.string().trim().length(12) });
 export const tokenSchema = z.object({ token: z.string().min(32) });
-const taskFields = z.strictObject({
-  goal: z.string().trim().min(1).max(1000),
-  constraints: z.string().trim().max(1500),
-  acceptance: z.string().trim().max(1000),
-  pending: z.string().trim().max(1500),
-  verified: z.string().trim().max(1000),
-});
 const source = z.object({ text: z.string(), turn: count });
 const managedTask = z.object({
-  id: count,
+  id: z.int().positive(),
   revision: count,
   goal: source,
   constraints: z.array(source),
@@ -235,9 +228,7 @@ export const chatSchema = z.object({
   shellPreference: preference.optional(),
   approval: approvalModeSchema.optional(),
   contextStart: count.optional(),
-  task: taskFields.optional(),
   taskRevision: count.optional(),
-  reviewedThrough: count.optional(),
   workflow: z.object({ id, stage: z.literal('discussion') }).optional(),
   title: z.string(),
   model: modelSchema,

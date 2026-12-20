@@ -4,6 +4,7 @@ import { Type as T } from 'typebox';
 
 type Tools = NonNullable<NonNullable<SessionOptions['workspace']>['tasks']>;
 const number = T.Integer({ minimum: 0 });
+const taskId = T.Integer({ minimum: 1 });
 const quote = T.String({ minLength: 1, maxLength: 1500 });
 const quotes = T.Optional(T.Array(quote, { maxItems: 20 }));
 function result(value: unknown) {
@@ -19,7 +20,7 @@ export function taskDefinitions(tasks: Tools, active: () => boolean): ToolDefini
       parameters: T.Object(
         {
           turn: T.Optional(number),
-          taskId: T.Optional(number),
+          taskId: T.Optional(taskId),
           revision: T.Optional(number),
           field: T.Optional(
             T.String({
@@ -46,7 +47,7 @@ export function taskDefinitions(tasks: Tools, active: () => boolean): ToolDefini
             enum: ['create', 'amend', 'pause', 'resume', 'restore', 'end', 'step', 'conflict'],
           }),
           revision: number,
-          taskId: T.Optional(number),
+          taskId: T.Optional(taskId),
           goal: T.Optional(quote),
           constraints: quotes,
           acceptance: quotes,

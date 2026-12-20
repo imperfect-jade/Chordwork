@@ -25,25 +25,11 @@ export function taskTools(
   versionOf: (path: string) => string,
   conflict?: (clauses: string[]) => void,
 ) {
-  const records = history.slice(chat.contextStart ?? 0).flatMap((t) => t.taskUpdates ?? []);
+  const scoped = history.slice(chat.contextStart ?? 0);
+  const records = scoped.flatMap((t) => t.taskUpdates ?? []);
   const latest = new Map(records.map((r) => [r.id, r]));
   let current = records.at(-1);
-  const legacy = chat.task;
-  if (legacy) {
-    const source = (text: string) => ({ text, turn: 0 });
-    const original: ManagedTask = {
-      id: 0,
-      revision: chat.taskRevision ?? 0,
-      state: 'active',
-      goal: source(legacy.goal),
-      constraints: legacy.constraints ? [source(legacy.constraints)] : [],
-      acceptance: legacy.acceptance ? [source(legacy.acceptance)] : [],
-      steps: legacy.pending ? [{ text: legacy.pending, state: 'pending' }] : [],
-    };
-    current ??= original;
-    if (!latest.has(0)) latest.set(0, original);
-  }
-  const checked = new Set(history.slice(chat.contextStart ?? 0).flatMap((t) => t.reconciled ?? []));
+  const checked = new Set(scoped.flatMap((t) => t.reconciled ?? []));
   const pending = new Map<number, Turn>();
   for (let i = chat.contextStart ?? 0; i < history.length; i++) {
     const t = history[i];
@@ -115,7 +101,6 @@ export function taskTools(
               turn: n,
               status: t.status,
               unknown: remaining.length,
-              legacyReviewed: n <= (chat.reviewedThrough ?? 0),
             },
           ]
         : [];
@@ -247,12 +232,12 @@ export function taskTools(
       if (JSON.stringify(item).length > 24000) throw Error('Task too large');
       const previous = chat.taskRevision;
       chat.taskRevision = revision;
-      turn.taskUpdates ??= [];
-      turn.taskUpdates.push(item);
+      const updates = turn.taskUpdates;
+      turn.taskUpdates = [...(updates ?? []), item];
       try {
         save();
       } catch (error) {
-        turn.taskUpdates.pop();
+        turn.taskUpdates = updates;
         chat.taskRevision = previous;
         throw error;
       }

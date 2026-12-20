@@ -525,9 +525,7 @@ export class Conversations {
       id: chatId,
       projectId: input.projectId,
       workflow: saved?.chat.workflow,
-      task: saved?.chat.task,
       taskRevision: saved?.chat.taskRevision,
-      reviewedThrough: saved?.chat.reviewedThrough,
       approval,
       shellPreference: saved?.chat.shellPreference ?? input.initialShell,
       permission,
@@ -668,8 +666,6 @@ export class Conversations {
         const optional = steps.flatMap((s, i) =>
           s.state === 'pending' ? [{ ref: `step-${i}`, text: s.text }] : [],
         );
-        if (task && 'id' in task && task.id === 0 && chat.task?.verified)
-          optional.push({ ref: 'legacy-notes', text: chat.task.verified });
         if (knowledge) optional.push(...knowledge.hints());
         return { required, revision: task?.revision, optional };
       };

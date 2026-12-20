@@ -475,8 +475,22 @@ test('missing current project permission grants no file access', async (t) => {
   assert.equal((await client.projects())[0].defaultPermission, 'read-only');
 });
 
-test('pinned project tasks survive restart and reject stale edits without leaking to other chats', async (t) => {
-  const { web, project, message, mock, restart, root } = await setup(t);
+test('T296 T303 task snapshots survive interruption and stay scoped to the authorized chat', async (t) => {
+  const goal = 'unique-managed-goal';
+  const { web, project, message, mock, restart, root } = await setup(t, (_, n) =>
+    n === 1
+      ? {
+          tool: 'update_task',
+          args: {
+            action: 'create',
+            revision: 0,
+            goal,
+            constraints: ['no schema change'],
+            acceptance: ['suite green'],
+          },
+        }
+      : { parts: ['ok'] },
+  );
   const dir = projectTemp('cw-task-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const p = await web.createProject({
@@ -485,40 +499,38 @@ test('pinned project tasks survive restart and reject stale edits without leakin
     createFolder: false,
     defaultPermission: 'read-only',
   });
-  const first = { ...message(), projectId: p.id, permission: 'read-only' };
-  await complete(web, first);
-  const change = {
-    chatId: first.chatId,
-    version: 1,
-    bindingVersion: 0,
-    revision: 0,
-    reviewed: false,
-    task: {
-      goal: 'unique-pinned-goal',
-      constraints: 'no schema change',
-      pending: 'check output',
-      acceptance: 'suite green',
-      verified: '',
-    },
+  const first = {
+    ...message(`${goal}, no schema change, suite green`),
+    projectId: p.id,
+    permission: 'read-only',
+    maxRequests: 3,
   };
+  const snapshot = (await complete(web, first)).taskUpdates.at(-1);
+  assert.deepEqual(snapshot.goal, { text: goal, turn: 1 });
+  assert.equal(snapshot.revision, 1);
   const { cli } = await restart(() => {
     const db = new DatabaseSync(join(root, 'app.sqlite'));
-    db.prepare(
-      "UPDATE chats SET data=json_set(data,'$.task',json(?),'$.taskRevision',1) WHERE id=?",
-    ).run(JSON.stringify(change.task), first.chatId);
     db.prepare(
       "UPDATE turns SET data=json_set(data,'$.status','running','$.answer','') WHERE id=?",
     ).run(first.id);
     db.close();
   });
-  assert.equal((await cli.history(first.chatId)).chat.task.goal, change.task.goal);
+  assert.deepEqual((await cli.history(first.chatId)).turns[0].taskUpdates, [snapshot]);
   assert.equal((await cli.history(first.chatId)).turns[0].status, 'interrupted');
-  assert.equal(mock.requests.length, 1);
+  assert.equal(mock.requests.length, 2);
   await complete(cli, { ...first, id: uuid(), version: 1, input: 'continue' });
-  assert.match(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
+  const context = mock.requests
+    .at(-1)
+    .body.messages.find((m) =>
+      JSON.stringify(m.content).includes('Task state and unverified turns'),
+    );
+  assert.match(JSON.stringify(context.content), /unique-managed-goal/);
   assert.match(JSON.stringify(mock.requests.at(-1).body), /interrupted/);
-  await complete(cli, { ...first, id: uuid(), chatId: uuid() });
-  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal/);
+  await complete(cli, { ...first, id: uuid(), chatId: uuid(), input: 'sibling' });
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests.at(-1).body),
+    /unique-managed-goal|no schema change/,
+  );
   await cli.setPermission({ chatId: first.chatId, mode: 'none' });
   await complete(cli, {
     ...first,
@@ -527,9 +539,12 @@ test('pinned project tasks survive restart and reject stale edits without leakin
     permission: 'none',
     input: 'without files',
   });
-  assert.doesNotMatch(JSON.stringify(mock.requests.at(-1).body), /unique-pinned-goal|unverified/);
+  assert.doesNotMatch(
+    JSON.stringify(mock.requests.at(-1).body),
+    /unique-managed-goal|unverified|no schema change/,
+  );
   await cli.setPermission({ chatId: first.chatId, mode: 'read-only' });
-  assert.equal((await cli.history(first.chatId)).chat.task.goal, change.task.goal);
+  assert.deepEqual((await cli.history(first.chatId)).turns[0].taskUpdates, [snapshot]);
 });
 
 test('T297 T298 task revisions survive interruptions, temporary work and goal switches', async (t) => {
@@ -555,7 +570,9 @@ test('T297 T298 task revisions survive interruptions, temporary work and goal sw
     change = patch;
     return complete(client, { ...first, id: uuid(), version: version++, input });
   }
-  await send('hello');
+  const hello = await send('hello');
+  assert.equal(hello.taskUpdates, undefined);
+  assert.equal((await web.history(first.chatId)).chat.taskRevision, undefined);
   assert.equal(mock.requests.length, 1);
   await send('build renderer, keep API', {
     action: 'create',
@@ -583,6 +600,50 @@ test('T297 T298 task revisions survive interruptions, temporary work and goal sw
   assert.equal(last.id, 1);
 });
 
+test('C3 task saves roll back, revisions and operation references stay scoped', async () => {
+  const { taskTools } = await import('../packages/core/dist/tasks.js');
+  const chat = { version: 1 };
+  const turn = { input: 'render audio', commands: [{ id: 'build' }] };
+  let fail = true;
+  const { tools } = taskTools(
+    chat,
+    turn,
+    [],
+    () => {},
+    () => {
+      if (fail) throw Error('save failed');
+    },
+    () => assert.fail(),
+  );
+  const create = { action: 'create', revision: 0, goal: 'render' };
+  assert.throws(() => tools.update(create), /save failed/);
+  assert.equal(chat.taskRevision, undefined);
+  assert.equal(turn.taskUpdates, undefined);
+  assert.deepEqual(tools.get({ field: 'list' }), []);
+  fail = false;
+  tools.update(create);
+  assert.throws(() => tools.update(create), /Stale task revision/);
+  const step = { action: 'step', revision: 1, step: 'verify', state: 'unverified' };
+  assert.throws(() => tools.update({ ...step, operation: 'unknown' }), /No matching operation/);
+  tools.update({ ...step, operation: 'build' });
+  tools.update({ action: 'create', revision: 2, goal: 'audio' });
+  assert.deepEqual(
+    tools.get({ field: 'list' }).map((t) => [t.id, t.current]),
+    [
+      [1, false],
+      [3, true],
+    ],
+  );
+  assert.equal(tools.get({ taskId: 1, revision: 1 }).steps.length, 0);
+  assert.equal(tools.get({ taskId: 1 }).steps[0].operation, 'build');
+  assert.throws(() => tools.update({ action: 'restore', revision: 3, taskId: 0 }), /Unknown task/);
+  fail = true;
+  assert.throws(() => tools.update({ action: 'restore', revision: 3, taskId: 1 }), /save failed/);
+  assert.equal(chat.taskRevision, 3);
+  assert.equal(turn.taskUpdates.length, 3);
+  assert.equal(tools.get({}).id, 3);
+});
+
 test('T300 T301 reconcile only verified operations and report stale command evidence', async () => {
   const { taskTools } = await import('../packages/core/dist/tasks.js');
   const old = {
@@ -599,17 +660,20 @@ test('T300 T301 reconcile only verified operations and report stale command evid
   let current = 'v2',
     saves = 0;
   const { tools, reviews } = taskTools(
-    { reviewedThrough: 1 },
+    {},
     turn,
     [old],
     () => {},
     () => saves++,
     () => current,
   );
-  assert.equal(reviews()[0].unknown, 3);
+  assert.deepEqual(reviews(), [{ turn: 1, status: 'interrupted', unknown: 3 }]);
   assert.equal(saves, 0);
   const query = { field: 'operations', turn: 1 };
-  assert.equal(tools.get(query)[1].baselineMatches, false);
+  const historical = tools.get(query)[1];
+  assert.equal(historical.exitCode, 0);
+  assert.equal(historical.scope, 'historical only');
+  assert.equal(historical.baselineMatches, false);
   assert.deepEqual(turn.reconciled, ['test']);
   current = 'v1';
   assert.equal(tools.get(query)[1].baselineMatches, true);

@@ -177,9 +177,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
             ...chat,
             permission: undefined,
             approval: undefined,
-            task: undefined,
             taskRevision: undefined,
-            reviewedThrough: undefined,
             contextStart: chat.version,
           });
           this.db.prepare('DELETE FROM context_checkpoints WHERE chat=?').run(chat.id);

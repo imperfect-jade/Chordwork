@@ -4,7 +4,6 @@ import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -428,12 +427,20 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   let summaries = 0;
   const mock = await modelServer((body) => {
     const last = body.messages.at(-1);
-    if (last.role === 'tool') return { parts: ['file-answer-private'] };
+    if (last.role === 'tool') {
+      if (JSON.stringify(last.content).includes('raw-file-private'))
+        return {
+          tool: 'update_task',
+          args: { action: 'create', revision: 0, goal: 'fixture-goal-private' },
+        };
+      return { parts: ['file-answer-private'] };
+    }
     const input =
       typeof last.content === 'string'
         ? last.content
         : last.content.map((part) => part.text).join('');
-    if (input === 'read the fixture') return { tool: 'read', args: { path: 'fixture.txt' } };
+    if (input === 'read the fixture for fixture-goal-private')
+      return { tool: 'read', args: { path: 'fixture.txt' } };
     if (input.startsWith('budget-exhausted') || input.startsWith('compact-now'))
       return { input: 16000, parts: ['finished-reply'] };
     if (input.includes('<conversation>'))
@@ -441,7 +448,7 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     return { parts: ['reply'] };
   });
   mkdirSync(join(root, 'data'));
-  const dbPath = join(root, 'data', 'legacy.sqlite');
+  const dbPath = join(root, 'data', 'chat.sqlite');
   let { web, cli, close } = await serve(dbPath);
   t.after(async () => {
     mock.close();
@@ -476,22 +483,12 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
     assert.equal(events.at(-1).status, 'completed', events.at(-1).error);
     return events.at(-1);
   }
-  const first = await send('read the fixture');
+  const first = await send('read the fixture for fixture-goal-private');
+  assert.deepEqual(first.taskUpdates[0].goal, { text: 'fixture-goal-private', turn: 1 });
+  assert.equal(first.requests, 3);
+  assert.equal(mock.requests.length, 3);
+  assert.equal(first.compaction, undefined);
   await close();
-  const db = new DatabaseSync(dbPath);
-  db.prepare(
-    "UPDATE chats SET data=json_set(data,'$.task',json(?),'$.taskRevision',1) WHERE id=?",
-  ).run(
-    JSON.stringify({
-      goal: 'pinned-through-compaction',
-      constraints: '',
-      acceptance: '',
-      pending: '',
-      verified: '',
-    }),
-    chatId,
-  );
-  db.close();
   ({ web, cli, close } = await serve(dbPath));
   await setupSmallWindow(cli, mock, (await cli.services())[0]);
   if (!liveShell) assert.equal(first.shellNotice, '测试环境未启用前台命令');
@@ -502,23 +499,29 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   const blocked = await send(`budget-exhausted${filler}`, 'read-only', 0, 1);
   assert.deepEqual(blocked.compaction, { state: 'failed', requests: 0, usage: null });
   assert.equal(blocked.answer, 'finished-reply');
-  assert.equal(mock.requests.length, 5);
+  assert.equal(mock.requests.length, 6);
 
   const compacted = await send(`compact-now${filler}`);
   assert.equal(compacted.compaction.state, 'completed');
   assert.equal(compacted.compaction.requests, 1);
-  assert.equal(mock.requests.length, 7);
+  assert.equal(mock.requests.length, 8);
+  const summaryRequest = JSON.stringify(mock.requests.at(-1).body.messages);
+  assert.match(summaryRequest, /<conversation>/);
+  assert.doesNotMatch(summaryRequest, /Task state and unverified turns/);
   await send('same directory');
-  assert.match(JSON.stringify(mock.requests[7].body.messages), /file-summary-private/);
-  assert.match(JSON.stringify(mock.requests[7].body.messages), /pinned-through-compaction/);
-  assert.doesNotMatch(JSON.stringify(mock.requests[6].body.messages), /pinned-through-compaction/);
-  assert.doesNotMatch(JSON.stringify(mock.requests[7].body.messages), /raw-file-private/);
+  const resumed = mock.requests.at(-1).body.messages;
+  assert.match(JSON.stringify(resumed), /file-summary-private/);
+  const context = resumed.find((m) =>
+    JSON.stringify(m.content).includes('Task state and unverified turns'),
+  );
+  assert.match(JSON.stringify(context.content), /fixture-goal-private/);
+  assert.doesNotMatch(JSON.stringify(resumed), /raw-file-private/);
 
   await cli.setPermission({ chatId, mode: 'none' });
   await send('without file access', 'none');
   assert.doesNotMatch(
     JSON.stringify(mock.requests.at(-1).body),
-    /raw-file-private|file-answer-private|file-summary-private/,
+    /raw-file-private|file-answer-private|file-summary-private|fixture-goal-private|rules-before-change/,
   );
   assert.deepEqual(
     mock.requests.at(-1).body.tools.map((t) => t.function.name),
@@ -545,15 +548,15 @@ test('T26/T64 file compaction obeys the request limit and is isolated by access 
   const preview = await web.previewRebind(replacement);
   assert.equal(preview.sameDirectory, false);
   await web.rebindProject(replacement, preview.confirmation);
-  assert.equal((await web.history(chatId)).chat.task, undefined);
+  assert.equal((await web.history(chatId)).chat.taskRevision, undefined);
   await cli.setPermission({ chatId, mode: 'read-only', bindingVersion: 2 });
   await send('continued after replacement', 'read-only', 2);
   assert.doesNotMatch(
     JSON.stringify(mock.requests.at(-1).body.messages),
-    /file-summary-private|continued after moving/,
+    /file-summary-private|continued after moving|fixture-goal-private/,
   );
   assert.equal((await web.history(chatId)).turns[0].answer, 'file-answer-private');
-  assert.equal(mock.requests.filter(({ body }) => body.messages.at(-1).role === 'tool').length, 1);
+  assert.equal(mock.requests.filter(({ body }) => body.messages.at(-1).role === 'tool').length, 2);
 });
 
 test('cancel from a second client preserves partial text and does not retry', async (t) => {
