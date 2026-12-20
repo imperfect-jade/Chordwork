@@ -66,10 +66,18 @@ export function foregroundTool(
             'Exact quote from this user message, required for preview. For task only quote an explicit request to track important background work. Never infer from command names or logs.',
         }),
       ),
+      inputs: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+          minItems: 1,
+          maxItems: 16,
+          description:
+            'For explicit background tasks only. List relevant project text files to compare at result delivery. inputs_changed or inputs_unverified cannot prove the current version passed. declared_inputs_match covers only listed files, not other dependencies.',
+        }),
+      ),
       background: Type.Optional(
         Type.Boolean({
           description:
-            'Read-only sandbox only. Return a running ID immediately. Otherwise release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
+            'Explicit background execution (including preview and temporary) always mounts project read-only, even in editable sessions. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
         }),
       ),
       timeout: Type.Optional(
@@ -107,9 +115,13 @@ export function foregroundTool(
     parameters:
       sandboxRequired || mode === 'full'
         ? backgroundCommands
-          ? Type.Pick(parameters, ['command', 'timeout', 'background', 'purpose', 'userRequest'], {
-              additionalProperties: false,
-            })
+          ? Type.Pick(
+              parameters,
+              ['command', 'timeout', 'background', 'purpose', 'userRequest', 'inputs'],
+              {
+                additionalProperties: false,
+              },
+            )
           : Type.Pick(parameters, ['command', 'timeout'], { additionalProperties: false })
         : backgroundCommands
           ? parameters

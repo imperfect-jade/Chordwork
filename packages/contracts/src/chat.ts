@@ -167,6 +167,10 @@ export const recentSchema = z.object({
 const commandSchema = z.object({
   at: count.optional(),
   id,
+  inputs: z
+    .array(z.object({ path: z.string(), version: fileVersion }))
+    .max(16)
+    .optional(),
   baseline: z.array(z.object({ path: z.string(), version: fileVersion })).optional(),
   taskRevision: count.optional(),
   command: z.string(),

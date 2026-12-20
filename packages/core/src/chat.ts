@@ -797,15 +797,17 @@ export class Conversations {
             workspace.approvalMode = effective;
             workspace.shell = selected.kind;
             job.backgroundCommands = workspace.backgroundCommands =
-              !!selected.backgroundCommands && turn.permission === 'read-only';
+              !!selected.backgroundCommands && turn.approvalMode !== 'full';
+            const versionOf = (path: string) => files.read(path).version;
             if (job.backgroundCommands)
               workspace.results = this.commandResults(
                 job,
+                versionOf,
                 saved?.turns.slice(chat.contextStart ?? 0).at(-1),
               );
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
-              this.runCommand(job, prepare, recordCommand, request, options);
+              this.runCommand(job, prepare, recordCommand, versionOf, request, options);
           }
         };
       task = { workspace, budget: job.budget };
@@ -1078,6 +1080,7 @@ export class Conversations {
   }
   private commandResults(
     job: Job,
+    versionOf: (path: string) => string,
     previous?: Turn,
   ): NonNullable<import('./workspace.js').TaskWorkspace['results']> {
     const { chat, turn } = job;
@@ -1115,6 +1118,17 @@ export class Conversations {
     };
     type Item = ReturnType<typeof available>[number];
     const verify = (item: Item) => this.controlCommand({ ...item.ref, action: 'read' }).command;
+    const inputStatus = (c: CommandRecord) => {
+      if (c.state === 'running' || c.purpose !== 'task') return;
+      if (!c.inputs?.length) return 'inputs_unverified';
+      try {
+        return c.inputs.every(({ path, version }) => versionOf(path) === version)
+          ? 'declared_inputs_match'
+          : 'inputs_changed';
+      } catch {
+        return 'inputs_unverified';
+      }
+    };
     const describe = ({ c, ref, current }: Item) => {
       const mark = (kind: 'claim' | 'ack') => {
         if (!current) return this.store.recordCommandEvent(ref, { kind });
@@ -1131,6 +1145,7 @@ export class Conversations {
         id: c.id,
         state: c.state,
         exitCode: c.exitCode,
+        inputStatus: inputStatus(c),
         previous: !current,
         outputStart: c.outputStart,
         outputEnd: c.outputStart + c.output.length,
@@ -1522,6 +1537,7 @@ export class Conversations {
       execution: NonNullable<CommandRecord['execution']>,
     ) => PreparedCommand,
     recordCommand: ReturnType<typeof prepareFiles>['recordCommand'],
+    versionOf: (path: string) => string,
     request: CommandRequest,
     options: CommandOptions,
   ) {
@@ -1539,12 +1555,14 @@ export class Conversations {
         /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(justification))
     )
       throw new ChatError(400, '提权请求需要明确的单行理由');
+    const purpose = request.purpose ?? 'task';
+    const direct = !!request.background || purpose !== 'task';
     const execution =
       job.turn.approvalMode === 'full'
         ? 'full'
         : escalate
           ? 'escalated'
-          : job.turn.permission === 'workspace-write'
+          : !direct && job.turn.permission === 'workspace-write'
             ? 'workspace-write'
             : 'read-only';
     if (
@@ -1553,8 +1571,6 @@ export class Conversations {
     )
       throw new ChatError(409, '只读后台命令仍在运行，当前无法并发执行宿主或可写命令');
     const managed = job.backgroundCommands && execution === 'read-only';
-    const purpose = request.purpose ?? 'task';
-    const direct = !!request.background || purpose !== 'task';
     const userRequest = request.userRequest?.trim();
     if (
       (purpose === 'preview' || request.userRequest !== undefined) &&
@@ -1563,6 +1579,11 @@ export class Conversations {
       throw new ChatError(400, '请引用本轮用户要求预览或重点跟踪的原文');
     if ((direct || request.purpose || userRequest) && !managed)
       throw new ChatError(409, '仅支持将受管只读沙箱命令转入后台');
+    if (
+      request.inputs &&
+      (!direct || purpose !== 'task' || !request.inputs.length || request.inputs.length > 16)
+    )
+      throw new ChatError(400, '仅显式后台任务可指定 1 至 16 个输入文件');
     const { value: cap, source } = job.commandLimit;
     const userBound = cap !== null && (request.timeout === undefined || cap <= request.timeout);
     const timeout = userBound ? cap : request.timeout;
@@ -1608,6 +1629,11 @@ export class Conversations {
             : '用户拒绝运行这条命令',
         );
       }
+      if (request.inputs)
+        entry.inputs = [...new Set(request.inputs)].map((path) => ({
+          path,
+          version: versionOf(path),
+        }));
       entry.baseline = (job.turn.changes ?? []).flatMap((c) =>
         c.applied.version && !c.applied.opaque && !c.applied.directory
           ? [{ path: c.path, version: c.applied.version }]

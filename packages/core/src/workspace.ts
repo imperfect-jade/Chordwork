@@ -252,6 +252,7 @@ export type RunningCommand = { state: 'running'; id: string };
 export interface CommandRequest {
   purpose?: CommandRecord['purpose'];
   userRequest?: string | undefined;
+  inputs?: string[] | undefined;
   background?: boolean | undefined;
   command: string;
   sandbox_permissions?: 'use_default' | 'require_escalated' | undefined;

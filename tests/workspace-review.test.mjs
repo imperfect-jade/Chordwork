@@ -670,3 +670,161 @@ test('B5c rejects an invented preview request before launch', { skip: liveShell 
   assert.equal(launches, 0);
   assert.equal(turn.commands?.length ?? 0, 0);
 });
+
+for (const changed of [true, false]) {
+  test(`B6a writable session isolates concurrent caches, checks inputs and protects undo (changed=${changed})`, async (t) => {
+    const path = 'source.txt';
+    const gate = Promise.withResolvers();
+    const cache = "$p = Join-Path $env:TEMP 'same.txt'; ";
+    const barrier =
+      'for($i=0; $i -lt 100 -and !(Test-Path external.txt); $i++){ Start-Sleep -Milliseconds 100 }; ';
+    let id;
+    const { root, web, cli, run, requests, chatId } = await session(
+      t,
+      (body, n) => {
+        if (n === 1)
+          return {
+            calls: [
+              {
+                tool: 'powershell',
+                args: {
+                  purpose: 'preview',
+                  userRequest: 'check fixture',
+                  command:
+                    cache +
+                    'Set-Content $p preview; ' +
+                    barrier +
+                    'Get-Content $p; Get-Content source.txt; Start-Sleep -Seconds 60',
+                },
+              },
+              {
+                tool: 'powershell',
+                args: {
+                  background: true,
+                  inputs: [changed ? path : 'stable.txt'],
+                  command:
+                    cache +
+                    "Set-Content $p report; try { [IO.File]::WriteAllText((Join-Path $PWD 'escape.txt'),'bad'); exit 4 } catch {}; " +
+                    barrier +
+                    "Start-Sleep -Milliseconds 500; Get-Content $p; if ((Get-Content $p) -ne 'report') {exit 3}; exit 0",
+                },
+              },
+            ],
+          };
+        if (n === 2) {
+          id = [
+            ...JSON.stringify(body.messages).matchAll(/Command ([a-f0-9-]+) is running/g),
+          ][1]?.[1];
+          return { tool: 'read', args: { path } };
+        }
+        if (n === 3)
+          return { tool: 'edit', args: { path, edits: [{ oldText: 'old', newText: 'new' }] } };
+        if (n === 4) {
+          writeFileSync(join(root, 'external.txt'), 'editor');
+          gate.resolve();
+          if (id) return { tool: 'wait_commands', args: { ids: [id] } };
+        }
+        return { parts: ['done'] };
+      },
+      async (kind) => ({
+        kind,
+        backgroundCommands: true,
+        prepareCommand: (request, execution) => ({
+          cwd: root,
+          shell: { kind, path: 'powershell.exe' },
+          async run({ onStarted, signal, onData }) {
+            assert.equal(execution, 'read-only');
+            onStarted();
+            if (request.purpose === 'preview') {
+              await new Promise((resolve) =>
+                signal.addEventListener('abort', resolve, { once: true }),
+              );
+              return { state: 'cancelled', exitCode: 1 };
+            }
+            await gate.promise;
+            onData('report');
+            return { state: 'exited', exitCode: 0 };
+          },
+        }),
+      }),
+    );
+    writeFileSync(join(root, path), 'old\nkeep\n');
+    writeFileSync(join(root, 'stable.txt'), 'stable');
+    const turn = await run(0, 'workspace-write', undefined, 40000);
+    assert.ok(id, JSON.stringify(turn.commands));
+    const [preview, task] = turn.commands;
+    assert.equal(preview.state, 'running');
+    assert.equal(preview.retained, true);
+    assert.equal(task.exitCode, 0, JSON.stringify(task));
+    assert.match(task.output, /report/);
+    assert.equal(existsSync(join(root, 'escape.txt')), false);
+    assert.match(
+      JSON.stringify(requests.at(-1).body.messages),
+      changed ? /inputs_changed/ : /declared_inputs_match/,
+    );
+    assert.deepEqual(
+      turn.changes.map((c) => c.path),
+      [path],
+    );
+    const file = join(root, path);
+    assert.equal(readFileSync(file, 'utf8'), 'new\nkeep\n');
+    const undo = () => web.undoFile(turn.id, path, turn.changes[0].applied.version);
+    if (changed) {
+      writeFileSync(file, 'editor');
+      await assert.rejects(undo(), { status: 409 });
+      assert.equal(readFileSync(file, 'utf8'), 'editor');
+    } else {
+      await undo();
+      assert.equal(readFileSync(file, 'utf8'), 'old\nkeep\n');
+    }
+    assert.equal(readFileSync(join(root, 'external.txt'), 'utf8'), 'editor');
+    const ref = { chatId, turnId: turn.id, id: preview.id };
+    const active = (await cli.controlCommand({ ...ref, action: 'read' })).command;
+    assert.equal(active.state, 'running');
+    if (liveShell) assert.match(active.output, /preview[\s\S]*new/);
+    await cli.controlCommand({ ...ref, action: 'stop' });
+  });
+}
+
+test('B6a inaccessible inputs prevent launch, missing evidence cannot certify the current version', {
+  skip: liveShell,
+}, async (t) => {
+  let launched = 0;
+  const { root, run, requests } = await session(
+    t,
+    (body, n) => {
+      if (n === 1)
+        return {
+          tool: 'powershell',
+          args: { command: 'echo blocked', background: true, inputs: ['../outside.txt'] },
+        };
+      if (n === 2)
+        return { tool: 'powershell', args: { command: 'echo allowed', background: true } };
+      if (n === 3) {
+        const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+        if (id) return { tool: 'wait_commands', args: { ids: [id] } };
+      }
+      return { parts: ['done'] };
+    },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => ({
+        cwd: root,
+        shell: { kind, path: 'powershell.exe' },
+        async run({ onStarted }) {
+          launched++;
+          onStarted();
+          return { state: 'exited', exitCode: 0 };
+        },
+      }),
+    }),
+  );
+  const turn = await run(0, 'workspace-write');
+  assert.equal(launched, 1);
+  assert.equal(turn.commands[0].startedAt, undefined);
+  assert.equal(turn.commands[1].exitCode, 0);
+  assert.ok(
+    requests.some(({ body }) => JSON.stringify(body.messages).includes('inputs_unverified')),
+  );
+});
