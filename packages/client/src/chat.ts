@@ -15,7 +15,6 @@ import {
   editorUriSchema,
   effectiveLimits,
   eventSchema,
-  type FileChange,
   type FileRequest,
   fileEntrySchema,
   fileRecoverySchema,
@@ -369,15 +368,6 @@ export class ChatClient {
         )
       ).json(),
     );
-  }
-  async reviewFile(projectId: string, change: FileChange, bindingVersion?: number) {
-    try {
-      return await this.readFile(projectId, change.path, bindingVersion);
-    } catch (error) {
-      if (change.version === null && error instanceof ServiceError && error.status === 404)
-        return null;
-      throw error;
-    }
   }
   async searchFiles(
     projectId: string,

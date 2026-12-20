@@ -186,9 +186,7 @@ function handoff(turn: Turn, waiting = false, reason?: string) {
   const pending = steps
     .filter((s) => s.state !== 'done' && s.state !== 'cancelled')
     .map((s) => s.text);
-  const changed = (turn.changes ?? [])
-    .filter((c) => c.applied && !c.applied.undone)
-    .map((c) => c.path);
+  const changed = (turn.changes ?? []).filter((c) => !c.applied.undone).map((c) => c.path);
   const commands = turn.commands ?? [];
   const completed = commands.filter((c) => c.state === 'completed' && c.exitCode === 0).length;
   const tools = turn.tools?.filter((t) => t.state === 'completed').length ?? 0;
@@ -724,9 +722,7 @@ export class Conversations {
           const { plan, apply } = await prepareGitOperation(edit, signal);
           if (edit.action === 'commit' && plan.entries) {
             const touched = new Set(
-              turn.changes
-                ?.filter((change) => change.applied && !change.applied.undone)
-                .map((change) => change.path),
+              turn.changes?.filter((change) => !change.applied.undone).map((change) => change.path),
             );
             const outside = plan.entries.filter(
               (e) => !touched.has(e.path) || (e.from && !touched.has(e.from)),
@@ -1335,7 +1331,7 @@ export class Conversations {
       }
       entry.taskRevision = job.chat.taskRevision;
       entry.baseline = (job.turn.changes ?? []).flatMap((c) =>
-        c.applied?.version && !c.applied.opaque && !c.applied.directory
+        c.applied.version && !c.applied.opaque && !c.applied.directory
           ? [{ path: c.path, version: c.applied.version }]
           : [],
       );

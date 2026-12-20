@@ -73,7 +73,6 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 | `files undo 对话ID 回合ID 路径 --yes`                | 核对版本后撤销该文件的修改、新建或删除                       |
 | `files undo-turn 对话ID 回合ID`                      | 预览仅撤销所选回合仍生效的文件修改                           |
 | `files restore 对话ID 回合ID`                        | 预览恢复该回合和本会话后续仍生效的文件修改                   |
-| `files apply 对话ID 回合ID 路径 --yes`               | 仅用于旧版尚未采用的建议                                     |
 
 对整轮撤销或历史恢复，先预览，再在同一条命令末尾加 `--confirm 预览确认码` 执行。脚本可重复使用 `--path 路径` 预览和确认指定文件。交互终端可用 `/undo-turn 回合ID` 或 `/restore 回合ID` 处理当前会话。历史消息和差异保留，可用 `/history` 查看恢复结果。
 

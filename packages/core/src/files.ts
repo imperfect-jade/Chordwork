@@ -50,15 +50,15 @@ export function prepareReview(
         );
         // Coverage describes capture for the whole turn, independent of path filters and pagination.
         const missing = source.changes?.some(
-          (c) => c.applied?.capture && c.applied.capture !== 'temporary',
+          (c) => c.applied.capture && c.applied.capture !== 'temporary',
         );
         const tracking = commands?.some((c) => !c.tracking || c.tracking.state === 'unavailable')
           ? 'unavailable'
           : missing || commands?.some((c) => c.tracking?.state === 'partial')
             ? 'partial'
             : 'tracked';
-        const changes = source.changes?.filter((c) => c.applied) ?? [];
-        const directories = changes.filter((c) => c.applied?.directory).length;
+        const changes = source.changes ?? [];
+        const directories = changes.filter((c) => c.applied.directory).length;
         const coverage: TurnTracking = {
           turn,
           tracking,
@@ -68,7 +68,7 @@ export function prepareReview(
         };
         let matched = false;
         for (const { path, version, applied } of changes) {
-          if (!applied || (target !== undefined && path !== target)) continue;
+          if (target !== undefined && path !== target) continue;
           matched = true;
           yield {
             coverage,
@@ -194,9 +194,9 @@ export function prepareFiles(
         applied: {
           turnId,
           version: final,
-          ...((command || prior?.applied?.command) && { command: true }),
-          ...(prior?.applied?.capture && { capture: prior.applied.capture }),
-          ...(prior?.applied?.source && {
+          ...((command || prior?.applied.command) && { command: true }),
+          ...(prior?.applied.capture && { capture: prior.applied.capture }),
+          ...(prior?.applied.source && {
             source: prior.applied.source,
             operation: prior.applied.operation,
           }),
@@ -207,7 +207,7 @@ export function prepareFiles(
 
   function directory({ path, before, after }: DirectoryChange, command: boolean) {
     const prior = changes.get(path);
-    if (prior && (!prior.applied?.directory || prior.applied.version !== before))
+    if (prior && (!prior.applied.directory || prior.applied.version !== before))
       throw new ChatError(409, '本轮目录已变化，请核对历史');
     const version = prior ? prior.version : before;
     if (version === after) changes.delete(path);
@@ -219,7 +219,7 @@ export function prepareFiles(
           turnId,
           version: after,
           directory: true,
-          ...((command || prior?.applied?.command) && { command: true }),
+          ...((command || prior?.applied.command) && { command: true }),
         },
       });
     return { path, before: null, after: '' };
@@ -232,7 +232,7 @@ export function prepareFiles(
       pending.delete(path);
       observed.delete(path);
       const prior = changes.get(path);
-      if (prior && prior.applied?.version !== (before?.version ?? null)) {
+      if (prior && prior.applied.version !== (before?.version ?? null)) {
         partial = true;
         continue;
       }
@@ -297,7 +297,7 @@ export function prepareFiles(
       async replace({ before, after }, signal) {
         signal.throwIfAborted();
         const previous = changes.get(path);
-        if (previous && previous.applied?.version !== (expected ?? null))
+        if (previous && previous.applied.version !== (expected ?? null))
           throw new ChatError(409, '本轮修改后文件又被外部改动，请核对后在下一轮继续');
         if (before !== (file?.text ?? '')) return 'conflict';
         if (file && before === after) return 'applied';
@@ -369,7 +369,7 @@ export function prepareFiles(
     const previous = changes.get(path);
     if (
       previous &&
-      (previous.applied?.directory || previous.applied?.version !== (baseline?.version ?? null))
+      (previous.applied.directory || previous.applied.version !== (baseline?.version ?? null))
     )
       throw new ChatError(409, '本轮修改后文件已变化，请重新核对');
     return previous;
@@ -384,7 +384,7 @@ export function prepareFiles(
   ) {
     const prior = changes.get(path);
     const initial = prior ? prior.version : (baseline?.version ?? null);
-    const backup = prior ? prior.applied?.capture : baseline?.backup;
+    const backup = prior ? prior.applied.capture : baseline?.backup;
     pending.delete(path);
     observed.delete(path);
     if (initial === version) changes.delete(path);
@@ -395,7 +395,7 @@ export function prepareFiles(
         applied: {
           turnId,
           version,
-          ...(prior?.applied?.command && { command: true }),
+          ...(prior?.applied.command && { command: true }),
           ...(backup && backup !== 'text' && { capture: backup }),
           ...(version && after === null && { opaque: true }),
           ...metadata,
@@ -482,7 +482,7 @@ export function prepareFiles(
         let bytes = 0;
         for (const dir of tree.directories) {
           const prior = changes.get(dir.path);
-          if (prior && (!prior.applied?.directory || prior.applied.version !== dir.version))
+          if (prior && (!prior.applied.directory || prior.applied.version !== dir.version))
             throw new ChatError(409, '本轮目录已变化，请核对');
           manifest.push({ directory: true, path: dir.path });
         }
@@ -548,7 +548,7 @@ export function prepareFiles(
       deletion.remove();
       publishFile(path, deletion, null, null);
       return changes.has(path)
-        ? `File deleted. Original turn baseline: ${changes.get(path)?.applied?.capture ?? 'text'}.`
+        ? `File deleted. Original turn baseline: ${changes.get(path)?.applied.capture ?? 'text'}.`
         : 'File deleted. No net change this turn.';
     };
   }

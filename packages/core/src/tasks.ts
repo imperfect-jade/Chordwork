@@ -63,7 +63,6 @@ export function taskTools(
       let matches: boolean | undefined;
       if (
         verify &&
-        c.applied &&
         !c.applied.opaque &&
         !c.applied.directory &&
         !c.applied.movedTo &&
@@ -78,7 +77,7 @@ export function taskTools(
       rows.push({
         id,
         path: c.path,
-        recorded: c.applied?.version,
+        recorded: c.applied.version,
         matches,
         known: matches === true,
       });

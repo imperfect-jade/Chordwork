@@ -261,6 +261,31 @@ test('T170 renamed, deleted, empty and ignored text survive restart and checkpoi
   assert.equal(readFileSync(join(output, '.ignore'), 'utf8'), 'ignored.txt');
 });
 
+test('C2 undo restores a deleted empty file and removes only the created empty file', async (t) => {
+  const { turn, output, restart } = fixture(t);
+  const old = join(output, '旧 file.txt');
+  const added = join(output, '新 file.txt');
+  writeFileSync(old, '');
+  const item = turn();
+  await item.run(() => {
+    rmSync(old);
+    writeFileSync(added, '');
+  });
+  const created = item.turn.changes.find((c) => c.path === 'build/新 file.txt');
+  const removed = item.turn.changes.find((c) => c.path === 'build/旧 file.txt');
+  assert.equal(created.version, null);
+  assert.equal(removed.applied.version, null);
+  assert.match(created.applied.version, /^[a-f0-9]{64}$/);
+  assert.equal(created.applied.version, removed.version);
+  const service = restart();
+  const { confirmation } = service.preview(item.target);
+  assert.ok(confirmation);
+  const result = service.apply(item.target, confirmation);
+  assert.equal(result.state, 'completed', JSON.stringify(result));
+  assert.equal(readFileSync(old).length, 0);
+  assert.equal(existsSync(added), false);
+});
+
 test('T171 command and Pi edits preserve the first baseline, invalidate reads and coalesce net zero', async (t) => {
   const { turn, output, store } = fixture(t);
   const item = turn();

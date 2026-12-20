@@ -8,7 +8,6 @@ import type {
 } from '@chordwork/contracts';
 import { ChatError, requireProjectBinding } from '@chordwork/core';
 
-type AppliedChange = Extract<FileChange, { applied: object }>;
 export const captureStatus = {
   temporary: '原件为临时副本，仅在本次服务运行期间可恢复。',
   expired: '临时副本已失效，无法恢复。',
@@ -168,10 +167,10 @@ export class FileRecoveryService {
           ? '部分输出未纳入撤销范围。'
           : '')
       : undefined;
-    const groups = new Map<string, AppliedChange[]>();
+    const groups = new Map<string, FileChange[]>();
     for (const turn of selected.reverse()) {
       for (const change of turn.changes ?? []) {
-        if (!change.applied || change.applied.undone) continue;
+        if (change.applied.undone) continue;
         const group = groups.get(change.path);
         if (group) group.push(change);
         else groups.set(change.path, [change]);
@@ -262,7 +261,7 @@ export class FileRecoveryService {
     projectId: string,
     chatId: string,
     path: string,
-    edits: AppliedChange[],
+    edits: FileChange[],
     afterTurn: number,
     restoring: ReadonlySet<string>,
     removing: ReadonlySet<string>,

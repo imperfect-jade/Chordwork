@@ -141,7 +141,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const latestRestorable = c.turns.findLastIndex(
     (turn) =>
       (turn.bindingVersion ?? 0) >= (project?.fileHistoryFrom ?? 0) &&
-      turn.changes?.some((change) => change.applied && !change.applied.undone),
+      turn.changes?.some((change) => !change.applied.undone),
   );
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);

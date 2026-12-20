@@ -12,7 +12,6 @@ export const fileUsage = `  files list <项目ID> [目录] | files read <项目I
   files create <项目ID> <路径> --stdin | files save <项目ID> <路径> <版本> --stdin
   files review <对话ID> <回合ID> <路径> | files undo <对话ID> <回合ID> <路径> --yes
   files undo-turn|restore <对话ID> <回合ID> [--path 路径]... [--confirm 预览确认码]
-  旧版建议可用 files apply <对话ID> <回合ID> <路径> --yes
   授权读取后，模型可搜索 .env 等隐藏文件，也能按路径读取忽略项。`;
 
 async function stdin(keepBom: boolean) {
@@ -146,60 +145,27 @@ export async function fileCommand(
   if (
     value &&
     ((action === 'review' && args.length === 4) ||
-      ((action === 'apply' || action === 'undo') && args.length === 5 && flag === '--yes'))
+      (action === 'undo' && args.length === 5 && flag === '--yes'))
   ) {
     const turnId = path;
     const { chat, turns } = await client.history(id);
     const turn = turns.find((t) => t.id === turnId);
     const change = turn?.changes?.find((c) => c.path === value);
-    if (!chat.projectId || !change) throw new Error('此回合没有对应的文件建议');
-    if (change.applied) {
-      if (action === 'undo') {
-        const project = await getProject(client, chat.projectId);
-        await client.undoFile(turnId, value, change.applied.version, project.bindingVersion);
-        return output({ path: value, undone: true }, `已撤销 ${value}`);
-      }
-      if (action !== 'review') throw new Error('本次修改已写入工作区');
-      const diff = await client.diffFile(turnId, value);
-      return output(
-        { change, diff },
-        change.applied.command
-          ? `${changeLabel(change)} · 包含命令执行期间的变化，请核对是否有外部编辑。\n${diff}`
-          : diff,
-      );
+    if (!chat.projectId || !change) throw new Error('此回合没有对应的文件变更');
+    if (action === 'undo') {
+      const project = await getProject(client, chat.projectId);
+      await client.undoFile(turnId, value, change.applied.version, project.bindingVersion);
+      return output({ path: value, undone: true }, `已撤销 ${value}`);
     }
-    if (action === 'undo' || turn?.status !== 'completed')
-      throw new Error('此回合没有可撤销的直接写入');
-    const project = await getProject(client, chat.projectId);
-    if ((turn.bindingVersion ?? 0) < project.fileHistoryFrom) {
-      if (action !== 'review') throw new Error('这份建议属于此前的工作文件夹');
-      return output({ change, historical: true }, `${value} · 历史建议\n${change.text}`);
-    }
-    if (action === 'review') {
-      const current = await client.reviewFile(chat.projectId, change, project.bindingVersion);
-      const status =
-        current === null
-          ? '建议新建'
-          : change.version === null
-            ? '同名文件已存在'
-            : current.version === change.version
-              ? '原版本匹配'
-              : '原版本已变化';
-      return output(
-        { current, change },
-        `${value} · ${status}\n---- 磁盘 ----\n${current?.text ?? '（尚未创建）'}\n---- 建议 ----\n${change.text}`,
-      );
-    }
-    const saved = await client.saveFile(
-      chat.projectId,
-      value,
-      change.text,
-      change.version,
-      project.bindingVersion,
+    const diff = await client.diffFile(turnId, value);
+    return output(
+      { change, diff },
+      change.applied.command
+        ? `${changeLabel(change)} · 包含命令执行期间的变化，请核对是否有外部编辑。\n${diff}`
+        : diff,
     );
-    return output(saved, `已采用 ${saved.path} · ${saved.version}`);
   }
-  throw new Error(fileUsage);
+  throw new Error(`不支持的文件操作或参数，请检查命令。\n${fileUsage}`);
 }
 
 export function fileSummary(turn: Turn) {
@@ -215,10 +181,9 @@ export function fileSummary(turn: Turn) {
         .filter(Boolean)
         .join('  '),
     ) ?? []),
-    ...(turn.changes?.map((c) =>
-      c.applied
-        ? `${changeLabel(c)}${c.applied.command ? ' · 含命令期间变更' : ''}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`
-        : `${c.version === null ? '新建' : '修改'}建议  ${c.path} · 回合 ${turn.id} · 使用 files review 核对`,
+    ...(turn.changes?.map(
+      (c) =>
+        `${changeLabel(c)}${c.applied.command ? ' · 含命令期间变更' : ''}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`,
     ) ?? []),
     ...(turn.recoveries?.map((recovery) =>
       [

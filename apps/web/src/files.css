@@ -1,100 +1,20 @@
-.fileCompare > div {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.comparePath small,
 .fileTrace {
   color: var(--muted);
   font-size: 12px;
 }
-.fileTop,
 .fileBottom {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-}
-.fileTop {
-  padding: 13px 20px;
-  gap: 10px;
-}
-.fileTop > svg {
-  color: var(--accent);
-  width: 20px;
-  height: 20px;
-}
-.fileTop h2 {
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.fileTop :where(h2) span {
-  color: var(--muted);
-  font-weight: 400;
-  font-size: 14px;
-}
-.fileReview textarea {
-  resize: none;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  tab-size: 4;
-  font:
-    14px / 22px "Cascadia Mono",
-    Consolas,
-    monospace;
-  padding: 16px 19px;
-  outline-offset: -2px;
-}
-.fileReview textarea:focus-visible {
-  outline: 2px solid #d6d1f4;
-}
-.fileBottom {
   padding: 13px 16px;
   flex-wrap: wrap;
   border-top: 1px solid var(--line);
-  border-bottom: 0;
 }
 .fileBottom > :first-child {
   margin-right: auto;
 }
 .fileBottom span {
   font-size: 13px;
-}
-.fileReview .error {
-  padding: 0 16px;
-}
-.comparePath {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 11px 18px;
-}
-.fileCompare {
-  display: grid;
-  flex: 1;
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-}
-.fileCompare.newFile {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-.fileCompare h3 {
-  font-size: 13px;
-  padding: 9px 18px;
-  font-weight: 500;
-  background: #f5f5f9;
-}
-.fileCompare > div + div h3 {
-  color: var(--accent);
-  background: var(--pale);
 }
 .commandScope span {
   overflow-wrap: anywhere;
@@ -266,9 +186,6 @@
   padding: 2px 12px;
 }
 @media (max-width: 760px) {
-  .fileTop {
-    padding: 8px 12px;
-  }
   .fileBottom {
     padding: 7px 10px;
   }
@@ -277,11 +194,6 @@
   }
   .fileBottom button {
     flex: 1;
-  }
-}
-@media (max-height: 540px) {
-  .fileCompare {
-    min-height: 420px;
   }
 }
 .filePatch {

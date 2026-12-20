@@ -402,7 +402,7 @@ export class ChatApi {
         const turn = this.store.findTurn(ref.turnId);
         const change = turn?.changes?.find((c) => c.path === ref.path);
         const edit = this.store.edit(ref.turnId, ref.path);
-        if (!turn || !change?.applied || !edit) throw new ChatError(404, '没有找到这次文件修改');
+        if (!turn || !change || !edit) throw new ChatError(404, '没有找到这次文件修改');
         if (path === '/v1/files/diff' && change.applied.directory)
           return reply(
             res,

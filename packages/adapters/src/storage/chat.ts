@@ -89,7 +89,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
       for (const row of interrupted) {
         const turn: Turn = JSON.parse(String(row.data));
         for (const change of turn.changes ?? []) {
-          if (change.applied?.capture === 'temporary') change.applied.capture = 'expired';
+          if (change.applied.capture === 'temporary') change.applied.capture = 'expired';
         }
         for (const recovery of turn.recoveries ?? []) {
           if (recovery.state === 'running') {
@@ -300,7 +300,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
         if (!turn) throw new Error('Missing file recovery turn');
         if (restored?.turns.includes(id)) {
           const change = turn.changes?.find((entry) => entry.path === restored.path);
-          if (!change?.applied) throw new Error('Missing file recovery edit');
+          if (!change) throw new Error('Missing file recovery edit');
           change.applied.undone = true;
           change.applied.recovery = {
             mode: recovery?.mode ?? 'file',
@@ -322,7 +322,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
     const pending = edits && new Map(edits.map((edit) => [edit.path, edit]));
     let updated = false;
     for (const { path, applied } of turn.changes ?? []) {
-      if (!applied || applied.directory || applied.capture || applied.opaque) continue;
+      if (applied.directory || applied.capture || applied.opaque) continue;
       const edit = pending?.get(path);
       if (pending ? !edit : applied.lines !== undefined) continue;
       const saved = this.edit(turn.id, path);

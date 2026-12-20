@@ -19,6 +19,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ProjectFiles, recordedPatch, windowsForegroundAvailable } from '@chordwork/adapters';
 import { ChatClient, fileApprovalDetail } from '@chordwork/client';
+import { fileChangeSchema } from '@chordwork/contracts';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
 import { inspectSandbox } from '../packages/adapters/dist/sandbox/verify.js';
@@ -1808,6 +1809,17 @@ test('Pi writes only observed versions, coalesces edits and supports versioned u
   assert.equal((await web.readFile(id, path)).text, '80');
   assert.doesNotMatch(JSON.stringify(mock.requests[6].body), /volume\.ts/);
 });
+test('C2 only applied changes distinguish an empty file from an absent path', () => {
+  const path = '文稿/empty file.md';
+  const version = 'a'.repeat(64);
+  const turnId = crypto.randomUUID();
+  const create = { path, version: null, applied: { turnId, version } };
+  const remove = { path, version, applied: { turnId, version: null } };
+  assert.equal(fileChangeSchema.safeParse({ path, version, text: '' }).success, false);
+  assert.equal(fileChangeSchema.safeParse({ ...create, text: '' }).success, false);
+  for (const record of [create, remove]) assert.deepEqual(fileChangeSchema.parse(record), record);
+});
+
 test('CLI creates, reads, reviews and undoes Pi changes', async (t) => {
   const { web, command, id } = await setup(t);
   const path = '文稿/说明.md';
@@ -1852,6 +1864,7 @@ test('CLI creates, reads, reviews and undoes Pi changes', async (t) => {
   const ref = [turn.chatId, turn.id, path];
   const { change, diff } = await command(['files', 'review', ...ref]);
   assert.ok(change.applied);
+  await assert.rejects(command(['files', 'apply', ...ref, '--yes']), /不支持的文件操作/);
   assert.match(diff, /-草稿/);
   assert.equal((await web.readFile(id, path)).text, '定稿');
   await assert.rejects(command(['files', 'undo', ...ref]), /--yes/);

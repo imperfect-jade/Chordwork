@@ -142,7 +142,6 @@ export function recentWork(
     }
     for (const f of t.changes ?? []) {
       const a = f.applied;
-      if (!a) continue;
       change = `${f.path} @ ${a.version?.slice(0, 12) ?? '已删除'}${a.undone ? '（已撤销）' : ''}`;
       if (patch)
         facts.push(
@@ -159,7 +158,7 @@ export function recentWork(
         );
     }
     const revisions = t.taskUpdates?.filter((u) => u.id === current?.id) ?? [];
-    hasEvidence ||= !!(rows.length || t.changes?.some((c) => c.applied) || revisions.length);
+    hasEvidence ||= !!(rows.length || t.changes?.length || revisions.length);
     if (patch && (facts.length || revisions.length)) {
       records.push(`回合 ${t.id} · ${stamp(t.created)}\n用户指示 · ${t.input}`);
       for (const u of revisions) {

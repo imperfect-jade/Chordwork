@@ -230,7 +230,6 @@ export function recoveryLabel(entry: RecoveryPreview['entries'][number]) {
 }
 
 export function changeLabel(change: FileChange) {
-  if (!change.applied) return '建议';
   if (change.applied.undone) return '已撤销';
   if (change.applied.movedTo) return '移出';
   if (change.applied.source) return change.applied.operation === 'move' ? '移入' : '复制';
@@ -260,7 +259,7 @@ export function summarizeChanges(turn: Turn) {
   let removed = 0;
   let unknown = 0;
   for (const { applied } of turn.changes ?? []) {
-    if (!applied || applied.undone) continue;
+    if (applied.undone) continue;
     if (applied.directory) directories++;
     else {
       files++;

@@ -65,18 +65,15 @@ function ChangedBranch({ branch, active, reveal }: Selection & { branch: Branch 
         >
           <PathIcon
             path={change.path}
-            directory={'applied' in change ? change.applied?.directory : undefined}
+            directory={'applied' in change ? change.applied.directory : undefined}
           />
           <span className="treeName">{change.path.split('/').at(-1)}</span>
           <FileCounts change={change} />
-          {'applied' in change &&
-            change.applied &&
-            !change.applied.directory &&
-            !change.applied.undone && (
-              <span className="treeStatus" data-kind={entryLabel(change)}>
-                {entryLabel(change)}
-              </span>
-            )}
+          {'applied' in change && !change.applied.directory && !change.applied.undone && (
+            <span className="treeStatus" data-kind={entryLabel(change)}>
+              {entryLabel(change)}
+            </span>
+          )}
         </button>
       ))}
     </>

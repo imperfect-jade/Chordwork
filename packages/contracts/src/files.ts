@@ -5,39 +5,35 @@ const path = z.string().min(1).max(4096);
 const projectId = z.uuid();
 const projectBinding = { projectId, bindingVersion: bindingVersionSchema.optional() };
 export const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
-// Legacy proposals contain text. Direct edits reference their durable before/after images.
-const changeBase = z.object({ path, version: fileVersion.nullable() });
-export const fileChangeSchema = z.union([
-  changeBase.extend({
-    applied: z.object({
-      turnId: z.uuid(),
-      // Null represents a deleted file, distinct from the hash of empty text.
-      version: fileVersion.nullable(),
-      lines: z
-        .object({ added: z.int().nonnegative(), removed: z.int().nonnegative() })
-        .nullable()
-        .optional(),
-      command: z.boolean().optional(),
-      directory: z.boolean().optional(),
-      source: path.optional(),
-      operation: z.enum(['move', 'copy']).optional(),
-      movedTo: path.optional(),
-      movedVersion: fileVersion.optional(),
-      opaque: z.boolean().optional(),
-      capture: z.enum(['temporary', 'expired', 'oversized', 'sensitive']).optional(),
-      undone: z.boolean().optional(),
-      recovery: z
-        .object({
-          mode: z.enum(['file', 'turn', 'checkpoint']),
-          action: z.enum(['restore', 'delete', 'unchanged']),
-          afterTurn: z.int().nonnegative(),
-        })
-        .optional(),
-    }),
-    text: z.never().optional(),
+export const fileChangeSchema = z.strictObject({
+  path,
+  version: fileVersion.nullable(),
+  applied: z.object({
+    turnId: z.uuid(),
+    // Null represents a deleted file, distinct from the hash of empty text.
+    version: fileVersion.nullable(),
+    lines: z
+      .object({ added: z.int().nonnegative(), removed: z.int().nonnegative() })
+      .nullable()
+      .optional(),
+    command: z.boolean().optional(),
+    directory: z.boolean().optional(),
+    source: path.optional(),
+    operation: z.enum(['move', 'copy']).optional(),
+    movedTo: path.optional(),
+    movedVersion: fileVersion.optional(),
+    opaque: z.boolean().optional(),
+    capture: z.enum(['temporary', 'expired', 'oversized', 'sensitive']).optional(),
+    undone: z.boolean().optional(),
+    recovery: z
+      .object({
+        mode: z.enum(['file', 'turn', 'checkpoint']),
+        action: z.enum(['restore', 'delete', 'unchanged']),
+        afterTurn: z.int().nonnegative(),
+      })
+      .optional(),
   }),
-  changeBase.extend({ text: z.string(), applied: z.never().optional() }),
-]);
+});
 export const editRefSchema = z.strictObject({
   turnId: z.uuid(),
   path,

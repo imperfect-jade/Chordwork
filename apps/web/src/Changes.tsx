@@ -55,7 +55,7 @@ export function FileCounts({ change }: { change: ReviewEntry }) {
       </span>
     );
   const { applied } = change;
-  if (!applied || applied.undone || applied.directory)
+  if (applied.undone || applied.directory)
     return <span className="changeState">{changeLabel(change)}</span>;
   if (!applied.lines) return <span className="changeState">{changeLabel(change)} · 无行数</span>;
   return <LineCounts {...applied.lines} />;
@@ -112,7 +112,7 @@ export function ChangeCard({
   const stats = summarizeChanges(turn);
   const active = quantity(stats);
   const remaining = changes.slice(3);
-  const unit = remaining.some((c) => c.applied?.directory) ? '项' : '个文件';
+  const unit = remaining.some((c) => c.applied.directory) ? '项' : '个文件';
   return (
     <section className="changeCard" aria-label="本轮变更">
       <div className="changeHead">
@@ -120,13 +120,7 @@ export function ChangeCard({
           <Diff />
         </span>
         <div className="changeTitle">
-          <strong>
-            {active
-              ? `已编辑 ${active}`
-              : changes.some((c) => !c.applied)
-                ? '文件建议'
-                : '已全部撤销'}
-          </strong>
+          <strong>{active ? `已编辑 ${active}` : '已全部撤销'}</strong>
           <Totals stats={stats} />
         </div>
         {active && undo && (

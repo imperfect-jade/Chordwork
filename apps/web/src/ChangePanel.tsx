@@ -8,7 +8,7 @@ import {
 import { ChevronDown, ChevronRight, ChevronsDownUp, FolderTree, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { FileCounts, PathLabel, quantity, type Review, Totals } from './Changes.js';
-import { Diff, LegacyFileReview } from './FileReview.js';
+import { Diff } from './FileReview.js';
 import { GitReview, type GitView, gitViews } from './GitReview.js';
 import { OpenInCode, PathIcon, ReviewTree } from './ReviewTree.js';
 
@@ -71,16 +71,15 @@ export default function ChangePanel({
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const list = useRef<HTMLDivElement>(null);
 
-  const legacy = focused && !focused.applied;
   useEffect(() => {
     const root = panel.current;
-    if (!root || legacy) return;
+    if (!root) return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setNarrow(entry.contentRect.width < 570);
     });
     observer.observe(root);
     return () => observer.disconnect();
-  }, [legacy]);
+  }, []);
   // A timeline or tree selection must reveal the exact turn even for repeated paths.
   useEffect(() => {
     if (!turn?.id) return;
@@ -98,26 +97,12 @@ export default function ChangePanel({
     return () => cancelAnimationFrame(frame);
   }, [selected]);
 
-  if (turn && focused && !focused.applied)
-    return (
-      <LegacyFileReview
-        key={turn.id + focused.path}
-        change={focused}
-        client={client}
-        projectId={project.id}
-        bindingVersion={project.bindingVersion}
-        historical={historical}
-        back={() => review(turn.id)}
-        close={close}
-      />
-    );
-
   const latest = turns.at(-1);
   const version = [
     latest?.id,
     latest?.status,
     latest?.changes?.length,
-    latest?.changes?.filter((c) => c.applied?.undone).length,
+    latest?.changes?.filter((c) => c.applied.undone).length,
   ].join(':');
   return (
     <aside ref={panel} className="details changePanel" aria-label="文件变更">
@@ -240,20 +225,19 @@ export default function ChangePanel({
                           });
                         }}
                       >
-                        <PathIcon path={path} directory={applied?.directory} />
+                        <PathIcon path={path} directory={applied.directory} />
                         <PathLabel path={path} />
                         {open ? <ChevronDown /> : <ChevronRight />}
                         <FileCounts change={change} />
                       </button>
                       {!historical &&
                         project.status === 'ready' &&
-                        applied &&
                         !applied.directory &&
                         (applied.undone ? change.version : applied.version) !== null && (
                           <OpenInCode path={path} openFile={openFile} />
                         )}
                     </div>
-                    {open && applied && (
+                    {open && (
                       <Diff
                         key={applied.version}
                         client={client}
