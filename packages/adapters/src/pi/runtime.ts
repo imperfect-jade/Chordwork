@@ -27,7 +27,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { containsSecret } from '../sensitive.js';
 import { connect, type PiConnection, validate } from './connection.js';
-import { foregroundTool } from './foreground-tool.js';
+import { foregroundTool, resultTools } from './foreground-tool.js';
 import { knowledgeDefinitions } from './knowledge.js';
 import { piRates } from './limits.js';
 import { questionTool } from './questions.js';
@@ -125,6 +125,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
         options.workspace.backgroundCommands,
       ),
     );
+  if (options.workspace?.results)
+    customTools.push(...resultTools(options.workspace.results, active));
   const sessionManager = SessionManager.inMemory(cwd);
   const userSequences = new Map<string, number>();
   let firstUserId: string | undefined;
@@ -243,6 +245,7 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       memory: options.memory,
       scope: options.workspace?.scopedRules,
       feedback: options.feedback,
+      results: options.workspace?.results,
       remaining: () => budget.remaining,
       missing: () => {
         if (current) current.failure = 'dependency';
@@ -346,6 +349,8 @@ async function open(config: PiConnection, options: SessionOptions): Promise<Agen
       const message = event.message;
       // Pi may run several calls from one response sequentially. A read in
       // that batch has not informed the arguments of any sibling call.
+      if (!current.compacting && message.stopReason !== 'error' && message.stopReason !== 'aborted')
+        options.workspace?.results?.received();
       options.workspace?.acceptReads?.();
       recordUsage(current, message.usage, 'chat');
       current.answer = message.content

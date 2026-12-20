@@ -289,6 +289,14 @@ test('B4 T375 T399 Edge hands an MXC process to the CLI and reconnects', {
   const snapshot = await processAction('read');
   assert.equal(snapshot.command.backgroundAt, command.backgroundAt);
   assert.deepEqual(snapshot.actions, ['stop']);
+  await assert.rejects(cli.controlCommand({ chatId, turnId, id: command.id, action: 'detach' }), {
+    status: 409,
+  });
+  const detach = page.getByRole('button', { name: /仅后台运行/ });
+  assert.equal(await detach.count(), 0);
+  await detach.click();
+  await page.getByText(/已暂停本轮，仅保留/).waitFor();
+  assert.equal((await cli.history(chatId)).chat.running, false);
   await processAction('stop');
   await page
     .locator('.commandHistory .commandTitle')

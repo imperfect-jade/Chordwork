@@ -51,7 +51,7 @@ const usage = `Chordwork
   recent <对话 ID> [details] | intervene <对话 ID> <回合 ID>
   guide <对话 ID> <回合 ID> "指导内容"
   loop <对话 ID> <回合 ID> <提示 ID> normal|intervene
-  process <对话 ID> <回合 ID> <命令 ID> read|background|stop [输出偏移]
+  process <对话 ID> <回合 ID> <命令 ID> read|background|detach|stop [输出偏移]
   takeover <对话 ID> <回合 ID> <命令 ID>
   command <对话 ID> <回合 ID> <命令 ID> allow|deny
   web-decision <对话 ID> <回合 ID> <审批 ID> allow|deny
@@ -410,7 +410,8 @@ async function main() {
   }
   if (command === 'process' && id && input && rest[0]) {
     const action = rest[1];
-    if (action !== 'read' && action !== 'background' && action !== 'stop') throw new Error(usage);
+    if (action !== 'read' && action !== 'background' && action !== 'detach' && action !== 'stop')
+      throw new Error(usage);
     const offset = Number(rest[2] ?? 0);
     const result = await client.controlCommand({
       chatId: id,

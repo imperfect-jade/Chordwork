@@ -235,6 +235,12 @@ export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarge
   check?(signal: AbortSignal): Promise<string>;
   backgroundCommands?: boolean;
   commandTools?: string[];
+  results?: {
+    notice(): string | undefined;
+    received(): void;
+    wait(ids: string[], mode: 'any' | 'all', signal: AbortSignal): Promise<string>;
+    log(id: string, offset: number, length: number): string;
+  };
   command?(
     request: CommandRequest,
     options: CommandOptions,

@@ -179,6 +179,40 @@ export function useChat(client: ChatClient, onExpired: () => void) {
             }
             continue;
           }
+          if (event.type === 'command-updated') {
+            if (event.chatId === id) {
+              try {
+                const { command } = await client.controlCommand({
+                  chatId: event.chatId,
+                  turnId: event.turnId,
+                  id: event.id,
+                  action: 'read',
+                });
+                if (!signal.aborted)
+                  setHistory((old) =>
+                    old?.chat.id === id
+                      ? {
+                          ...old,
+                          turns: old.turns.map((turn) =>
+                            turn.id === event.turnId
+                              ? {
+                                  ...turn,
+                                  commands: turn.commands?.map((c) =>
+                                    c.id === event.id ? command : c,
+                                  ),
+                                }
+                              : turn,
+                          ),
+                        }
+                      : old,
+                  );
+              } catch (error) {
+                if (!(error instanceof ServiceError) || ![403, 404, 409].includes(error.status))
+                  throw error;
+              }
+            }
+            continue;
+          }
           if (event.type !== 'turn') {
             const [list, folders] = await Promise.all([
               client.index(),

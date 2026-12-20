@@ -21,7 +21,7 @@ import {
   matchesModelBinding,
   resolveLimit,
 } from '@chordwork/contracts';
-import type { CommandEvent, CommandRef } from './command-events.js';
+import { applyCommandEvent, type CommandEvent, type CommandRef } from './command-events.js';
 import { commandApproval } from './command-policy.js';
 import { CommandProcesses } from './command-processes.js';
 import { ChatError, ProjectRulesError } from './error.js';
@@ -136,7 +136,8 @@ interface Job {
   deadline?: ReturnType<typeof setTimeout>;
   monitor: LoopMonitor;
   notice?: string;
-  stopped?: 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
+  waiting?: AbortController;
+  stopped?: 'detached' | 'loop' | 'cancelled' | 'timeout' | 'duration' | 'reply-timeout';
   done?: Promise<void>;
   commandActive?: boolean;
   backgroundCommands?: boolean;
@@ -301,9 +302,10 @@ function parseFrameReport(text: string): readonly number[] {
 
 export class Conversations {
   private jobs = new Map<string, Job>();
-  private readonly processes = new CommandProcesses((ref, event) =>
-    this.store.recordCommandEvent(ref, event),
-  );
+  private readonly processes = new CommandProcesses((ref, event) => {
+    if (this.store.recordCommandEvent(ref, event))
+      this.emit({ type: 'command-updated', chatId: ref.chatId, turnId: ref.turnId, id: ref.id });
+  });
   private closing = false;
 
   constructor(
@@ -796,6 +798,11 @@ export class Conversations {
             workspace.shell = selected.kind;
             job.backgroundCommands = workspace.backgroundCommands =
               !!selected.backgroundCommands && turn.permission === 'read-only';
+            if (job.backgroundCommands)
+              workspace.results = this.commandResults(
+                job,
+                saved?.turns.slice(chat.contextStart ?? 0).at(-1),
+              );
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
               this.runCommand(job, prepare, recordCommand, request, options);
@@ -873,7 +880,7 @@ export class Conversations {
   }
 
   private watch(job: Job) {
-    if (job.stopped || job.approval || job.question) return;
+    if (job.stopped || job.approval || job.question || job.waiting) return;
     clearTimeout(job.idle);
     if (job.commandActive && job.turn.commands?.at(-1)?.state === 'running') return;
     job.idle = setTimeout(() => this.stop(job, 'timeout'), 120_000);
@@ -1069,7 +1076,149 @@ export class Conversations {
       throw new ChatError(409, '代审已结束或失效');
     job.reviewStop.abort('已由本人接管本次审批');
   }
-  controlCommand(input: CommandControl) {
+  private commandResults(
+    job: Job,
+    previous?: Turn,
+  ): NonNullable<import('./workspace.js').TaskWorkspace['results']> {
+    const { chat, turn } = job;
+    const receipts = new Map<string, () => void>();
+    const available = () => {
+      if (
+        job.stopped ||
+        job.question ||
+        job.approval ||
+        job.reviewStop ||
+        this.jobs.get(chat.id) !== job ||
+        !this.canRun(job)
+      )
+        return [];
+      const prior =
+        previous?.status === 'paused' && previous.commands?.some((c) => c.retained)
+          ? this.store.findTurn(previous.id)
+          : undefined;
+      return [turn, prior].flatMap((owner) =>
+        (owner?.commands ?? []).flatMap((c) => {
+          if (
+            !owner ||
+            !c.managed ||
+            c.backgroundAt === undefined ||
+            c.stopReason ||
+            c.state === 'interrupted' ||
+            (owner !== turn && (!c.retained || c.taskRevision !== chat.taskRevision))
+          )
+            return [];
+          const ref = { chatId: chat.id, turnId: owner.id, id: c.id };
+          return [{ c, ref, current: owner === turn }];
+        }),
+      );
+    };
+    type Item = ReturnType<typeof available>[number];
+    const verify = (item: Item) => this.controlCommand({ ...item.ref, action: 'read' }).command;
+    const describe = ({ c, ref, current }: Item) => {
+      const mark = (kind: 'claim' | 'ack') => {
+        if (!current) return this.store.recordCommandEvent(ref, { kind });
+        if (!applyCommandEvent(c, { kind })) return false;
+        this.publish(job);
+        return true;
+      };
+      if (c.delivery === 'pending') {
+        if (!mark('claim')) return;
+        receipts.set(c.id, () => mark('ack'));
+      }
+      const error = c.state === 'failed' ? c.output.search(/error|failed|fatal|错误|失败/iu) : -1;
+      return {
+        id: c.id,
+        state: c.state,
+        exitCode: c.exitCode,
+        previous: !current,
+        outputStart: c.outputStart,
+        outputEnd: c.outputStart + c.output.length,
+        errorOffset: error >= 0 ? c.outputStart + error : undefined,
+      };
+    };
+    let announced = false;
+    return {
+      notice: () => {
+        const pending = available().filter(
+          ({ c, current }) =>
+            c.delivery === 'pending' || (!announced && !current && c.state === 'running'),
+        );
+        announced = true;
+        if (!pending.length) return;
+        for (const item of pending) verify(item);
+        return JSON.stringify(pending.map(describe));
+      },
+      received: () => {
+        for (const ack of receipts.values()) ack();
+        receipts.clear();
+      },
+      wait: async (ids, mode, signal) => {
+        signal.throwIfAborted();
+        const lookup = () => {
+          const items = available();
+          return [...new Set(ids)].map((id) => {
+            const item = items.find((x) => x.c.id === id);
+            if (!item) throw new ChatError(409, '找不到可等待的后台命令');
+            verify(item);
+            return item;
+          });
+        };
+        const items = lookup();
+        if (
+          mode === 'any' &&
+          items.some((item) => item.c.delivery === 'delivered') &&
+          items.some((item) => item.c.state === 'running')
+        )
+          throw new ChatError(409, '请仅等待尚未收到结果的命令');
+        if (job.waiting) throw new ChatError(409, '已有等待中的命令');
+        const controller = new AbortController();
+        job.waiting = controller;
+        clearTimeout(job.idle);
+        try {
+          const waiting = items.map(({ ref }) =>
+            this.processes.waitForBackground(
+              chat.id,
+              ref.turnId,
+              AbortSignal.any([controller.signal, signal]),
+              [ref.id],
+            ),
+          );
+          await (mode === 'any' ? Promise.race(waiting) : Promise.all(waiting));
+          signal.throwIfAborted();
+          controller.signal.throwIfAborted();
+          return JSON.stringify(
+            lookup()
+              .filter(({ c }) => c.state !== 'running')
+              .map((item) =>
+                item.c.delivery === 'pending'
+                  ? describe(item)
+                  : { id: item.c.id, alreadyReported: true },
+              ),
+          );
+        } finally {
+          controller.abort();
+          delete job.waiting;
+          this.watch(job);
+        }
+      },
+      log: (id, offset, length) => {
+        const item = available().find((x) => x.c.id === id);
+        if (!item) throw new ChatError(409, '后台记录不可用');
+        const c = verify(item);
+        const start = Math.min(c.outputStart + c.output.length, Math.max(offset, c.outputStart));
+        return JSON.stringify({
+          start,
+          gap: offset < c.outputStart,
+          end: c.outputStart + c.output.length,
+          output: c.output.slice(start - c.outputStart, start - c.outputStart + length),
+        });
+      },
+    };
+  }
+  controlCommand(input: CommandControl): {
+    command: CommandRecord;
+    actions: ('stop' | 'background' | 'detach')[];
+  } {
     const { chatId, turnId, id, action, offset = 0 } = input;
     const job = this.jobs.get(chatId);
     const active = job?.turn.id === turnId ? job : undefined;
@@ -1093,29 +1242,48 @@ export class Conversations {
       throw new ChatError(403, '项目授权或绑定已失效');
     if (!this.access) throw new ChatError(403, '项目访问已停用');
     this.access(project).files.checkAvailable();
-    if (action !== 'read' && command.state === 'running') {
-      if (!active || active.stopped) throw new ChatError(409, '命令已不受当前回合管理');
-      if (action === 'background') {
-        if (!this.processes.background(input)) throw new ChatError(409, '当前命令无法转入后台');
-      } else {
-        const stopping = this.processes.stop(input);
-        if (!stopping) throw new ChatError(409, '命令已不受当前回合管理');
-        void stopping.catch(() => {
-          /* execution records the failure */
-        });
+    const actions: ('stop' | 'background' | 'detach')[] = [];
+    const running = turn.commands?.filter((c) => c.state === 'running') ?? [];
+    if (command.state === 'running' && command.stopRequestedAt === undefined) {
+      if (active && !active.stopped) {
+        actions.push('stop');
+        if (command.startedAt !== undefined && command.backgroundAt === undefined)
+          actions.push('background');
+        if (
+          !active.question &&
+          !active.approval &&
+          !active.reviewStop &&
+          running.every(
+            (c) =>
+              c.managed &&
+              c.startedAt !== undefined &&
+              Date.now() - c.startedAt >= 10000 &&
+              c.backgroundAt !== undefined &&
+              c.stopRequestedAt === undefined,
+          )
+        )
+          actions.push('detach');
+      } else if (command.retained) actions.push('stop');
+      const repeated =
+        (action === 'background' && command.backgroundAt !== undefined) ||
+        (action === 'detach' && command.retained);
+      if (action !== 'read' && !repeated) {
+        if (!actions.includes(action)) throw new ChatError(409, '命令操作已失效');
+        if (action === 'detach' && active) {
+          for (const c of running)
+            if (!this.processes.retain({ chatId, turnId, id: c.id }, true))
+              throw new ChatError(409, '进程无法保留');
+          this.stop(active, 'detached');
+        } else if (action === 'background') {
+          if (!this.processes.background(input)) throw new ChatError(409, '当前命令无法转入后台');
+        } else {
+          const done = this.processes.stop(input);
+          if (!done) throw new ChatError(409, '进程管理权已失效');
+          void done.catch(() => undefined);
+        }
+        if (active) this.publish(active);
+        return this.controlCommand({ ...input, action: 'read' });
       }
-      this.publish(active);
-    }
-    const actions: ('stop' | 'background')[] = [];
-    if (
-      active &&
-      !active.stopped &&
-      command.state === 'running' &&
-      command.stopRequestedAt === undefined
-    ) {
-      actions.push('stop');
-      if (command.startedAt !== undefined && command.backgroundAt === undefined)
-        actions.push('background');
     }
     const skip = Math.min(command.output.length, Math.max(0, offset - command.outputStart));
     return {
@@ -1605,7 +1773,9 @@ export class Conversations {
         turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
       ) {
         clearTimeout(job.idle);
-        await this.processes.waitForBackground(chat.id, turn.id);
+        job.waiting = new AbortController();
+        await this.processes.waitForBackground(chat.id, turn.id, job.waiting.signal);
+        delete job.waiting;
       }
       turn.status = result.status;
       if (result.status === 'completed' && !turn.questions?.length) turn.answer = result.text;
@@ -1631,7 +1801,11 @@ export class Conversations {
       clearTimeout(job.idle);
       clearTimeout(job.flush);
       if (turn.loop?.state === 'suspect' || turn.loop?.state === 'warn') turn.loop.state = 'closed';
-      if (job.stopped === 'loop') {
+      if (job.stopped === 'detached') {
+        turn.status = 'paused';
+        turn.error = null;
+        turn.handoff = '已暂停本轮，仅保留后台命令。结果保存在命令记录中，下一次输入时可继续。';
+      } else if (job.stopped === 'loop') {
         turn.status = 'paused';
         turn.error = null;
         turn.handoff = handoff(turn, false, turn.loop?.reason);
@@ -1692,6 +1866,7 @@ export class Conversations {
   private stop(job: Job, reason: NonNullable<Job['stopped']>) {
     if (job.stopped) return;
     job.stopped = reason;
+    job.waiting?.abort();
     this.processes.cancelTurn(job.chat.id, job.turn.id);
     job.probe?.abort();
     job.reviewStop?.abort();

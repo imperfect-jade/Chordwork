@@ -397,3 +397,147 @@ test('B4 T376 real MXC hands off once after 10s and retains the natural nonzero 
   assert.match(JSON.stringify(requests[1].body.messages), new RegExp(c.id));
   assert.ok(turn.executedMs >= 13000);
 });
+
+test('B5 T379 T383 wait once then read a bounded excerpt without polling', {
+  timeout: 35000,
+}, async (t) => {
+  const done = Promise.withResolvers();
+  t.after(() => done.resolve({ state: 'cancelled' }));
+  let id;
+  const { cli, projectId, requests, run, root } = await session(
+    t,
+    (body, n) => {
+      if (n === 1)
+        return {
+          tool: 'powershell',
+          args: {
+            command: 'Start-Sleep -Seconds 2; Write-Output error123; exit 7',
+            background: true,
+          },
+        };
+      if (n === 2) {
+        id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+        setTimeout(() => done.resolve({ state: 'exited', exitCode: 7 }), 250);
+        return { tool: 'wait_commands', args: { ids: [id] } };
+      }
+      if (n === 3) return { tool: 'read_command_output', args: { id, offset: 0, length: 5 } };
+      return { parts: ['done'] };
+    },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => ({
+        cwd: root,
+        shell: { kind, path: 'powershell.exe' },
+        async run({ onStarted, onData }) {
+          onStarted();
+          await done.promise;
+          onData('error123');
+          return done.promise;
+        },
+      }),
+    }),
+  );
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const turn = await run(0, 'read-only', undefined, 30000);
+  assert.equal(turn.commands[0].delivery, 'delivered');
+  assert.equal(requests.length, 4);
+  const tools = (n) =>
+    requests[n].body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+  assert.match(String(tools(2).at(-1)), /exitCode.*7/);
+  assert.doesNotMatch(JSON.stringify(requests[2].body.messages), /Background command evidence/);
+  assert.match(String(tools(3).at(-1)), /output.*error/);
+  assert.doesNotMatch(String(tools(3).at(-1)), /error123/);
+});
+test('B5 T378 one normal request includes both results and no raw logs', {
+  skip: liveShell,
+}, async (t) => {
+  const { cli, projectId, requests, run, root } = await session(
+    t,
+    (_, n) =>
+      n === 1
+        ? {
+            calls: [1, 2, 3].map((i) => ({
+              tool: 'powershell',
+              args: { command: `echo ${i}`, background: i !== 3 },
+            })),
+          }
+        : { parts: ['done'] },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: ({ command }) => ({
+        cwd: root,
+        shell: { kind, path: 'powershell.exe' },
+        async run({ onStarted, onData }) {
+          onStarted();
+          if (command === 'echo 3') await new Promise((resolve) => setTimeout(resolve, 100));
+          else {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            onData('private-line');
+          }
+          return { state: 'exited', exitCode: command === 'echo 2' ? 7 : 0 };
+        },
+      }),
+    }),
+  );
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const turn = await run(0, 'read-only');
+  const json = JSON.stringify(requests[1].body.messages);
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(json, /private-line/);
+  assert.equal((json.match(/Background command evidence/g) ?? []).length, 1);
+  for (const c of turn.commands.slice(0, 2)) {
+    assert.equal(c.delivery, 'delivered');
+    assert.match(json, new RegExp(c.id));
+  }
+});
+
+test('B5 T380 T381 T410 detached MXC result waits for the next user input', {
+  skip: !liveShell,
+  timeout: 45000,
+}, async (t) => {
+  let id;
+  const { cli, web, projectId, chatId, run, requests } = await session(t, (body, n) => {
+    if (n === 1)
+      return {
+        tool: 'powershell',
+        args: { command: 'Start-Sleep -Seconds 14; Write-Output complete', background: true },
+      };
+    if (n === 2) {
+      id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+      return { tool: 'wait_commands', args: { ids: [id] } };
+    }
+    return { parts: ['received'] };
+  });
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const events = cli.events(AbortSignal.timeout(35000));
+  await events.next();
+  const result = run(0, 'read-only', undefined, 35000);
+  let ref;
+  for await (const event of events) {
+    const c = event.turn?.commands?.[0];
+    if (c?.backgroundAt && !ref) {
+      ref = { chatId, turnId: event.turn.id, id: c.id };
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.max(0, c.startedAt + 10200 - Date.now())),
+      );
+      await web.controlCommand({ ...ref, action: 'detach' });
+      assert.equal((await result).status, 'paused');
+    }
+    if (
+      event.type === 'command-updated' &&
+      event.id === ref?.id &&
+      (await cli.controlCommand({ ...ref, action: 'read' })).command.exitCode === 0
+    )
+      break;
+  }
+  assert.equal(requests.length, 2);
+  assert.equal((await cli.history(chatId)).turns[0].commands[0].delivery, 'pending');
+  await run(1, 'read-only');
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[2].body.messages), new RegExp(id));
+  assert.equal((await cli.history(chatId)).turns[0].commands[0].delivery, 'delivered');
+  await run(2, 'read-only');
+  assert.doesNotMatch(JSON.stringify(requests[3].body.messages), new RegExp(id));
+});

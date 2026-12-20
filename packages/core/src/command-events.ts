@@ -52,7 +52,14 @@ export function applyCommandEvent(command: CommandRecord, event: CommandEvent): 
   if (event.kind === 'end') command.state = event.state;
   else if (command.state === 'running') {
     command.state = event.exitCode === 0 ? 'completed' : 'failed';
-    if (command.backgroundAt !== undefined) command.delivery = 'pending';
   }
+  if (
+    command.backgroundAt !== undefined &&
+    command.state !== 'cancelled' &&
+    command.state !== 'interrupted' &&
+    !command.stopReason &&
+    !command.delivery
+  )
+    command.delivery = 'pending';
   return true;
 }

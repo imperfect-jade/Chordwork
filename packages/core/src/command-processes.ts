@@ -185,11 +185,28 @@ export class CommandProcesses {
     );
   }
 
-  async waitForBackground(chatId: string, turnId: string) {
+  async waitForBackground(chatId: string, turnId: string, signal?: AbortSignal, ids?: string[]) {
     const pending = this.forTurn(chatId, turnId).filter(
-      (item) => item.command.backgroundAt !== undefined && !item.command.retained,
+      (item) =>
+        item.command.backgroundAt !== undefined &&
+        (ids ? ids.includes(item.command.id) : !item.command.retained),
     );
-    await Promise.allSettled(pending.map((item) => item.done));
+    if (!pending.length || signal?.aborted) return;
+    const finished = Promise.allSettled(pending.map((item) => item.done));
+    if (!signal) {
+      await finished;
+      return;
+    }
+    let abort!: () => void;
+    const interrupted = new Promise<void>((resolve) => {
+      abort = resolve;
+      signal.addEventListener('abort', abort, { once: true });
+    });
+    try {
+      await Promise.race([finished, interrupted]);
+    } finally {
+      signal.removeEventListener('abort', abort);
+    }
   }
 
   stop(ref: CommandRef) {
