@@ -15,6 +15,7 @@ import { fingerprint, heads } from './git-history.js';
 import { approvedGit } from './git-host.js';
 import { parseDiff, parseStatus } from './git-output.js';
 import { withGit } from './git-runner.js';
+import { reviewSwitch } from './writers.js';
 
 const stale = () => new ChatError(409, '仓库或目标已变化，请刷新后重新预览');
 const interrupted = [
@@ -141,6 +142,7 @@ export async function prepareGitOperation(
   const original = await snapshot(files, edit, signal);
   const { branch, head, target, entries, warnings } = original;
   const host = approvedGit(files);
+  const impact = edit.action === 'switch' ? reviewSwitch(files.checkAvailable()) : undefined;
   const plan: GitPlan = {
     edit,
     branch,
@@ -148,6 +150,7 @@ export async function prepareGitOperation(
     target,
     entries,
     warning: [
+      ...(impact?.warning ? [impact.warning] : []),
       edit.action === 'commit'
         ? '将提交全部暂存内容，可能包含其他人的修改。项目钩子也可能修改提交内容。'
         : '切换可能更新工作区文件，保留可兼容的本地改动。',
@@ -155,10 +158,13 @@ export async function prepareGitOperation(
       ...warnings,
     ].join(' '),
   };
-  return pendingGit(files, plan, async (signal): Promise<GitReceipt> => {
+  const execute = async (signal: AbortSignal, expires: number): Promise<GitReceipt> => {
     const current = await snapshot(files, edit, signal);
-    if (current.token !== original.token) throw stale();
+    if (Date.now() > expires || current.token !== original.token) throw stale();
     checkState(files);
     return host(edit, current, signal);
-  });
+  };
+  return pendingGit(files, plan, (signal, expires) =>
+    impact ? impact.apply(signal, () => execute(signal, expires)) : execute(signal, expires),
+  );
 }

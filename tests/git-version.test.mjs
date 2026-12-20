@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { localFolders, ProjectFiles, prepareGitOperation } from '@chordwork/adapters';
+import {
+  localFolders,
+  ProjectFiles,
+  prepareGitOperation,
+  prepareWindowsCommand,
+} from '@chordwork/adapters';
 import { gitPreviewRequest } from '@chordwork/contracts';
 import { snapshot } from '../packages/adapters/dist/sandbox/git-version.js';
 import { initGit } from './support/git.mjs';
@@ -245,4 +250,50 @@ test('T246 a hook changing the staged tree is reported with the actual commit an
   assert.equal(receipt.head, git('rev-parse', 'HEAD').trim());
   assert.equal(git('rev-list', '--count', 'HEAD').trim(), '1');
   assert.match(receipt.warning, /已提交.*formatted/);
+});
+
+test('B6c T408 retained preview preserves index review and invalidates branch approval', {
+  skip,
+}, async (t) => {
+  const { files, git, write, read, preview, signal } = operations(t);
+  write('source.txt', 'first');
+  git('add', 'source.txt');
+  git('commit', '-m', 'initial');
+  git('branch', 'other');
+  write('source.txt', 'second');
+  git('add', 'source.txt');
+  git('commit', '-m', 'second');
+  const change = { action: 'switch', branch: 'other' };
+  const old = await preview(change);
+  const started = Promise.withResolvers();
+  const stop = new AbortController();
+  const running = prepareWindowsCommand(files, {
+    purpose: 'preview',
+    command: 'Set-Content (Join-Path $env:TEMP cache.txt) ok; Start-Sleep -Seconds 100',
+  }).run({ signal: stop.signal, onStarted: started.resolve, onData() {} });
+  try {
+    await Promise.race([started.promise, running.then(() => assert.fail('preview exited'))]);
+    await assert.rejects(old.apply(signal), { status: 409 });
+    const cancelled = await preview(change);
+    assert.match(cancelled.plan.warning, /预览服务/);
+    assert.equal(git('branch', '--show-current').trim(), 'main');
+    assert.equal(read('source.txt'), 'second');
+    write('source.txt', 'staged');
+    git('add', 'source.txt');
+    write('source.txt', 'third');
+    const commit = { action: 'commit', message: 'only staged' };
+    const reviewed = await preview(commit);
+    await reviewed.apply(signal);
+    assert.equal(git('show', 'HEAD:source.txt'), 'staged');
+    assert.equal(read('source.txt'), 'third');
+    git('add', 'source.txt');
+    const stale = await preview(commit);
+    write('source.txt', 'fourth');
+    git('add', 'source.txt');
+    await assert.rejects(stale.apply(signal), { status: 409 });
+  } finally {
+    stop.abort();
+    assert.equal((await running).state, 'cancelled');
+  }
+  assert.doesNotMatch((await preview(change)).plan.warning, /预览服务/);
 });

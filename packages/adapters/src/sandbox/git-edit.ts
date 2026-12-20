@@ -254,7 +254,7 @@ export async function prepareGitInit(files: ProjectFiles, signal: AbortSignal) {
 export function pendingGit<T>(
   files: ProjectFiles,
   plan: GitPlan,
-  execute: (signal: AbortSignal) => Promise<T>,
+  execute: (signal: AbortSignal, expires: number) => Promise<T>,
 ) {
   const expires = Date.now() + 300000;
   let used = false;
@@ -264,7 +264,7 @@ export function pendingGit<T>(
       if (used || Date.now() > expires) throw new ChatError(409, 'Git 预览已失效，请重新预览');
       used = true;
       signal.throwIfAborted();
-      return writeGit(files, () => execute(signal));
+      return writeGit(files, () => execute(signal, expires));
     },
   };
 }

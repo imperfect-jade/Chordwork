@@ -29,7 +29,7 @@ import { configureContainerUi, offlineMxcRequest, windowsForegroundAvailable } f
 import { runMxc, UnconfirmedExit } from './process.js';
 import { windowsToolchain } from './toolchain.js';
 
-import { reserveWriter } from './writers.js';
+import { reserveWriter, trackPreview } from './writers.js';
 
 class ShellUnavailable extends ChatError {}
 
@@ -175,6 +175,7 @@ export function prepareWindowsCommand(
         ? await reserveWriter(outputDirectory, signal, onQueued)
         : undefined;
       let unknown = false;
+      let endPreview: (() => void) | undefined;
       try {
         signal.throwIfAborted();
         const base = await realpath(tmpdir());
@@ -190,6 +191,7 @@ export function prepareWindowsCommand(
               toolchain.verify();
               scope.verify();
               beforeStart?.();
+              if (input.purpose === 'preview') endPreview = trackPreview(scope.cwd);
               if (onChanges && outputDirectory) tracker = trackOutput(files, '', outputDirectory);
             }
             let result: CommandResult;
@@ -261,6 +263,7 @@ export function prepareWindowsCommand(
           if (dirname(scratch) === base) await rm(scratch, { recursive: true, force: true });
         }
       } finally {
+        if (!unknown) endPreview?.();
         release?.(unknown);
       }
     },
