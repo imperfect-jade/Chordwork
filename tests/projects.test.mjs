@@ -441,7 +441,7 @@ test('project defaults and chat overrides survive restart without changing sibli
 });
 
 test('missing current project permission grants no file access', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'cw-legacy-'));
+  const root = mkdtempSync(join(tmpdir(), 'cw-missing-permission-'));
   const file = join(root, 'db.sqlite');
   const id = uuid();
   await new ChatApi(file).close();
@@ -450,12 +450,12 @@ test('missing current project permission grants no file access', async (t) => {
     id,
     JSON.stringify({
       id,
-      name: 'legacy',
+      name: 'missing-permission',
       root,
       identity: 'old',
       host: 'old',
       created: 1,
-      request: { id, name: 'legacy', root, createFolder: false },
+      request: { id, name: 'missing-permission', root, createFolder: false },
     }),
   );
   db.close();

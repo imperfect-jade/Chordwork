@@ -375,19 +375,33 @@ test('T60 a split text turn uses one summary request and restores its complete t
   assert.doesNotMatch(context, /old-request-marker/);
 });
 
-test('C0 current task amendment survives compaction and restart but not project replacement', async (t) => {
+test('C0 C6 task and answer survive compaction, conflict and restart but not project replacement', async (t) => {
+  const acceptance = ['only PNG', 'only JPEG'];
   const root = projectTemp('cw-current-task-');
   mkdirSync(join(root, 'data'));
   const path = join(root, 'data', 'chat.sqlite');
   const mock = await modelServer((body) => {
     const last = body.messages.at(-1);
+    if (last.role === 'tool' && JSON.stringify(last.content).includes('answer-marker'))
+      return { tool: 'update_task', args: { action: 'conflict', revision: 2, acceptance } };
     if (last.role === 'tool') return { parts: ['updated'] };
     const input =
       typeof last.content === 'string' ? last.content : last.content.map((p) => p.text).join('');
     if (input.startsWith('render-private'))
       return {
         tool: 'update_task',
-        args: { action: 'create', revision: 0, goal: 'render-private', constraints: ['old-limit'] },
+        args: {
+          action: 'create',
+          revision: 0,
+          goal: 'render-private',
+          constraints: ['old-limit'],
+          acceptance,
+        },
+      };
+    if (input === 'ask-before-export')
+      return {
+        tool: 'ask_user',
+        args: { questions: [{ id: 'name', title: '署名', choices: [] }] },
       };
     if (input === 'new-limit')
       return {
@@ -427,7 +441,7 @@ test('C0 current task amendment survives compaction and restart but not project 
     assert.equal(last.status, 'completed', last.error);
     return last;
   }
-  const initial = (await send('render-private old-limit')).taskUpdates.at(-1);
+  const initial = (await send('render-private old-limit only PNG, only JPEG')).taskUpdates.at(-1);
   const amended = (await send('new-limit')).taskUpdates.at(-1);
   assert.equal(amended.id, initial.id);
   assert.equal(amended.revision, 2);
@@ -441,6 +455,33 @@ test('C0 current task amendment survives compaction and restart but not project 
   const compacted = await send(`compact-now${filler}`);
   assert.equal(compacted.compaction?.state, 'completed');
   assert.equal(compacted.compaction.requests, 1);
+  const ask = {
+    ...message(model, chatId, version++),
+    projectId: project.id,
+    permission: 'read-only',
+    input: 'ask-before-export',
+  };
+  let reply;
+  for await (const event of app.cli.events(AbortSignal.timeout(10000))) {
+    if (event.type === 'ready') await app.web.send(ask);
+    if (event.type !== 'turn' || event.turn.id !== ask.id) continue;
+    const question = event.turn.questions?.[0];
+    if (question && !reply) {
+      reply = {
+        chatId,
+        turnId: ask.id,
+        id: question.id,
+        response: { answers: [{ id: 'name', ids: [], text: 'answer-marker' }] },
+      };
+      await app.cli.replyQuestion(reply);
+    }
+    if (event.turn.status !== 'running') {
+      assert.equal(event.turn.status, 'paused');
+      assert.equal(event.turn.loop.state, 'conflict');
+      break;
+    }
+  }
+  assert.ok(reply);
   const amount = { currency: 'USD', nano: 2000000000 };
   await app.cli.setLimit({ scope: 'global', revision: 0, amount });
   await app.web.setLimit({ scope: 'project', id: project.id, revision: 0, seconds: 300 });
@@ -466,6 +507,19 @@ test('C0 current task amendment survives compaction and restart but not project 
   const restored = await setupSmallWindow(app.cli, mock, (await app.cli.services())[0]);
   assert.equal(restored.key, model.key);
   assert.equal(mock.requests.length, count);
+  await assert.rejects(app.web.replyQuestion(reply), { status: 409 });
+  const guidance = { chatId, turnId: ask.id, input: 'use PNG' };
+  for await (const event of app.web.events(AbortSignal.timeout(10000))) {
+    if (event.type === 'ready') await app.cli.guide(guidance);
+    if (event.type !== 'turn' || event.turn.continuedFrom !== ask.id || event.chat.running)
+      continue;
+    assert.equal(event.turn.status, 'completed');
+    break;
+  }
+  await assert.rejects(app.web.guide(guidance), { status: 409 });
+  assert.equal(mock.requests.length, count + 1);
+  assert.match(JSON.stringify(mock.requests.at(-1).body.messages), /answer-marker/);
+  version = (await app.cli.history(chatId)).chat.version;
   await send('continue');
   const resumed = JSON.stringify(mock.requests.at(-1).body.messages);
   assert.match(resumed, /private-summary/);
@@ -490,9 +544,9 @@ test('C0 current task amendment survives compaction and restart but not project 
   await send('fresh project', 1);
   assert.doesNotMatch(
     JSON.stringify(mock.requests.at(-1).body.messages),
-    /render-private|private-summary|old-limit|new-limit/,
+    /render-private|private-summary|old-limit|new-limit|answer-marker/,
   );
-  assert.equal(mock.requests.length, count + 2);
+  assert.equal(mock.requests.length, count + 3);
 });
 
 test('T26/T64 file compaction obeys the request limit and is isolated by access and directory identity', async (t) => {

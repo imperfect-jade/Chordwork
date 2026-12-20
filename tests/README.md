@@ -37,7 +37,7 @@ Windows 实机 T143、T177 至 T180 的环境要求见[开发工具链验收](..
 
 ## 项目与对话归属
 
-运行 `npm run typecheck`，再运行 `node --test tests/projects.test.mjs tests/chat-api.test.mjs`。覆盖旧库打开、事务失败、对话转入、并发写回、目录状态检查、主会话与普通对话隔离、终端脚本和跨入口接续。使用模拟端点检查请求内容，不验证真实模型的规划能力。
+运行 `npm run typecheck`，再运行 `node --test tests/projects.test.mjs tests/chat-api.test.mjs`。覆盖当前库重启、事务失败、对话转入、并发写回、目录状态检查、主会话与普通对话隔离、终端脚本和跨入口接续。使用模拟端点检查请求内容，不验证真实模型的规划能力。
 
 浏览器回归可在空的临时 `CHORDWORK_HOME` 中运行 `npm run demo`。配对后检查以下场景。
 

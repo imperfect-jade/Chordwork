@@ -90,7 +90,7 @@ function fixture(t) {
   };
 }
 
-test('T212 per-turn line totals follow original snapshots, undo and pre-statistics history', async (t) => {
+test('T212 per-turn line totals follow original snapshots, undo and later disk changes', async (t) => {
   const { turn, output, store } = fixture(t);
   const item = turn();
   const file = join(output, 'old.txt');
@@ -120,8 +120,7 @@ test('T212 per-turn line totals follow original snapshots, undo and pre-statisti
     added: 0,
     removed: 0,
   });
-  for (const c of changes) delete c.applied.lines;
-  store.save(store.findChat(chatId), item.turn);
+  assert.deepEqual(summarizeChanges(store.findTurn(id)), expected);
   writeFileSync(created, 'outside edit');
   assert.deepEqual(summarizeChanges(store.history(chatId).turns[0]), expected);
   store.saveRecovery(id, undefined, {
@@ -138,6 +137,51 @@ test('T212 per-turn line totals follow original snapshots, undo and pre-statisti
   });
   saved.commands[0].tracking.state = 'partial';
   assert.ok(summarizeChanges(saved).incomplete);
+});
+
+test('C6 T212 reading a turn with missing line counts preserves unknown statistics without rewriting history', async (t) => {
+  const { turn, output, store } = fixture(t);
+  const item = turn();
+  await item.run(() => writeFileSync(join(output, 'file'), 'content'));
+  const { id, chatId, changes } = item.turn;
+  delete changes[0].applied.lines;
+  store.save(store.findChat(chatId), item.turn);
+  const before = store.findTurn(id);
+  const [loaded] = store.history(chatId).turns;
+  assert.deepEqual(store.findTurn(id), before);
+  assert.deepEqual(loaded, before);
+  assert.equal(summarizeChanges(loaded).unknown, 1);
+});
+
+test('C6 mixed Pi and command writes undo once after restart and reject external changes', async (t) => {
+  const { turn, output, store, restart } = fixture(t);
+  const item = turn();
+  const file = join(output, 'file');
+  const sibling = join(output, 'sibling');
+  const bytes = Buffer.from([0, 255, 3]);
+  writeFileSync(sibling, bytes);
+  writeFileSync(file, 'original');
+  const path = 'build/file';
+  item.workspace.open(path, 'read').confirmRead(1, 1);
+  item.workspace.acceptReads();
+  await item.workspace
+    .open(path, 'write')
+    .replace({ before: 'original', after: 'pi' }, AbortSignal.timeout(3000));
+  await item.run(() => writeFileSync(file, 'command'));
+  const { id, chatId } = item.turn;
+  const { applied } = store.findTurn(id).changes[0];
+  assert.equal(applied.command, true);
+  assert.deepEqual(store.edit(id, path), { before: 'original', after: 'command' });
+  const recovery = restart();
+  const undo = () => recovery.undo(chatId, id, path, applied.version, 0);
+  writeFileSync(file, 'external');
+  assert.throws(undo, { status: 409 });
+  assert.equal(readFileSync(file, 'utf8'), 'external');
+  writeFileSync(file, 'command');
+  undo();
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  assert.throws(undo, { status: 409 });
+  assert.deepEqual(readFileSync(sibling), bytes);
 });
 
 test('T203 binary backups expire at restart but deleted text remains recoverable', async (t) => {

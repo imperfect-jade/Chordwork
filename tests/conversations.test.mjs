@@ -217,8 +217,8 @@ test('database excludes another writer, preserves partial text and never replays
   assert.equal(restarted.list()[0].running, false);
   assert.equal(restarted.findTurn(id).status, 'interrupted');
   assert.equal(restarted.findTurn(id).answer, 'partial');
-  const [legacy, pending] = restarted.findTurn(id).commands;
-  assert.equal(legacy.shell, undefined);
+  const [completed, pending] = restarted.findTurn(id).commands;
+  assert.equal(completed.shell, undefined);
   assert.equal(pending.state, 'interrupted');
   assert.deepEqual(pending.shell, { kind: 'bash', path: 'fixture/bash.exe' });
   let seen;

@@ -119,7 +119,12 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 ```json
 {
   "limits": [
-    { "model": "alpha", "contextWindow": 65536, "maxTokens": 4096, "price": { "currency": "USD", "input": 1 } },
+    {
+      "model": "alpha",
+      "contextWindow": 65536,
+      "maxTokens": 4096,
+      "price": { "currency": "USD", "input": 1 }
+    },
     { "model": "beta", "contextWindow": 32768, "maxTokens": 2048 }
   ]
 }
