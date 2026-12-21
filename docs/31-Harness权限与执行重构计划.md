@@ -59,7 +59,7 @@
 | Docker | 确认实际 context、环境覆盖和目标 daemon。先用 [Compose config](https://docs.docker.com/reference/cli/docker/compose/config/) 查看解析后的配置，`--services` 只列服务名。按需使用 [up -d --wait](https://docs.docker.com/reference/cli/docker/compose/up/)，核验服务健康及目标端口。 | [daemon 权限](https://docs.docker.com/engine/security/)可能扩大到宿主或远程机器。检查挂载、特权、网络、拉取、重建和已有资源。配置可能包含秘密，只展示摘要。CLI 退出后容器仍可运行，记录目标和资源 ID，只停止已授权对象，不默认清卷或关闭整组。 |
 | GitHub CLI | 按 [gh 环境](https://cli.github.com/manual/gh_help_environment)核对主机、仓库与账号。查询例如 `gh pr view 42 --repo OWNER/REPO`。使用 [gh api](https://cli.github.com/manual/gh_api) 时核对实际方法和数据，带字段默认可能变成 POST。GraphQL 要区分查询与变更。 | 核对远端写入和资料外发范围。[创建 PR](https://cli.github.com/manual/gh_pr_create) 还可能涉及推送或派生仓库。授权覆盖后再执行，返回仓库、分支、PR 链接。禁止读取令牌给模型，网络超时先查远端结果。 |
 
-**本轮探测记录**　在 Windows 当前开发终端直接调用，未经过 Chordwork 的 Pi、MXC 与审批链。
+**H0 前的探测记录**　在 Windows 当前开发终端直接调用，未经过 Chordwork 的 Pi、MXC 与审批链。
 
 - vswhere 找到三套 MSBuild 安装，按 17.x 选择 VS 2022，临时空项目的 Message 目标成功。尚未验证实际跨架构编译。
 - Blender 不在 PATH。通过安装路径运行 4.5.14 LTS，后台模式执行自写的版本查询并正常退出。未打开用户工程或验证渲染。
@@ -135,4 +135,32 @@ node --env-file=scripts/runtime.env --test --test-name-pattern="B1 T409 browser"
 ```powershell
 node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="H3 |B9 ARM64|B9 T370|B9 T403|B6b T404 two|B6c T374|B7b T370|B4 T375|H1 failed sandbox|T116–122" tests/harness.test.mjs tests/workspace-review.test.mjs tests/approval.test.mjs
 node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="B7b T370.*finish|B6c T408|B4 T376|B6a writable|B9 T403|B1 T409 browser" tests/workspace-review.test.mjs tests/git-version.test.mjs tests/approval.browser.mjs
+```
+
+### H4 Windows 本机软件调用
+
+[实机用例](../tests/host-tools.test.mjs)复用[临时项目会话](../tests/support/workspace-session.mjs)。测试用模拟模型发出真实 Pi 工具调用，Web 核对单次提权的命令、理由和未派发状态，CLI 批准后使用当前账户执行。每次调用只生成一条命令记录，通过 `wait_commands` 等待结果，检查退出码和交付状态。测试脚本负责决定下一步，真实模型如何选工具留到综合验收。
+
+这四类任务可以复用现有 PowerShell、Pi Operations 和宿主审批，无需新增 SDK、常驻连接、全局权限或按软件名放行。未启用实机用例时不启动这些软件。默认检查 `npm run check` 通过 352 项，跳过 82 项，失败 0 项。下面 6 项实机用例全部通过。
+
+| 调用 | 本机证据 | 边界 |
+| --- | --- | --- |
+| Visual Studio 2022 | 从 PowerShell 调用 vswhere，选择 17.x 且具有 x86/x64 编译器的安装。在同一个 cmd 进程初始化 x64 到 x86 的开发环境并执行 cl。目标变量为 x86，COFF 机器码为 `0x014c`，节数非零。 | 仅编译临时 C 文件，不打开 IDE。首次批处理的路径引号被截断，改由 PowerShell 传递安装目录后通过。 |
+| Blender 4.5.14 LTS | 通过显式安装路径运行后台 CPU 渲染，核对 64×64 PNG 文件签名、尺寸和结束块。单独注入异常，返回指定的退出码 7，没有新图像。 | 使用出厂场景和自写脚本，不加载个人项目。只验证帧文件结构，不评价视觉质量。 |
+| Docker Compose | 仅解析临时 Compose 配置，输出预期服务名。 | 不启动服务或打印完整配置。 |
+| Docker Desktop | 固定本机 Linux 引擎管道，用缓存的 Debian 镜像启动只读、禁网、无挂载的隔离容器。启动命令与回合结束后确认容器仍运行。核对唯一标签、名称和完整 ID，再经单独审批按 ID 停止。复查测试资源为零。 | CLI 的退出记录不授予容器控制权。测试使用 `--rm` 和有限生存时间。Docker Desktop 启动可能恢复已有工作负载，测试不自动启停整个引擎。 |
+| GitHub CLI 2.96.0 | 明确指定 github.com 和 GET，查询公开仓库 cli/cli，仅返回仓库名。 | 使用本机 gh 已有授权。未向 GitHub 提交写操作。 |
+
+另有两项默认模拟回归。拒绝 Docker 申请后启动次数为零，后续 Pi 写入成功。模拟 PR 发布后响应丢失时，仅收到一次派发，命令记录失败，实际远端结果仍需查询。该用例只验证 Harness 不自动重放，不能替代真实外部发布审批。
+
+**复跑方式**　在仓库根目录使用独立 PowerShell 会话，先构建。按本机实际条件启用对应项目，未启用项会跳过。Docker 组要求本机 Docker Desktop Linux 引擎已运行并有可信的 `debian:bullseye` 缓存，禁止自动拉取。gh 组会向 GitHub 发出一次真实只读请求。
+
+```powershell
+npm run build
+$env:CHORDWORK_TEST_MXC = '1'
+$env:CHORDWORK_TEST_HOST_TOOLS = '1' # VS 2022 与 Compose
+$env:CHORDWORK_TEST_BLENDER = 'D:\软件目录\blender.exe' # 替换为实际安装路径
+$env:CHORDWORK_TEST_DOCKER = '1'
+$env:CHORDWORK_TEST_GH_READ = '1'
+node --env-file=scripts/runtime.env --test --test-concurrency=1 tests/host-tools.test.mjs
 ```
