@@ -112,6 +112,20 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 
 脚本使用 `npm run --silent cli -- send new "你好" --json`，返回结果中的 `chatId` 可替代 new。多个模型时在消息后加 `--model 连接ID`。其他命令包括 `status`、`pair`、`models`、`list`、`history 对话ID` 和 `cancel 对话ID`。凭据与服务共用同一用户目录。完整 TUI 设计见[运行时与接入](../../docs/modules/runtime.md)。
 
+### 交互终端管理任务
+
+在聊天输入提示符输入 `/tasks`，或编辑草稿时按 `Ctrl+G`。默认显示当前会话。任务列表和日志操作不会向模型发送消息。生成中如需同时管理任务，可另开终端运行 `npm run cli -- chat 对话ID`。
+
+| 列表输入 | 操作 |
+| --- | --- |
+| `chat`、`project`、`all` | 切到当前会话、当前项目或全部项目。无所属项目时不提供 `project` |
+| `r` | 重新读取列表和用时 |
+| `log 1` | 读取编号 1 的近期输出。运行中按事件接收新增输出，按 Enter 返回列表 |
+| `stop 1` | 请求停止编号 1 的进程。等待退出时按 Enter 只离开等待，不撤销请求 |
+| `q` 或空行 | 回到原对话，恢复快捷键打开前的草稿 |
+
+编号在本次列表内固定，切换范围或任务重排后仍指向原命令。关闭后再进列表时请重新核对编号。日志中的文字可能由项目程序生成。看到较早输出省略提示时，当前记录只保留后段内容。
+
 ## 模型窗口与输出
 
 `services --json` 的 effective 列出各模型生效值及来源。新增服务省略 limits 即自动识别。编辑时省略 limits 会保留同端点已有设置，传入空数组可全部恢复自动。指定 limits 时提交需要保留的所有覆盖项。服务顶层的 `contextWindow` 和 `maxTokens` 已移除，提交会返回 400。下例固定两个模型各自的窗口和输出。若只恢复 alpha 的自动窗口和输出，保留其 model 和 price，并完整保留 beta。

@@ -1,5 +1,9 @@
 import { createInterface } from 'node:readline/promises';
-import { stripVTControlCharacters } from 'node:util';
+import { taskMenu } from './tasks.js';
+import { clean } from './text.js';
+
+export { clean } from './text.js';
+
 import type {
   ChatClient,
   ChatIndex,
@@ -40,12 +44,6 @@ import {
   parsePermission,
   projectCommand,
 } from './projects.js';
-
-export function clean(text: string) {
-  return Array.from(stripVTControlCharacters(text))
-    .filter((c) => c === '\n' || c === '\t' || (c >= ' ' && (c < '\x7f' || c > '\x9f')))
-    .join('');
-}
 
 function loopStatus(turn: Turn) {
   const l = turn.loop;
@@ -609,13 +607,14 @@ export async function interactive(client: ChatClient, initial: string) {
   });
   try {
     console.log(
-      'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /exit  · Ctrl+C 停止回复',
+      'Chordwork · /new  /list  /open ID  /services  /models  /model ID  /history  /tasks  /exit  · Ctrl+C 停止回复',
     );
     console.log(
       '常规命令直接运行，可写沙箱中的风险命令需审查或本人确认。提权仅对当次宿主命令生效。',
     );
     console.log('/permission inherit|none|read-only|workspace-write  /project-permission 模式');
     console.log('/recent [details]  /intervene 回合ID  /guide 回合ID 指导内容');
+    console.log('/tasks 后台任务 · 输入草稿时按 Ctrl+G 查看并返回');
     console.log('/projects  /project 项目ID  /move 项目ID  /workflow 名称');
     console.log('本地查看  /files [目录]  /read 路径  /find 关键词');
     console.log('文件恢复  /undo-turn 回合ID  /restore 回合ID  · 预览后可追加 --confirm 确认码');
@@ -624,6 +623,7 @@ export async function interactive(client: ChatClient, initial: string) {
     console.log(
       '/approval ask|review|full|inherit  /project-approval ask|review|full  完全访问需追加 --confirm-full',
     );
+    let draft = '';
     for (;;) {
       const mode = approval ?? project?.defaultApproval ?? 'ask';
       const effective =
@@ -641,10 +641,32 @@ export async function interactive(client: ChatClient, initial: string) {
       ]
         .filter(Boolean)
         .join(' › ');
-      const line = (await rl.question(clean(`\n${label}  `)).catch(() => '/exit')).trim();
+      const input = new AbortController();
+      function shortcut(_: string, key: { ctrl?: boolean; name?: string }) {
+        if (!key?.ctrl || key.name !== 'g' || input.signal.aborted) return;
+        draft = rl.line;
+        input.abort();
+      }
+      process.stdin.on('keypress', shortcut);
+      const pending = rl.question(clean(`\n${label}  `), { signal: input.signal });
+      if (draft) {
+        rl.write(draft);
+        draft = '';
+      }
+      const line = (
+        await pending
+          .catch(() => (input.signal.aborted ? '/tasks' : '/exit'))
+          .finally(() => process.stdin.off('keypress', shortcut))
+      ).trim();
       if (!line) continue;
       if (line === '/exit') break;
       try {
+        if (/^\/tasks(?:\s|$)/u.test(line)) {
+          if (line !== '/tasks') throw new Error('请用 /tasks 打开后台任务列表');
+          active = new AbortController();
+          await taskMenu(client, id, project?.id, read, active.signal);
+          continue;
+        }
         if (/^\/(approval|project-approval)(\s|$)/u.test(line)) {
           if (!project || workflow) throw new Error('请先打开普通项目对话');
           const [cmd, value, confirmation] = line.split(/\s+/);

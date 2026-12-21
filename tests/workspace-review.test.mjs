@@ -120,7 +120,18 @@ async function session(t, reply, selectShell) {
     }
     assert.fail('missing terminal event');
   }
-  return { origin, root, cli, web, chatId, projectId, run, requests: mock.requests };
+  async function terminal(url = '') {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const port = String(server.address().port);
+    writeFileSync(join(home, `cli-${port}.token`), api.cliToken);
+    await promisify(execFile)(process.execPath, ['tests/support/task-terminal.mjs', chatId, url], {
+      windowsHide: true,
+      timeout: 30000,
+      env: { ...process.env, CHORDWORK_HOME: home, CHORDWORK_PORT: port },
+    });
+  }
+  return { terminal, origin, root, cli, web, chatId, projectId, run, requests: mock.requests };
 }
 
 test('a project downgrade removes tools from an existing inherited session and preserves manual access', async (t) => {
@@ -1077,26 +1088,30 @@ for (const mode of ['deny', 'finish', 'cancel']) {
   }, async (t) => {
     const input = '请为我启动本机预览';
     const nonce = crypto.randomUUID();
-    const { origin, root, web, cli, chatId, requests, run } = await session(t, (body, n) => {
-      if (n === 1)
-        return {
-          tool: 'powershell',
-          args: {
-            command: 'npm.cmd --offline run dev',
-            purpose: 'preview',
-            userRequest: input,
-            sandbox_permissions: 'require_escalated',
-            justification: '启动本机回环预览，供浏览器访问',
-          },
-        };
-      const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
-      if (n === 3 && mode === 'finish' && id)
-        return { tool: 'wait_commands', args: { ids: [id], mode: 'ready' } };
-      if (n === 2 && mode === 'finish')
-        return { tool: 'write', args: { path: 'notes.md', content: 'independent work' } };
-      if (n === 2 && mode === 'cancel' && id) return { tool: 'wait_commands', args: { ids: [id] } };
-      return { parts: ['done'] };
-    });
+    const { terminal, origin, root, web, cli, chatId, requests, run } = await session(
+      t,
+      (body, n) => {
+        if (n === 1)
+          return {
+            tool: 'powershell',
+            args: {
+              command: 'npm.cmd --offline run dev',
+              purpose: 'preview',
+              userRequest: input,
+              sandbox_permissions: 'require_escalated',
+              justification: '启动本机回环预览，供浏览器访问',
+            },
+          };
+        const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+        if (n === 3 && mode === 'finish' && id)
+          return { tool: 'wait_commands', args: { ids: [id], mode: 'ready' } };
+        if (n === 2 && mode === 'finish')
+          return { tool: 'write', args: { path: 'notes.md', content: 'independent work' } };
+        if (n === 2 && mode === 'cancel' && id)
+          return { tool: 'wait_commands', args: { ids: [id] } };
+        return { parts: ['done'] };
+      },
+    );
     writeFileSync(
       join(root, 'package.json'),
       JSON.stringify({ name: 'fixture', scripts: { dev: 'node serve.cjs' } }),
@@ -1196,7 +1211,8 @@ for (const mode of ['deny', 'finish', 'cancel']) {
     const ref = { chatId, turnId: turn.id, id: command.id };
     const events = cli.events(AbortSignal.timeout(12000));
     await events.next();
-    if (panel) await panel.getByRole('button', { name: '停止命令' }).click();
+    if (mode === 'cancel' && process.env.CHORDWORK_TEST_PTY === '1') await terminal(`${url}app/`);
+    else if (panel) await panel.getByRole('button', { name: '停止命令' }).click();
     else await web.controlCommand({ ...ref, action: 'stop' });
     for await (const event of events) {
       if (
@@ -1456,7 +1472,7 @@ test('B8b T389 T392 scope, metadata, revocation and stable command identities', 
   skip: liveShell,
 }, async (t) => {
   let launches = 0;
-  const { origin, root, cli, web, chatId, projectId, run } = await session(
+  const { terminal, origin, root, cli, web, chatId, projectId, run, requests } = await session(
     t,
     (_body, n) =>
       n % 2 === 1
@@ -1579,6 +1595,22 @@ test('B8b T389 T392 scope, metadata, revocation and stable command identities', 
     remaining.map((row) => row.command.id),
     [own.command.id],
   );
-  await cli.controlCommand({ action: 'stop', chatId, turnId: own.turn.id, id: own.command.id });
+  if (process.env.CHORDWORK_TEST_PTY === '1') {
+    const before = requests.length;
+    await terminal();
+    assert.equal(requests.length, before);
+    assert.equal(
+      (
+        await web.controlCommand({
+          action: 'read',
+          chatId,
+          turnId: own.turn.id,
+          id: own.command.id,
+        })
+      ).command.state,
+      'cancelled',
+    );
+  } else
+    await cli.controlCommand({ action: 'stop', chatId, turnId: own.turn.id, id: own.command.id });
   assert.equal(launches, 3);
 });
