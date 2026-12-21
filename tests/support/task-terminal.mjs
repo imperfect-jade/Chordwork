@@ -19,8 +19,8 @@ async function testTaskTerminal(chatId, url) {
   term.onExit(({ exitCode }) => {
     exit = exitCode;
   });
-  async function wait(pattern) {
-    for (let i = 0; i < 160; i++) {
+  async function wait(pattern, timeoutMs = 6400) {
+    for (let i = 0; i * 40 < timeoutMs; i++) {
       const text = stripVTControlCharacters(output);
       if (pattern.test(text)) {
         output = '';
@@ -53,7 +53,8 @@ async function testTaskTerminal(chatId, url) {
     const snapshot = await wait(/tasks>/);
     if (url) assert.ok(snapshot.includes(url), snapshot);
     term.write('stop 1\r');
-    assert.match(await wait(/tasks>/), /已取消/);
+    // Pi waits for the Windows process tree, which can outlast a prompt refresh.
+    assert.match(await wait(/tasks>/, 15000), /已取消/);
     term.write('q\r');
     await wait(/draft-text/);
     term.write('\x15/exit\r');

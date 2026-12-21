@@ -1081,7 +1081,7 @@ for (const scenario of ['new', 'replaced', 'old', 'failed', 'changed', 'denied']
   });
 }
 
-for (const mode of ['deny', 'finish', 'cancel']) {
+for (const mode of ['deny', 'only', 'finish', 'cancel']) {
   test(`B7b T370 explicit host preview approval and cleanup: ${mode}`, {
     skip: !liveShell || process.env.CHORDWORK_TEST_LOOPBACK !== '1',
     timeout: 55000,
@@ -1103,10 +1103,22 @@ for (const mode of ['deny', 'finish', 'cancel']) {
             },
           };
         const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
-        if (n === 3 && mode === 'finish' && id)
+        if (((n === 3 && mode === 'finish') || (n === 2 && mode === 'only')) && id)
           return { tool: 'wait_commands', args: { ids: [id], mode: 'ready' } };
         if (n === 2 && mode === 'finish')
           return { tool: 'write', args: { path: 'notes.md', content: 'independent work' } };
+        if (n === 4 && mode === 'finish')
+          return {
+            tool: 'powershell',
+            args: { command: 'Get-Content notes.md', background: true, inputs: ['notes.md'] },
+          };
+        if (n === 5 && mode === 'finish') {
+          const ids = Array.from(
+            JSON.stringify(body.messages).matchAll(/Command ([a-f0-9-]+) is running/g),
+            (m) => m[1],
+          );
+          if (ids.length === 2) return { tool: 'wait_commands', args: { ids: [ids[1]] } };
+        }
         if (n === 2 && mode === 'cancel' && id)
           return { tool: 'wait_commands', args: { ids: [id] } };
         return { parts: ['done'] };
@@ -1120,7 +1132,7 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       join(root, 'serve.cjs'),
       `
    require('node:fs').appendFileSync('starts.txt','1');
-   const server=require('node:http').createServer((req,res)=>{res.statusCode=req.url==='/app/'?200:404;res.end('${nonce}');});
+   const server=require('node:http').createServer((req,res)=>{if(req.url==='/notes')return res.end(require('node:fs').readFileSync('notes.md'));res.statusCode=req.url==='/app/'?200:404;res.end('${nonce}');});
    server.listen(0,'127.0.0.1',()=>console.log('port',server.address().port,'Local: http://localhost:'+server.address().port+'/app/'));
    setTimeout(()=>process.exit(1),35000);
  `,
@@ -1171,6 +1183,14 @@ for (const mode of ['deny', 'finish', 'cancel']) {
     assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8'), '1');
     const url = `http://127.0.0.1:${port}/`;
     assert.equal(await (await fetch(url)).text(), nonce);
+    if (mode === 'finish') {
+      assert.equal(await (await fetch(`${url}notes`)).text(), 'independent work');
+      const check = turn.commands[1];
+      assert.equal(check?.execution, 'read-only');
+      assert.equal(check?.exitCode, 0);
+      assert.match(check.output, /independent work/);
+      writeFileSync(join(root, 'external.txt'), 'outside');
+    }
     let link, panel, draft, tasks, scope, count;
     if (mode === 'finish' && process.env.CHORDWORK_BROWSER_CHANNEL) {
       const { chromium } = createRequire(import.meta.url)('playwright');
@@ -1209,7 +1229,7 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       assert.equal(await panel.getByRole('link').getAttribute('href'), `${url}app/`);
     }
     const ref = { chatId, turnId: turn.id, id: command.id };
-    const events = cli.events(AbortSignal.timeout(12000));
+    const events = cli.events(AbortSignal.timeout(22000));
     await events.next();
     if (mode === 'cancel' && process.env.CHORDWORK_TEST_PTY === '1') await terminal(`${url}app/`);
     else if (panel) await panel.getByRole('button', { name: '停止命令' }).click();
@@ -1223,7 +1243,7 @@ for (const mode of ['deny', 'finish', 'cancel']) {
         break;
     }
     await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
-    if (mode === 'finish') {
+    if (mode === 'finish' || mode === 'only') {
       assert.equal(command.preview?.url, `${url}app/`);
       assert.ok(JSON.stringify(requests.at(-1).body.messages).includes(`${url}app/`));
     }
@@ -1239,13 +1259,16 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       await panel.getByText(/已取消/).waitFor();
       assert.equal(await panel.getByRole('button', { name: '停止命令' }).count(), 0);
     }
-    assert.equal(requests.length, mode === 'finish' ? 4 : 2);
+    assert.equal(requests.length, mode === 'finish' ? 6 : mode === 'only' ? 3 : 2);
     if (mode === 'finish') {
       assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'independent work');
       assert.deepEqual(
         (await cli.history(chatId)).turns[0].changes.map((c) => c.path),
         ['notes.md'],
       );
+      await web.undoFile(turn.id, 'notes.md', turn.changes[0].applied.version);
+      assert.equal(existsSync(join(root, 'notes.md')), false);
+      assert.equal(readFileSync(join(root, 'external.txt'), 'utf8'), 'outside');
     }
   });
 }
@@ -1613,4 +1636,185 @@ test('B8b T389 T392 scope, metadata, revocation and stable command identities', 
   } else
     await cli.controlCommand({ action: 'stop', chatId, turnId: own.turn.id, id: own.command.id });
   assert.equal(launches, 3);
+});
+
+test('B9 ARM64 approved host Clang produces a real AArch64 object once', {
+  skip: !liveShell || !process.env.CHORDWORK_TEST_NDK_CLANG,
+  timeout: 50000,
+}, async (t) => {
+  const compiler = process.env.CHORDWORK_TEST_NDK_CLANG;
+  assert.match(compiler, /^[a-z]:\\[^'\r\n]+\\clang\.exe$/i);
+  const { root, run, cli, requests } = await session(t, (_, n) =>
+    n === 1
+      ? {
+          tool: 'powershell',
+          args: {
+            command: `Add-Content -Path starts.txt -Value start; & '${compiler}' --target=aarch64-linux-android24 -c sample.c -o sample.o; exit $LASTEXITCODE`,
+            sandbox_permissions: 'require_escalated',
+            justification: '使用指定的本机 NDK 将临时测试源码交叉编译为 ARM64 对象文件',
+          },
+        }
+      : { parts: ['done'] },
+  );
+  writeFileSync(join(root, 'sample.c'), 'int twice(int x){return 2*x;}');
+  writeFileSync(join(root, 'sample.o'), 'stale');
+  let approvals = 0;
+  const turn = await run(
+    0,
+    'workspace-write',
+    (d) => {
+      approvals++;
+      return cli.decideCommand(d);
+    },
+    40000,
+    '编译 ARM64 目标',
+  );
+  assert.equal(approvals, 1);
+  assert.equal(turn.commands[0].exitCode, 0, turn.commands[0].output);
+  assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8').trim(), 'start');
+  const object = readFileSync(join(root, 'sample.o'));
+  assert.equal(object.toString('hex', 0, 6), '7f454c460201');
+  assert.equal(object.readUInt16LE(18), 183);
+  assert.equal(requests.length, 2);
+});
+
+test('B9 T403 read-only helper and Pi editing stay independent in a writable turn', {
+  skip: !liveShell,
+  timeout: 45000,
+}, async (t) => {
+  const { root, run, requests } = await session(t, (body, n) => {
+    if (n === 1)
+      return {
+        tool: 'powershell',
+        args: { background: true, command: 'Start-Sleep -Seconds 3; Write-Output done' },
+      };
+    if (n === 2) return { tool: 'write', args: { path: 'notes.md', content: 'draft' } };
+    if (n === 3) return { tool: 'powershell', args: { command: 'Get-Content notes.md' } };
+    if (n === 4)
+      return { tool: 'powershell', args: { background: true, command: 'Get-Content notes.md' } };
+    if (n === 5)
+      return {
+        tool: 'wait_commands',
+        args: {
+          ids: [...JSON.stringify(body.messages).matchAll(/Command ([a-f0-9-]+) is running/g)].map(
+            (m) => m[1],
+          ),
+        },
+      };
+    return { parts: ['done'] };
+  });
+  const turn = await run(0, 'workspace-write', undefined, 40000);
+  assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'draft');
+  const first = turn.commands[0],
+    last = turn.commands.at(-1);
+  assert.equal(first.exitCode, 0);
+  assert.equal(last.exitCode, 0);
+  assert.ok(last.startedAt < first.exitedAt);
+  assert.match(last.output, /draft/);
+  t.diagnostic(
+    `foreground read dispatched=${turn.commands.length === 3}, broad conflict=${JSON.stringify(requests[3].body.messages).includes('当前无法并发')}`,
+  );
+});
+
+test('B9 ARM64 scoped MXC reports compiler availability and never certifies stale output', {
+  skip: !liveShell || !process.env.CHORDWORK_TEST_NDK_CLANG,
+  timeout: 50000,
+}, async (t) => {
+  const compiler = process.env.CHORDWORK_TEST_NDK_CLANG;
+  assert.match(compiler, /^[a-z]:\\[^'\r\n]+\\clang\.exe$/i);
+  assert.ok(existsSync(compiler));
+  const { root, run, cli, requests } = await session(t, (body, n) => {
+    if (n === 1)
+      return {
+        tool: 'powershell',
+        args: {
+          background: true,
+          inputs: ['sample.c'],
+          artifact: 'out/sample.o',
+          command: `Add-Content out/starts.txt start; Start-Sleep -Seconds 3; if(!(Test-Path -LiteralPath '${compiler}')){Write-Output compiler_unavailable;exit 42}; & '${compiler}' --target=aarch64-linux-android24 -c sample.c -o out/sample.o; exit $LASTEXITCODE`,
+        },
+      };
+    if (n === 2) return { tool: 'write', args: { path: 'notes.md', content: 'ARM64 build notes' } };
+    if (n === 3)
+      return {
+        tool: 'wait_commands',
+        args: {
+          ids: [JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1]],
+        },
+      };
+    return { parts: ['done'] };
+  });
+  mkdirSync(join(root, 'out'));
+  writeFileSync(join(root, 'sample.c'), 'int twice(int x){return 2*x;}');
+  const path = join(root, 'out', 'sample.o');
+  writeFileSync(path, 'stale');
+  const turn = await run(
+    0,
+    'workspace-write',
+    (d) => cli.decideCommand(d),
+    40000,
+    '后台编译 ARM64 并撰写说明',
+  );
+  const c = turn.commands[0];
+  assert.equal(readFileSync(join(root, 'out', 'starts.txt'), 'utf8').trim(), 'start');
+  assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'ARM64 build notes');
+  assert.equal(requests.length, 4);
+  t.diagnostic(`MXC exit=${c.exitCode}, artifact verified=${!!c.artifact.verifiedAt}`);
+  if (c.exitCode === 42) {
+    assert.match(c.output, /compiler_unavailable/);
+    assert.equal(c.artifact.verifiedAt, undefined);
+    assert.equal(readFileSync(path, 'utf8'), 'stale');
+  } else {
+    assert.equal(c.exitCode, 0, c.output);
+    assert.equal(readFileSync(path).readUInt16LE(18), 183);
+    assert.ok(c.artifact.verifiedAt);
+  }
+});
+
+test('B9 T370 hidden WinForms render is checked and the temporary helper stopped', {
+  skip: !liveShell || process.env.CHORDWORK_TEST_RENDER !== '1',
+  timeout: 45000,
+}, async (t) => {
+  const ready = Promise.withResolvers();
+  const command = `
+ $ErrorActionPreference='Stop'
+ Add-Type -AssemblyName System.Windows.Forms
+ $form=New-Object System.Windows.Forms.Form
+ $form.FormBorderStyle='None'
+ $form.BackColor=[Drawing.Color]::CornflowerBlue
+ $form.ClientSize=New-Object Drawing.Size(96,96)
+ $bitmap=New-Object Drawing.Bitmap(96,96)
+ if(!$form.Handle){throw 'no handle'}
+ $form.DrawToBitmap($bitmap,$form.ClientRectangle)
+ if($bitmap.GetPixel(48,48).ToArgb() -ne $form.BackColor.ToArgb()){throw 'wrong pixel'}
+ Write-Output 'frame-ok'
+ Start-Sleep -Seconds 20`;
+  const { web, run, requests } = await session(t, async (body, n) => {
+    if (n === 1) return { tool: 'powershell', args: { command, purpose: 'temporary' } };
+    if (n === 2) {
+      await ready.promise;
+      const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+      if (id) return { tool: 'stop_command', args: { id } };
+    }
+    return { parts: ['done'] };
+  });
+  const stream = web.events(AbortSignal.timeout(30000));
+  await stream.next();
+  const done = run(0, 'workspace-write', undefined, 35000);
+  try {
+    for await (const event of stream) {
+      const c = event.turn?.commands?.[0];
+      if (c && (c.output.includes('frame-ok') || c.state !== 'running')) break;
+    }
+  } finally {
+    ready.resolve();
+  }
+  const turn = await done;
+  const c = turn.commands[0];
+  assert.match(c.output, /frame-ok/, JSON.stringify(c));
+  assert.equal(c.state, 'cancelled');
+  assert.equal(c.stopReason, 'agent');
+  assert.ok(c.exitedAt);
+  assert.equal(showInTaskPanel(c), false);
+  assert.equal(requests.length, 3);
 });
