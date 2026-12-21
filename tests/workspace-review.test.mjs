@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -1262,3 +1263,155 @@ test('B7b overlapping writers do not hang behind a persistent host preview', asy
   }
   (await reserveWriter(root, signal))();
 });
+
+test('B7d T372 retained previews survive intervening turns without transferring ownership', {
+  skip: liveShell,
+}, async (t) => {
+  const input = '启动本机预览';
+  const url = 'http://127.0.0.1:5173/app/';
+  let id,
+    launches = 0,
+    checks = 0;
+  const { root, cli, chatId, run, requests } = await session(
+    t,
+    (_, n) => {
+      if (n === 1)
+        return {
+          tool: 'powershell',
+          args: {
+            command: 'npm.cmd run dev',
+            purpose: 'preview',
+            userRequest: input,
+            sandbox_permissions: 'require_escalated',
+            justification: 'local preview',
+          },
+        };
+      if (n === 4 || n === 8) return { tool: 'wait_commands', args: { ids: [id], mode: 'ready' } };
+      if (n === 5) return { tool: 'stop_command', args: { id } };
+      return { parts: ['done'] };
+    },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => ({
+        cwd: root,
+        outputDirectory: root,
+        host: true,
+        shell: { kind, path: 'powershell.exe' },
+        async run({ signal, onStarted, onReady }) {
+          launches++;
+          onStarted();
+          onReady(url, async () => {
+            checks++;
+            return checks === 1;
+          });
+          await once(signal, 'abort');
+          return { state: 'cancelled', exitCode: 1 };
+        },
+      }),
+    }),
+  );
+  const turn = await run(0, 'workspace-write', (d) => cli.decideCommand(d), 15000, input);
+  id = turn.commands[0].id;
+  await run(1, 'workspace-write');
+  const reuse = await run(2, 'workspace-write', undefined, 15000, '继续使用之前的预览');
+  const messages = (n) => JSON.stringify(requests[n - 1].body.messages);
+  assert.ok(messages(4).includes('Background command evidence only'));
+  assert.ok(messages(5).includes(url));
+  assert.equal(checks, 1);
+  assert.equal(launches, 1);
+  assert.equal(reuse.commands?.length ?? 0, 0);
+  const ref = { chatId, turnId: turn.id, id };
+  assert.equal((await cli.controlCommand({ ...ref, action: 'read' })).command.state, 'running');
+  await run(0, 'workspace-write', undefined, 15000, 'other chat', crypto.randomUUID());
+  assert.ok(!messages(7).includes(id));
+  await run(3, 'workspace-write', undefined, 15000, '再次复核');
+  assert.equal(checks, 2);
+  assert.ok(messages(9).includes('unverified'));
+  assert.equal(launches, 1);
+  await cli.controlCommand({ ...ref, action: 'stop' });
+});
+
+for (const mode of ['success', 'failure', 'cancel', 'conflict']) {
+  test(`B7d T372 external service keeps ownership: ${mode}`, {
+    skip: !liveShell || process.env.CHORDWORK_TEST_LOOPBACK !== '1',
+    timeout: 45000,
+  }, async (t) => {
+    const seen = Promise.withResolvers();
+    const nonce = crypto.randomUUID();
+    let hits = 0;
+    const other = createServer((_req, res) => {
+      hits++;
+      seen.resolve();
+      if (mode === 'cancel' && hits === 1) return;
+      res.statusCode = mode === 'failure' && hits === 1 ? 503 : 200;
+      res.end(nonce);
+    });
+    other.listen(0, '127.0.0.1');
+    await once(other, 'listening');
+    t.after(() => {
+      other.close();
+      other.closeAllConnections();
+    });
+    const port = other.address().port;
+    const url = `http://127.0.0.1:${port}/app/`;
+    const conflict = mode === 'conflict';
+    const input = conflict ? '请启动本机预览' : `检查已有服务 ${url}，不要重启`;
+    const { cli, web, run } = await session(t, (_, n) =>
+      n === 1
+        ? {
+            tool: 'powershell',
+            args: {
+              command: conflict
+                ? `node -e "require('node:http').createServer().listen(${port},'127.0.0.1')"`
+                : `node -e "fetch('${url}',{redirect:'error'}).then(async r=>{console.log(await r.text());process.exitCode=r.ok?0:1})"`,
+              ...(conflict && { purpose: 'preview', userRequest: input }),
+              sandbox_permissions: 'require_escalated',
+              justification: '本机预览验证',
+            },
+          }
+        : { parts: ['done'] },
+    );
+    let approvals = 0;
+    const turn = await run(
+      0,
+      'workspace-write',
+      async (d) => {
+        approvals++;
+        await cli.decideCommand(d);
+        if (mode === 'cancel') {
+          await seen.promise;
+          await web.cancel(d.chatId, d.turnId);
+        }
+      },
+      35000,
+      input,
+    );
+    assert.equal(approvals, 1, JSON.stringify(turn).slice(-600));
+    const [command] = turn.commands;
+    assert.equal(command.preview, undefined);
+    if (conflict) {
+      const ref = { chatId: turn.chatId, turnId: turn.id, id: command.id, action: 'read' };
+      let result = command;
+      if (result.state === 'running') {
+        for await (const event of cli.events(AbortSignal.timeout(10000))) {
+          if (event.type !== 'ready' && event.type !== 'command-updated') continue;
+          result = (await cli.controlCommand(ref)).command;
+          if (result.state !== 'running') break;
+        }
+      }
+      assert.equal(result.state, 'failed');
+      assert.match(result.output, /EADDRINUSE/);
+      assert.equal(result.preview, undefined);
+    } else {
+      assert.ok(!command.retained);
+      assert.equal(
+        command.state,
+        mode === 'cancel' ? 'cancelled' : mode === 'failure' ? 'failed' : 'completed',
+      );
+      if (mode !== 'cancel') assert.ok(command.output.includes(nonce));
+    }
+    assert.equal(hits, conflict ? 0 : 1);
+    assert.equal(await (await fetch(url)).text(), nonce);
+  });
+}

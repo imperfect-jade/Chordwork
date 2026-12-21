@@ -145,7 +145,10 @@ async function check(url: string, child: ChildProcess, signal: AbortSignal) {
   }
 }
 
-export function hostPreviewProbe(signal: AbortSignal, ready: (url: string) => void) {
+export function hostPreviewProbe(
+  signal: AbortSignal,
+  ready: (url: string, recheck: (signal: AbortSignal) => Promise<boolean>) => void,
+) {
   const key = Symbol();
   const events = channel('child_process');
   const end = new AbortController();
@@ -179,7 +182,9 @@ export function hostPreviewProbe(signal: AbortSignal, ready: (url: string) => vo
           if (ok && !limit.aborted && child.exitCode === null) {
             end.abort();
             try {
-              ready(url);
+              ready(url, async (request) =>
+                check(url, child, AbortSignal.any([signal, request])).catch(() => false),
+              );
             } catch {
               console.error('无法发布预览就绪事件，原服务继续运行');
             }

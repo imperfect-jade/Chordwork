@@ -294,7 +294,7 @@ export interface PreparedCommand {
   run(
     options: CommandOptions & {
       beforeStart?(): void;
-      onReady?(url: string): void;
+      onReady?(url: string, recheck: (signal: AbortSignal) => Promise<boolean>): void;
       onQueued?(): void;
       onStarted?(): void;
       onChanges?(changes: CommandChanges): void;

@@ -811,7 +811,7 @@ export class Conversations {
                 job,
                 versionOf,
                 artifactVersion,
-                saved?.turns.slice(chat.contextStart ?? 0).at(-1),
+                saved?.turns.slice(chat.contextStart ?? 0),
               );
             workspace.commandTools = selected.commandTools ?? [];
             workspace.command = (request, options) =>
@@ -1098,9 +1098,23 @@ export class Conversations {
     job: Job,
     versionOf: (path: string) => string,
     artifactVersion: (path: string) => string | null | undefined,
-    previous?: Turn,
+    history: Turn[] = [],
   ): NonNullable<import('./workspace.js').TaskWorkspace['results']> {
     const { chat, turn } = job;
+    const previous = history.at(-1);
+    // Older turns contribute live previews only, never unrelated logs or completed results.
+    const retained = history
+      .filter(
+        (owner) =>
+          owner.bindingVersion === turn.bindingVersion &&
+          (owner.status === 'completed' || owner.status === 'paused') &&
+          owner.commands?.some(
+            (c) =>
+              c.retained &&
+              (owner === previous || (c.purpose === 'preview' && c.state === 'running')),
+          ),
+      )
+      .map((owner) => owner.id);
     const receipts = new Map<string, () => void>();
     const available = () => {
       if (
@@ -1112,12 +1126,7 @@ export class Conversations {
         !this.canRun(job)
       )
         return [];
-      const prior =
-        (previous?.status === 'paused' || previous?.status === 'completed') &&
-        previous.commands?.some((c) => c.retained)
-          ? this.store.findTurn(previous.id)
-          : undefined;
-      return [turn, prior].flatMap((owner) =>
+      return [turn, ...retained.map((id) => this.store.findTurn(id))].flatMap((owner) =>
         (owner?.commands ?? []).flatMap((c) => {
           if (
             !owner ||
@@ -1125,7 +1134,13 @@ export class Conversations {
             c.backgroundAt === undefined ||
             c.stopReason ||
             c.state === 'interrupted' ||
-            (owner !== turn && (!c.retained || c.taskRevision !== chat.taskRevision))
+            (owner !== turn &&
+              (!c.retained ||
+                c.projectId !== chat.projectId ||
+                c.taskRevision !== chat.taskRevision)) ||
+            (owner !== turn &&
+              owner.id !== previous?.id &&
+              (c.purpose !== 'preview' || c.state !== 'running'))
           )
             return [];
           const ref = { chatId: chat.id, turnId: owner.id, id: c.id };
@@ -1176,7 +1191,10 @@ export class Conversations {
         ...(c.purpose === 'preview' &&
           c.state === 'running' &&
           c.stopRequestedAt === undefined && {
-            preview: c.preview ?? { state: c.execution === 'escalated' ? 'unverified' : 'offline' },
+            preview:
+              !current && c.preview
+                ? { state: 'recheck_required' }
+                : (c.preview ?? { state: c.execution === 'escalated' ? 'unverified' : 'offline' }),
           }),
         ...(c.artifact && {
           artifact: {
@@ -1234,14 +1252,21 @@ export class Conversations {
             const target = items[0];
             if (items.length !== 1 || !target || target.c.purpose !== 'preview')
               throw new ChatError(400, '请选择一个预览服务等待就绪');
+            const limit = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(20000)]);
             if (target.c.execution === 'escalated')
-              await this.processes.waitForPreview(
-                target.ref,
-                AbortSignal.any([controller.signal, signal]),
-              );
+              await this.processes.waitForPreview(target.ref, limit);
+            const recheck = !target.current && target.c.preview;
+            const confirmed = recheck && (await this.processes.recheckPreview(target.ref, limit));
             signal.throwIfAborted();
             controller.signal.throwIfAborted();
-            return JSON.stringify(lookup().map(describe));
+            return JSON.stringify(
+              lookup().map((item) => {
+                const result = describe(item);
+                if (result && !item.current && item.c.preview && item.c.state === 'running')
+                  result.preview = confirmed || !recheck ? item.c.preview : { state: 'unverified' };
+                return result;
+              }),
+            );
           }
           const waiting = items.map(({ ref }) =>
             this.processes.waitForBackground(

@@ -63,7 +63,11 @@ test('B7c ignores an unrelated listener and checks the real child on the same ru
   await once(other, 'listening');
   t.after(() => other.close());
   const verified = Promise.withResolvers();
-  const probe = hostPreviewProbe(AbortSignal.timeout(35000), verified.resolve);
+  let recheck;
+  const probe = hostPreviewProbe(AbortSignal.timeout(35000), (url, check) => {
+    recheck = check;
+    verified.resolve(url);
+  });
   await probe.run(async () => {
     const child = spawn(
       process.execPath,
@@ -79,11 +83,13 @@ test('B7c ignores an unrelated listener and checks the real child on the same ru
       const url = `http://127.0.0.1:${String(port).trim()}/`;
       probe.output(`http://127.0.0.1:${other.address().port}/ ${url}redirect ${url}`);
       assert.equal(await Promise.race([verified.promise, exit]), url);
+      assert.equal(await recheck(AbortSignal.timeout(5000)), true);
       assert.equal(hits, 0);
     } finally {
       child.kill();
       await exit;
     }
   });
+  assert.equal(await recheck(AbortSignal.timeout(5000)), false);
   assert.ok(other.listening);
 });

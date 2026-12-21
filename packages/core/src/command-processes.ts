@@ -8,6 +8,7 @@ type Active = {
   ref: CommandRef;
   command: CommandRecord;
   ready: AbortController;
+  recheck?: (signal: AbortSignal) => Promise<boolean>;
   retainable: boolean;
   background(): boolean;
   detached: boolean;
@@ -130,9 +131,12 @@ export class CommandProcesses {
           ...(options.beforeStart && { beforeStart: options.beforeStart }),
           ...(prepared.host &&
             command.purpose === 'preview' && {
-              onReady: (url: string) => {
+              onReady: (url, recheck) => {
                 if (control.signal.aborted || command.preview || command.state !== 'running')
                   return;
+                const item = this.current(ref);
+                if (!item) return;
+                item.recheck = recheck;
                 record({ kind: 'ready', url, at: Date.now() });
                 ready.abort();
               },
@@ -225,13 +229,20 @@ export class CommandProcesses {
     );
   }
 
+  async recheckPreview(ref: CommandRef, signal: AbortSignal) {
+    const item = this.current(ref);
+    if (!item?.recheck || item.command.stopReason || !item.command.retained) return false;
+    const ok = await item.recheck(signal);
+    return ok && !signal.aborted && !item.command.stopReason && this.current(ref) === item;
+  }
+
   async waitForPreview(ref: CommandRef, signal: AbortSignal) {
     const item = this.current(ref);
     if (!item || item.command.preview) return;
     await this.waitForBackground(
       ref.chatId,
       ref.turnId,
-      AbortSignal.any([signal, item.ready.signal, AbortSignal.timeout(20000)]),
+      AbortSignal.any([signal, item.ready.signal]),
       [ref.id],
     );
   }

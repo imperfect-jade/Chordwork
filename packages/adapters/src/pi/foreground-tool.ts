@@ -42,7 +42,7 @@ export function foregroundTool(
       sandbox_permissions: Type.Optional(
         Type.Union([Type.Literal('use_default'), Type.Literal('require_escalated')], {
           description:
-            'Default is offline. For a user-requested browser preview needing host access, use purpose=preview and require_escalated with an exact userRequest and justification. Requires explicit approval, runs outside the sandbox and remains active after the turn. Never retry a started service. Verify readiness and actual address before sharing.',
+            'Default is offline. For a user-specified existing local service, request approval for a finite host check of that exact URL, never start or stop the service. For a user-requested browser preview needing host access, use purpose=preview and require_escalated with an exact userRequest and justification. Requires explicit approval, runs outside the sandbox and remains active after the turn. Never retry a started service. Verify readiness and actual address before sharing.',
         }),
       ),
       justification: Type.Optional(
@@ -256,7 +256,7 @@ export function resultTools(
       label: '等待后台命令',
       executionMode: 'sequential',
       description:
-        'Use ready for one preview to wait up to 20s for a verified host URL. Share only preview.url, never raw log URLs. If offline or unverified, explain and do not restart. For finite work wait for all (default) or any listed commands. When no independent work remains, wait before ending a task that needs these results. Never infer artifact validity from exit alone.',
+        'Reuse a matching retained preview with ready before starting another. Use ready for one preview to wait up to 20s for a verified host URL. Share only preview.url, never raw log URLs. If offline or unverified, explain and do not restart. For finite work wait for all (default) or any listed commands. When no independent work remains, wait before ending a task that needs these results. Never infer artifact validity from exit alone.',
       parameters: Type.Object(
         {
           ids: Type.Array(id, { minItems: 1, maxItems: 32 }),
