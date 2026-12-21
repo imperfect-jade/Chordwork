@@ -32,6 +32,7 @@ export function foregroundTool(
   sandboxRequired = false,
   backgroundCommands = false,
   editable = false,
+  hostOnly = false,
 ): ToolDefinition {
   const create = shell === 'bash' ? createBashToolDefinition : createPowerShellToolDefinition;
   const definition = create(cwd, { exposeSessionEnvironment: false });
@@ -42,7 +43,7 @@ export function foregroundTool(
       sandbox_permissions: Type.Optional(
         Type.Union([Type.Literal('use_default'), Type.Literal('require_escalated')], {
           description:
-            'Default is offline. For a user-specified existing local service, request approval for a finite host check of that exact URL, never start or stop the service. For a user-requested browser preview needing host access, use purpose=preview and require_escalated with an exact userRequest and justification. Requires explicit approval, runs outside the sandbox and remains active after the turn. Never retry a started service. Verify readiness and actual address before sharing.',
+            'Default is offline. Request require_escalated directly when a task needs host tools, devices, credentials or services. Explain the scope and impact. Never replay a partially executed command. For a user-specified existing local service, request approval for a finite host check of that exact URL, never start or stop the service. For a user-requested browser preview needing host access, use purpose=preview and require_escalated with an exact userRequest and justification. Requires explicit approval, runs outside the sandbox and remains active after the turn. Never retry a started service. Verify readiness and actual address before sharing.',
         }),
       ),
       justification: Type.Optional(
@@ -108,8 +109,9 @@ export function foregroundTool(
   return defineTool({
     ...definition,
     executionMode: 'sequential',
-    description:
-      mode === 'full'
+    description: hostOnly
+      ? 'Sandbox unavailable. Only request a single host command with explicit justification. Never include credentials or bypass file confirmations.'
+      : mode === 'full'
         ? `Run ${shell} on the host with full file and network access. Never include credentials. Do not use commands to bypass file confirmations.`
         : (shell === 'bash'
             ? 'Run Git Bash without profiles. ' +
@@ -123,12 +125,22 @@ export function foregroundTool(
           (tools
             ? ` Detected development tools: ${tools.join(', ') || 'none'}. Use installed dependencies only. Report actual exit codes.`
             : ''),
-    promptSnippet:
-      mode === 'full'
+    promptSnippet: hostOnly
+      ? `Request approval for a host ${shell} command. Sandbox unavailable.`
+      : mode === 'full'
         ? `Run ${shell} on the host with full access.`
         : `Run approved ${shell} commands in the project with network blocked.`,
-    parameters:
-      sandboxRequired || mode === 'full'
+    parameters: hostOnly
+      ? Type.Object(
+          {
+            command: parameters.properties.command,
+            timeout: parameters.properties.timeout,
+            sandbox_permissions: Type.Literal('require_escalated'),
+            justification: Type.String({ minLength: 1, maxLength: 500 }),
+          },
+          { additionalProperties: false },
+        )
+      : sandboxRequired || mode === 'full'
         ? backgroundCommands
           ? Type.Pick(
               parameters,

@@ -79,18 +79,19 @@ async function publishOutput(stream: AsyncIterable<string>, onData: (text: strin
 
 export function projectAccess(files: ProjectFiles): ProjectAccess {
   if (process.platform !== 'win32') return { files };
-  if (!windowsForegroundAvailable() || !process.env.SYSTEMROOT)
-    return {
-      files,
-      selectShell: async () => ({ notice: 'Windows MXC 运行环境不可用，本轮已停用前台命令' }),
-    };
+  if (!process.env.SYSTEMROOT)
+    return { files, selectShell: async () => ({ notice: '缺少 Windows 系统目录，命令不可用' }) };
 
+  const mxc = windowsForegroundAvailable();
   return {
     files,
-    prepareGitOperation: (edit, signal) => prepareGitOperation(files, edit, signal),
-    editGitIndex: (edit, signal) => editGitIndex(files, edit, signal),
-    git: (query, signal) => queryGit(files, query, signal),
+    ...(mxc && {
+      prepareGitOperation: (edit, signal) => prepareGitOperation(files, edit, signal),
+      editGitIndex: (edit, signal) => editGitIndex(files, edit, signal),
+      git: (query, signal) => queryGit(files, query, signal),
+    }),
     async selectShell(mode, signal, host) {
+      if (!host && !mxc) return { notice: 'Windows MXC 运行环境不可用' };
       const failures: string[] = [];
       for (const kind of ['bash', 'powershell'] as const) {
         if (mode !== 'auto' && mode !== kind) continue;
@@ -125,7 +126,7 @@ export function projectAccess(files: ProjectFiles): ProjectAccess {
           if (!(error instanceof ShellUnavailable)) break;
         }
       }
-      return { notice: `${failures.join('；')}。本轮已停用前台命令` };
+      return { notice: `${host ? '宿主' : '沙箱'}命令不可用，${failures.join('；')}` };
     },
   };
 }
@@ -137,7 +138,7 @@ export function prepareWindowsCommand(
   { host = false, writable = false }: { host?: boolean; writable?: boolean } = {},
 ): PreparedCommand {
   const systemRoot = process.env.SYSTEMROOT;
-  if (!windowsForegroundAvailable() || !systemRoot)
+  if ((!host && !windowsForegroundAvailable()) || !systemRoot)
     throw new ChatError(503, '当前主机缺少 Windows MXC 实时执行所需的运行环境');
   const { command } = input;
   if (!command.trim() || command.length > 8000 || command.includes('\0'))

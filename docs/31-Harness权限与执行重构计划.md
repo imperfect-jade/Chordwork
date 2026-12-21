@@ -96,3 +96,11 @@
 ## 8. 实施记录
 
 H0 已在 [会话回归测试](../tests/harness.test.mjs) 复现四项基线。模拟执行器配合真实会话和内存数据库，确认 MXC 预检失败时没有命令入口，后台宿主编译和预览后的可写命令均在准备、审批和排队前返回 409。真实临时 Git 仓库确认同一路径再次修改可产生相同状态记录。类型检查及四项测试通过。后续阶段逐项替换旧限制断言。
+
+H1 已拆开 Windows 沙箱预检与前台宿主申请。沿用原有审批和派发前复核。沙箱不可用时 Pi 只接受显式单次提权和理由，服务端独立拒绝缺少申请的调用。强制隔离项目不探测宿主。保留既有专用 Git 可用性条件。后台资格与冲突处理留到 H3。
+
+Windows 宿主默认检查通过 348 项，按条件跳过 72 项。随后收紧 Git 入口条件并补充实机用例，重新通过类型、lint 和 10 项定向验证。定向组包括模拟预检失败后真实 PowerShell 经审批仅写一次、拒绝和撤权零启动、真实 Pi/MXC 权限路由及 NDK 前台单次编译 AArch64 对象文件。预检失败通过测试注入，没有卸载 MXC。复跑时按 [B9 环境要求](29-后台任务管理开发计划.md) 设置 MXC 和 NDK 变量。
+
+```powershell
+node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="H0 |H1 |T116–122|B9 ARM64 approved host" tests/harness.test.mjs tests/approval.test.mjs tests/workspace-review.test.mjs
+```

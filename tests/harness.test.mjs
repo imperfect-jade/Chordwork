@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ChatStore } from '@chordwork/adapters';
+import { ChatStore, localFolders, ProjectFiles, projectAccess } from '@chordwork/adapters';
 import { Conversations } from '@chordwork/core';
+import { foregroundTool } from '../packages/adapters/dist/pi/foreground-tool.js';
+import { projectTemp } from './support/project-temp.mjs';
 
 const options = { signal: new AbortController().signal, onData() {} };
 const host = { sandbox_permissions: 'require_escalated', justification: '需要宿主工具链' };
 
-async function fixture(t, offline = true) {
+async function fixture(t, offline = true, sandboxRequired = false, access) {
   const store = new ChatStore(':memory:');
   const projectId = crypto.randomUUID();
-  store.findProject = () => ({ id: projectId, defaultPermission: 'workspace-write' });
+  const project = { id: projectId, defaultPermission: 'workspace-write', sandboxRequired };
+  store.findProject = () => project;
   const ready = Promise.withResolvers();
   const done = Promise.withResolvers();
   const events = [];
@@ -31,10 +34,11 @@ async function fixture(t, offline = true) {
     }),
     () => {},
     () => ({
-      files: { checkAvailable: () => '/fixture' },
+      files: access?.files ?? { checkAvailable: () => '/fixture' },
       async selectShell(_mode, _signal, outside) {
         events.push(outside ? 'host' : 'sandbox');
         if (!offline && !outside) return { notice: 'MXC unavailable' };
+        if (access) return access.selectShell('powershell', _signal, outside);
         return {
           kind: 'bash',
           backgroundCommands: !outside,
@@ -44,7 +48,9 @@ async function fixture(t, offline = true) {
               cwd: '/fixture',
               shell: { kind: 'bash', path: '/bin/bash' },
               host: execution === 'escalated',
-              async run({ onStarted, signal }) {
+              outputDirectory: outside ? '/fixture' : undefined,
+              async run({ onStarted, signal, beforeStart }) {
+                beforeStart?.();
                 events.push('start');
                 onStarted();
                 if (command === 'preview') {
@@ -78,15 +84,82 @@ async function fixture(t, offline = true) {
     model,
   );
   const workspace = await ready.promise;
-  return { engine, turn, events, workspace };
+  return { engine, turn, events, workspace, project };
 }
 
-test('H0 MXC preflight failure hides the host request path', async (t) => {
-  const { workspace, turn, events } = await fixture(t, false);
+test('H1 mandatory isolation never probes host after MXC failure', async (t) => {
+  const { workspace, turn, events } = await fixture(t, false, true);
   assert.equal(turn.shellNotice, 'MXC unavailable');
   assert.equal(workspace.command, undefined);
   assert.deepEqual(events, ['sandbox']);
 });
+
+test('H1 failed sandbox probe permits one approved real host PowerShell launch', {
+  skip: process.platform !== 'win32' || process.env.CHORDWORK_TEST_MXC !== '1',
+  timeout: 30000,
+}, async (t) => {
+  const root = projectTemp('cw-host-only-');
+  const files = new ProjectFiles(localFolders.bind(root, false, []), ':memory:');
+  const { workspace, turn, engine } = await fixture(t, false, false, projectAccess(files));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(workspace.hostOnly, true, turn.shellNotice);
+  const file = join(root, 'starts.txt');
+  const result = workspace.command(
+    { ...host, command: 'Add-Content -Path starts.txt -Value start' },
+    options,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(existsSync(file), false);
+  engine.decideCommand({
+    chatId: turn.chatId,
+    turnId: turn.id,
+    id: turn.commands[0].id,
+    allow: true,
+  });
+  assert.equal((await result).exitCode, 0, turn.commands[0].output);
+  assert.equal(readFileSync(file, 'utf8').trim(), 'start');
+});
+
+for (const decision of ['allow', 'deny', 'revoke'])
+  test(`H1 unavailable MXC exposes only explicit host requests: ${decision}`, async (t) => {
+    const { workspace, turn, events, engine, project } = await fixture(t, false);
+    assert.match(turn.shellNotice, /MXC unavailable.*单次宿主/);
+    assert.equal(workspace.hostOnly, true);
+    const tool = foregroundTool(
+      '/fixture',
+      workspace.command,
+      () => true,
+      workspace.shell,
+      [],
+      'ask',
+      false,
+      false,
+      true,
+      workspace.hostOnly,
+    );
+    assert.deepEqual(tool.parameters.required, ['command', 'sandbox_permissions', 'justification']);
+    assert.equal(tool.parameters.properties.sandbox_permissions.const, 'require_escalated');
+    const command = 'node --version';
+    await assert.rejects(workspace.command({ command }, options), { status: 503 });
+    await assert.rejects(workspace.command({ ...host, command, justification: '' }, options), {
+      status: 400,
+    });
+    assert.deepEqual(events, ['sandbox', 'host']);
+    const result = workspace.command({ ...host, command }, options);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, ['sandbox', 'host', [command, 'escalated']]);
+    assert.equal(turn.commands[0].state, 'waiting');
+    if (decision === 'revoke') project.sandboxRequired = true;
+    engine.decideCommand({
+      chatId: turn.chatId,
+      turnId: turn.id,
+      id: turn.commands[0].id,
+      allow: decision !== 'deny',
+    });
+    if (decision === 'allow') assert.equal((await result).exitCode, 0);
+    else await assert.rejects(result, { status: decision === 'deny' ? 403 : 409 });
+    assert.equal(events.filter((e) => e === 'start').length, decision === 'allow' ? 1 : 0);
+  });
 
 test('H0 finite host build is rejected before preparation or approval', async (t) => {
   const { workspace, turn, events } = await fixture(t);

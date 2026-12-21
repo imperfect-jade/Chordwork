@@ -202,6 +202,7 @@ export interface KnowledgeTools {
 export interface TaskWorkspace extends Pick<ProjectSource, 'list' | 'searchTarget'> {
   frameReport?: FrameReportGrant;
   shell?: 'bash' | 'powershell';
+  hostOnly?: boolean;
   sandboxRequired?: boolean;
   approvalMode?: 'ask' | 'review' | 'full';
   transfer?(

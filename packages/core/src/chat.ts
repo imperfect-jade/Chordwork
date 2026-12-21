@@ -797,12 +797,23 @@ export class Conversations {
         job.prepareShell = async () => {
           const probe = new AbortController();
           job.probe = probe;
-          const selected = await selectShell(
-            chat.shellPreference ?? 'auto',
-            probe.signal,
-            effective === 'full',
-          );
+          const preference = chat.shellPreference ?? 'auto';
+          let selected = await selectShell(preference, probe.signal, effective === 'full');
           probe.signal.throwIfAborted();
+          // Discover a host interpreter only. Never replay or reroute a command.
+          if (!selected.prepareCommand && effective !== 'full' && !project.sandboxRequired) {
+            const host = await selectShell(preference, probe.signal, true);
+            probe.signal.throwIfAborted();
+            if (host.kind && host.prepareCommand) {
+              workspace.hostOnly = true;
+              selected = {
+                ...host,
+                notice: [selected.notice, host.notice, '沙箱不可用，仅可明确申请单次宿主执行']
+                  .filter(Boolean)
+                  .join('。'),
+              };
+            }
+          }
           if (selected.notice) {
             turn.shellNotice = selected.notice;
             this.publish(job);
@@ -825,8 +836,11 @@ export class Conversations {
                 saved?.turns.slice(chat.contextStart ?? 0),
               );
             workspace.commandTools = selected.commandTools ?? [];
-            workspace.command = (request, options) =>
-              this.runCommand(
+            const hostOnly = workspace.hostOnly;
+            workspace.command = async (request, options) => {
+              if (hostOnly && request.sandbox_permissions !== 'require_escalated')
+                throw new ChatError(503, '沙箱不可用，未启动命令。需要宿主能力时请明确申请提权');
+              return this.runCommand(
                 job,
                 prepare,
                 recordCommand,
@@ -835,6 +849,7 @@ export class Conversations {
                 request,
                 options,
               );
+            };
           }
         };
       task = { workspace, budget: job.budget };
