@@ -1155,7 +1155,7 @@ for (const mode of ['deny', 'finish', 'cancel']) {
     assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8'), '1');
     const url = `http://127.0.0.1:${port}/`;
     assert.equal(await (await fetch(url)).text(), nonce);
-    let link;
+    let link, panel, draft, tasks, scope, count;
     if (mode === 'finish' && process.env.CHORDWORK_BROWSER_CHANNEL) {
       const { chromium } = createRequire(import.meta.url)('playwright');
       const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
@@ -1168,11 +1168,30 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       assert.equal(await link.getAttribute('href'), `${url}app/`);
       const [preview] = await Promise.all([page.waitForEvent('popup'), link.click()]);
       await preview.getByText(nonce, { exact: true }).waitFor();
+      await preview.close();
+      draft = page.locator('.composer textarea');
+      await draft.fill('保留这条草稿');
+      tasks = page.getByRole('button', { name: '后台任务', exact: true });
+      await page.getByRole('button', { name: '打开右侧栏' }).click();
+      scope = page.getByLabel('选择变更范围');
+      await scope.selectOption(turn.id);
+      count = page.getByRole('button', { name: /1 个活动任务/ });
+      await count.click();
+      panel = page.getByRole('complementary', { name: '后台任务' });
+      await panel.getByText('npm.cmd --offline run dev', { exact: true }).waitFor();
+      assert.equal(await panel.locator('pre').count(), 0);
+      await panel.getByRole('button', { name: '查看日志' }).click();
+      await panel
+        .locator('pre')
+        .filter({ hasText: `port ${port}` })
+        .waitFor();
+      assert.equal(await panel.getByRole('link').getAttribute('href'), `${url}app/`);
     }
     const ref = { chatId, turnId: turn.id, id: command.id };
     const events = cli.events(AbortSignal.timeout(12000));
     await events.next();
-    await web.controlCommand({ ...ref, action: 'stop' });
+    if (panel) await panel.getByRole('button', { name: '停止命令' }).click();
+    else await web.controlCommand({ ...ref, action: 'stop' });
     for await (const event of events) {
       if (
         event.type === 'command-updated' &&
@@ -1187,6 +1206,17 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       assert.ok(JSON.stringify(requests.at(-1).body.messages).includes(`${url}app/`));
     }
     await link?.waitFor({ state: 'detached' });
+    if (panel) {
+      await panel.getByText('最近结束', { exact: true }).waitFor();
+      await panel.getByRole('button', { name: '关闭后台任务' }).click();
+      await scope.waitFor();
+      assert.equal(await scope.inputValue(), turn.id);
+      assert.equal(await count.count(), 0);
+      assert.equal(await draft.inputValue(), '保留这条草稿');
+      await tasks.click();
+      await panel.getByText(/已取消/).waitFor();
+      assert.equal(await panel.getByRole('button', { name: '停止命令' }).count(), 0);
+    }
     assert.equal(requests.length, mode === 'finish' ? 4 : 2);
     if (mode === 'finish') {
       assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'independent work');

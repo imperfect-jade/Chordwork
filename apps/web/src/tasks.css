@@ -1,0 +1,67 @@
+.rightPanel:has(.taskPanel) > :is(.changePanel, .panelOverview, .panelLoading) {
+  display: none;
+}
+.taskSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: var(--pale);
+  font-size: 13px;
+}
+.taskSummary span {
+  margin-left: auto;
+}
+.taskPanel h3 {
+  margin: 16px 16px 6px;
+  font-size: 13px;
+}
+.taskPanel small,
+.taskRow {
+  color: #636579;
+}
+.taskRow {
+  margin: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.taskRow .row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.taskRow strong,
+.taskRow > code {
+  color: #27283b;
+}
+.taskRow > code,
+.taskRow a {
+  display: block;
+  margin: 6px 0;
+}
+.taskRow button,
+.taskRow a {
+  color: var(--accent);
+}
+.taskRow button {
+  padding: 4px 6px;
+}
+.taskRow button:hover {
+  background: var(--pale);
+  border-radius: 6px;
+}
+.taskRow pre {
+  max-height: 32vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #f6f6fb;
+  padding: 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}

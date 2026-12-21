@@ -17,7 +17,7 @@ import {
 import { Terminal } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-const states = {
+export const states = {
   reviewing: '独立审查中',
   waiting: '等待批准',
   running: '运行中',
@@ -224,7 +224,8 @@ export function ApprovalCard({
   );
 }
 
-function ProcessActions({
+export function ProcessActions({
+  compact = false,
   client,
   turn,
   command,
@@ -232,6 +233,7 @@ function ProcessActions({
   client: ChatClient;
   turn: Turn;
   command: CommandRecord;
+  compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -248,14 +250,24 @@ function ProcessActions({
   }
   return (
     <div>
-      {command.stopRequestedAt !== undefined
-        ? '正在停止'
-        : command.startedAt === undefined
-          ? '启动中'
-          : command.backgroundAt !== undefined
-            ? '后台运行中'
-            : '前台运行中'}{' '}
-      · <code>{command.id}</code>{' '}
+      {compact ? (
+        <span title={command.id}>
+          #{command.id.slice(0, 8)} {command.stopRequestedAt !== undefined
+            ? '正在停止'
+            : '运行中'}{' '}
+        </span>
+      ) : (
+        <>
+          {command.stopRequestedAt !== undefined
+            ? '正在停止'
+            : command.startedAt === undefined
+              ? '启动中'
+              : command.backgroundAt !== undefined
+                ? '后台运行中'
+                : '前台运行中'}{' '}
+          · <code>{command.id}</code>{' '}
+        </>
+      )}
       {command.stopRequestedAt === undefined && (
         <>
           {command.startedAt !== undefined && command.backgroundAt === undefined && (
@@ -264,7 +276,7 @@ function ProcessActions({
             </button>
           )}
           {command.retained ? (
-            <span>本轮结束后继续运行</span>
+            <span>{compact ? '已保留' : '本轮结束后继续运行'}</span>
           ) : (
             command.backgroundAt !== undefined &&
             turn.status === 'running' && (

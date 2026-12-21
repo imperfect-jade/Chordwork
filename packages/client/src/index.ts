@@ -168,6 +168,7 @@ export function commandPurpose(command: CommandRecord) {
   if (!command.purpose) return '';
   return { task: '工作任务', temporary: '临时验证', preview: '用户预览' }[command.purpose];
 }
+export const taskPanelDelayMs = 60000;
 export function showInTaskPanel(command: CommandRecord, now = Date.now()) {
   if (!command.managed || command.startedAt === undefined) return false;
   if (command.retained || command.purpose === 'preview') return true;
@@ -176,7 +177,7 @@ export function showInTaskPanel(command: CommandRecord, now = Date.now()) {
     !!command.userRequest ||
     (command.exitedAt ?? (command.state === 'running' ? now : (command.at ?? command.startedAt))) -
       command.startedAt >=
-      60000
+      taskPanelDelayMs
   );
 }
 export function commandTimeout(command: CommandRecord) {

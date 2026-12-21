@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   Square,
+  Terminal,
   Workflow,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import { QuestionsPanel } from './Questions.js';
 import { RecentWork } from './RecentWork.js';
 import RightPanel from './RightPanel.js';
 import { SkillPicker } from './SkillPicker.js';
+import { TaskPanel, TaskSummary } from './TaskPanel.js';
 
 import UsageStrip from './UsageStrip.js';
 import { explain, useChat } from './useChat.js';
@@ -119,11 +121,12 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [settings, setSettings] = useState<'pick' | 'api' | 'plugins'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
+  const [tasks, setTasks] = useState(false);
   const [details, setDetails] = useState<boolean | SelectedChange | GitView>(false);
-  const reviewFile = useCallback(
-    (turnId: string, path?: string) => setDetails({ turnId, path }),
-    [],
-  );
+  const reviewFile = useCallback((turnId: string, path?: string) => {
+    setTasks(false);
+    setDetails({ turnId, path });
+  }, []);
   const [settingsProjectId, setSettingsProjectId] = useState('');
   const projectSettings = c.projects.find((p) => p.id === settingsProjectId);
   const [recovery, setRecovery] = useState<RecoveryTarget>();
@@ -170,6 +173,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
     c.choose(id, projectId);
     if (innerWidth <= 760) setNav(false);
     setDetails(false);
+    setTasks(false);
     setSettingsProjectId('');
     setActionNotice('');
   };
@@ -364,12 +368,25 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               </button>
               <button
                 type="button"
-                title={details ? '收起右侧栏' : '打开右侧栏'}
-                aria-label={details ? '收起右侧栏' : '打开右侧栏'}
-                aria-expanded={!!details}
+                className="icon"
+                title="后台任务"
+                aria-label="后台任务"
+                aria-expanded={tasks}
+                onClick={() => setTasks(!tasks)}
+              >
+                <Terminal />
+              </button>
+              <button
+                type="button"
+                title={details && !tasks ? '收起右侧栏' : '打开右侧栏'}
+                aria-label={details && !tasks ? '收起右侧栏' : '打开右侧栏'}
+                aria-expanded={!!details && !tasks}
                 aria-controls={details ? 'right-panel' : undefined}
                 className="icon"
-                onClick={() => setDetails(!details)}
+                onClick={() => {
+                  setTasks(false);
+                  setDetails(tasks ? details || true : !details);
+                }}
               >
                 <PanelRight />
               </button>
@@ -566,6 +583,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               </button>
             </div>
           )}
+          {project && <TaskSummary turns={c.turns} open={() => setTasks(true)} />}
           {c.running && (pendingCommand || c.running.fileApproval || c.running.webApproval) ? (
             <ApprovalCard
               key={c.running.webApproval?.id ?? c.running.fileApproval?.id ?? pendingCommand?.id}
@@ -872,51 +890,59 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {c.id && <UsageStrip turns={c.turns} context={contextUsage} />}
         </div>
       </main>
-      {project && details && (
+      {project && (details || tasks) && (
         <RightPanel nav={nav}>
-          {!discussion ? (
-            <Suspense
-              fallback={
-                <span className="panelLoading" role="status">
-                  正在加载差异…
-                </span>
-              }
-            >
-              <ChangePanel
-                key={`${project.id}:${project.bindingVersion}:${typeof details === 'object' ? 'turn' : details}`}
-                gitView={
-                  typeof details === 'object' ? undefined : details === true ? 'unstaged' : details
-                }
-                selectGit={setDetails}
-                client={client}
-                project={project}
-                turns={c.turns}
-                selected={typeof details === 'object' ? details : undefined}
-                review={reviewFile}
-                canUndo={c.online && !c.running && project.status === 'ready'}
-                openFile={openInCode}
-                close={() => setDetails(false)}
-              />
-            </Suspense>
-          ) : (
-            <aside className="details panelOverview" aria-label="工作区详情">
-              <div className="row panelTop">
-                <h2>工作流</h2>
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label="关闭右侧栏"
-                  onClick={() => setDetails(false)}
-                >
-                  <X />
-                </button>
-              </div>
-              <div className="workflowStatus">
-                <strong>{c.chat?.title}</strong>
-                <small>需求讨论 · 尚未派发</small>
-              </div>
-            </aside>
+          {tasks && (
+            <TaskPanel key={c.id} turns={c.turns} client={client} close={() => setTasks(false)} />
           )}
+          {details &&
+            (!discussion ? (
+              <Suspense
+                fallback={
+                  <span className="panelLoading" role="status">
+                    正在加载差异…
+                  </span>
+                }
+              >
+                <ChangePanel
+                  key={`${project.id}:${project.bindingVersion}:${typeof details === 'object' ? 'turn' : details}`}
+                  gitView={
+                    typeof details === 'object'
+                      ? undefined
+                      : details === true
+                        ? 'unstaged'
+                        : details
+                  }
+                  selectGit={setDetails}
+                  client={client}
+                  project={project}
+                  turns={c.turns}
+                  selected={typeof details === 'object' ? details : undefined}
+                  review={reviewFile}
+                  canUndo={c.online && !c.running && project.status === 'ready'}
+                  openFile={openInCode}
+                  close={() => setDetails(false)}
+                />
+              </Suspense>
+            ) : (
+              <aside className="details panelOverview" aria-label="工作区详情">
+                <div className="row panelTop">
+                  <h2>工作流</h2>
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label="关闭右侧栏"
+                    onClick={() => setDetails(false)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                <div className="workflowStatus">
+                  <strong>{c.chat?.title}</strong>
+                  <small>需求讨论 · 尚未派发</small>
+                </div>
+              </aside>
+            ))}
         </RightPanel>
       )}
       {projectSettings && (
