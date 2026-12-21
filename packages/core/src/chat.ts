@@ -20,6 +20,10 @@ import {
   type LimitBook,
   matchesModelBinding,
   resolveLimit,
+  type TaskQuery,
+  type TaskSummaryRecord,
+  taskCommandSchema,
+  taskVisibleAt,
 } from '@chordwork/contracts';
 import { applyCommandEvent, type CommandEvent, type CommandRef } from './command-events.js';
 import { commandApproval } from './command-policy.js';
@@ -75,6 +79,13 @@ export interface ConversationStore {
   findProject(id: string): ProjectRecord | undefined;
   limits(): LimitBook;
   list(): Chat[];
+  findChat(id: string): Chat | undefined;
+  taskCandidates(chatId: string): Iterable<{
+    turn: TaskSummaryRecord['turn'];
+    binding?: number | undefined;
+    outputSize: number;
+    command: Omit<CommandRecord, 'output'>;
+  }>;
   history(id: string): History | undefined;
   findTurn(id: string): Turn | undefined;
   recordCommandEvent(ref: CommandRef, event: CommandEvent): boolean;
@@ -1322,6 +1333,47 @@ export class Conversations {
       },
     };
   }
+  private commandProject(chat: Chat) {
+    const project = chat.projectId && this.store.findProject(chat.projectId);
+    if (!project || !workspacePermissions(chat.permission ?? project.defaultPermission).read)
+      throw new ChatError(403, '项目授权或绑定已失效');
+    if (!this.access) throw new ChatError(403, '项目访问已停用');
+    this.access(project).files.checkAvailable();
+    return project;
+  }
+  listTasks(query: TaskQuery) {
+    const active: TaskSummaryRecord[] = [],
+      recent: TaskSummaryRecord[] = [];
+    const chats = query.scope === 'chat' ? [this.store.findChat(query.chatId)] : this.store.list();
+    for (const chat of chats) {
+      if (!chat?.projectId || (query.scope === 'project' && chat.projectId !== query.projectId))
+        continue;
+      let project: ProjectRecord | undefined;
+      for (const { command, turn, binding, outputSize } of this.store.taskCandidates(chat.id)) {
+        const visibleAt = taskVisibleAt(command);
+        if (!Number.isFinite(visibleAt)) continue;
+        try {
+          project ??= this.commandProject(chat);
+        } catch (error) {
+          if (error instanceof ChatError) break;
+          throw error;
+        }
+        if (command.projectId !== project.id || !matchesProjectBinding(project, binding)) continue;
+        const row = {
+          turn,
+          chatTitle: chat.title,
+          projectName: project.name,
+          command: taskCommandSchema.parse(command),
+          visibleAt,
+          outputSize,
+        };
+        if (command.state === 'running') active.push(row);
+        else recent.push(row);
+      }
+    }
+    recent.sort((a, b) => (b.command.exitedAt ?? 0) - (a.command.exitedAt ?? 0));
+    return [...active, ...recent.slice(0, 10)];
+  }
   controlCommand(input: CommandControl): {
     command: CommandRecord;
     actions: ('stop' | 'background' | 'retain')[];
@@ -1329,7 +1381,7 @@ export class Conversations {
     const { chatId, turnId, id, action, offset = 0 } = input;
     const job = this.jobs.get(chatId);
     const active = job?.turn.id === turnId ? job : undefined;
-    const chat = active?.chat ?? this.store.history(chatId)?.chat;
+    const chat = active?.chat ?? this.store.findChat(chatId);
     const turn = active?.turn ?? this.store.findTurn(turnId);
     const command = turn?.commands?.find((c) => c.id === id);
     if (
@@ -1340,15 +1392,8 @@ export class Conversations {
       command.projectId !== chat.projectId
     )
       throw new ChatError(404, '未找到该会话的受管命令');
-    const project = this.store.findProject(command.projectId);
-    if (
-      !project ||
-      !matchesProjectBinding(project, turn.bindingVersion) ||
-      !workspacePermissions(chat.permission ?? project.defaultPermission).read
-    )
+    if (!matchesProjectBinding(this.commandProject(chat), turn.bindingVersion))
       throw new ChatError(403, '项目授权或绑定已失效');
-    if (!this.access) throw new ChatError(403, '项目访问已停用');
-    this.access(project).files.checkAvailable();
     const actions: ('stop' | 'background' | 'retain')[] = [];
 
     if (command.state === 'running' && command.stopRequestedAt === undefined) {

@@ -12,6 +12,7 @@ export {
   type QuotaDecision,
   type QuotaLine,
   resolveLimit,
+  taskPanelDelayMs,
 } from '@chordwork/contracts';
 export * from './chat.js';
 export * from './questions.js';
@@ -27,7 +28,9 @@ import {
   parseServiceHealth,
   type RecoveryPreview,
   type ServiceHealth,
+  type TaskSummaryRecord,
   type Turn,
+  taskVisibleAt,
 } from '@chordwork/contracts';
 
 export {
@@ -152,7 +155,7 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
   };
 }
 
-export function previewUrl(command: CommandRecord) {
+export function previewUrl(command: TaskSummaryRecord['command']) {
   if (
     command.purpose === 'preview' &&
     command.state === 'running' &&
@@ -164,21 +167,12 @@ export function previewUrl(command: CommandRecord) {
     return command.preview?.url;
 }
 
-export function commandPurpose(command: CommandRecord) {
+export function commandPurpose(command: TaskSummaryRecord['command']) {
   if (!command.purpose) return '';
   return { task: '工作任务', temporary: '临时验证', preview: '用户预览' }[command.purpose];
 }
-export const taskPanelDelayMs = 60000;
 export function showInTaskPanel(command: CommandRecord, now = Date.now()) {
-  if (!command.managed || command.startedAt === undefined) return false;
-  if (command.retained || command.purpose === 'preview') return true;
-  if (command.purpose === 'temporary') return false;
-  return (
-    !!command.userRequest ||
-    (command.exitedAt ?? (command.state === 'running' ? now : (command.at ?? command.startedAt))) -
-      command.startedAt >=
-      taskPanelDelayMs
-  );
+  return taskVisibleAt(command) <= now;
 }
 export function commandTimeout(command: CommandRecord) {
   const labels = {
@@ -195,7 +189,7 @@ export function commandTimeout(command: CommandRecord) {
     : `${limit} · 提出命令时任务剩余 ${Math.ceil(command.taskRemainingMs / 1000)} 秒${command.timeout === undefined ? '' : '，先到者生效'}`;
 }
 
-export function commandExit(command: CommandRecord) {
+export function commandExit(command: TaskSummaryRecord['command']) {
   if (command.state === 'running' && command.stopRequestedAt !== undefined) return ' · 正在停止';
   if (command.exitCode !== undefined) return ` · 退出码 ${command.exitCode}`;
   if (

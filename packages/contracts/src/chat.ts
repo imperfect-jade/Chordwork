@@ -529,6 +529,51 @@ export const turnSchema = z.object({
     })
     .optional(),
 });
+export const taskQuerySchema = z.discriminatedUnion('scope', [
+  z.strictObject({ scope: z.literal('chat'), chatId: id }),
+  z.strictObject({ scope: z.literal('project'), projectId: id }),
+  z.strictObject({ scope: z.literal('all') }),
+]);
+export type TaskQuery = z.infer<typeof taskQuerySchema>;
+export const taskCommandSchema = commandSchema.pick({
+  id: true,
+  command: true,
+  state: true,
+  at: true,
+  managed: true,
+  startedAt: true,
+  backgroundAt: true,
+  exitedAt: true,
+  dispatchedAt: true,
+  stopRequestedAt: true,
+  exitCode: true,
+  purpose: true,
+  retained: true,
+  preview: true,
+  execution: true,
+  approval: true,
+});
+export const taskListSchema = z.array(
+  z.object({
+    turn: turnSchema.pick({ id: true, chatId: true, status: true }),
+    chatTitle: z.string(),
+    projectName: z.string(),
+    command: taskCommandSchema,
+    visibleAt: count,
+    outputSize: count,
+  }),
+);
+export type TaskSummaryRecord = z.infer<typeof taskListSchema>[number];
+export const taskPanelDelayMs = 60000;
+export function taskVisibleAt(command: Omit<CommandRecord, 'output'>) {
+  if (!command.managed || command.startedAt === undefined) return Infinity;
+  if (command.retained || command.purpose === 'preview') return 0;
+  if (command.purpose === 'temporary') return Infinity;
+  if (command.userRequest) return 0;
+  const at = command.startedAt + taskPanelDelayMs;
+  if (command.state === 'running') return at;
+  return (command.exitedAt ?? command.at ?? command.startedAt) >= at ? 0 : Infinity;
+}
 export const historySchema = z.object({ chat: chatSchema, turns: z.array(turnSchema) });
 export const indexSchema = z.object({
   limits: limitBook.optional(),

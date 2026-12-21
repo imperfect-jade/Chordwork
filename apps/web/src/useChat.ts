@@ -23,6 +23,7 @@ export function explain(error: unknown) {
 }
 
 export function useChat(client: ChatClient, onExpired: () => void) {
+  const [taskEvents] = useState(() => new EventTarget());
   const [id, select] = useState(sessionStorage.getItem('conversation') ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
   const [draftProject, setDraftProject] = useState(sessionStorage.getItem('draftProject') ?? '');
@@ -172,6 +173,8 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       try {
         for await (const event of client.events(signal)) {
           if (signal.aborted) return;
+          if (event.type !== 'turn' || event.turn.commands?.length)
+            taskEvents.dispatchEvent(new Event('change'));
           if (event.type === 'edit-undone' || event.type === 'files-recovered') {
             if (event.chatId === id) {
               const snapshot = await client.history(id);
@@ -288,7 +291,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
       abort.abort();
       clearTimeout(retry);
     };
-  }, [client, id, draftProject, onExpired, refresh]);
+  }, [client, id, draftProject, onExpired, refresh, taskEvents]);
 
   function choose(next: string, scope = '') {
     if (sending || setting) return;
@@ -464,6 +467,7 @@ export function useChat(client: ChatClient, onExpired: () => void) {
   );
   return {
     id,
+    taskEvents,
     choose,
     projects,
     project,

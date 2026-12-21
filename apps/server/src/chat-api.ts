@@ -65,6 +65,7 @@ import {
   sendSchema,
   serviceActionSchema,
   shellChangeSchema,
+  taskQuerySchema,
   transferSchema,
   webSettingSchema,
 } from '@chordwork/contracts';
@@ -637,6 +638,8 @@ export class ChatApi {
         this.engine.takeOverReview(parse(reviewTakeoverSchema, data));
         return reply(res, { ok: true });
       }
+      if (path === '/v1/commands/list')
+        return reply(res, this.engine.listTasks(parse(taskQuerySchema, data)));
       if (path === '/v1/commands/control')
         return reply(res, this.engine.controlCommand(parse(commandControlSchema, data)));
       if (path === '/v1/commands/decision') {

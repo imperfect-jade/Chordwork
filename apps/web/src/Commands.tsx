@@ -11,6 +11,7 @@ import {
   previewUrl,
   runsOnHost,
   shellLabel,
+  type TaskSummaryRecord,
   type Turn,
   waitingForWrite,
 } from '@chordwork/client';
@@ -231,8 +232,8 @@ export function ProcessActions({
   command,
 }: {
   client: ChatClient;
-  turn: Turn;
-  command: CommandRecord;
+  turn: TaskSummaryRecord['turn'];
+  command: TaskSummaryRecord['command'];
   compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);

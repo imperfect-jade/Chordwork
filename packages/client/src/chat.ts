@@ -54,6 +54,8 @@ import {
   type ShellChange,
   searchResultSchema,
   servicesSchema,
+  type TaskQuery,
+  taskListSchema,
   textFileSchema,
   tokenSchema,
   turnSchema,
@@ -105,6 +107,8 @@ export type {
   ServiceCheck,
   ServiceView,
   ShellChange,
+  TaskQuery,
+  TaskSummaryRecord,
   TextFile,
   ToolTrace,
   Turn,
@@ -441,6 +445,9 @@ export class ChatClient {
 
   async takeOverReview(data: Omit<CommandDecision, 'allow'>) {
     await this.request('commands/takeover', data);
+  }
+  async listTasks(query: TaskQuery, signal?: AbortSignal) {
+    return taskListSchema.parse(await (await this.request('commands/list', query, signal)).json());
   }
   async controlCommand(input: CommandControl) {
     return commandSnapshotSchema.parse(

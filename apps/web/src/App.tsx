@@ -4,6 +4,7 @@ import {
   fullWarning,
   inFileHistory,
   type RecoveryTarget,
+  type TaskQuery,
 } from '@chordwork/client';
 import {
   Activity,
@@ -121,7 +122,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
   const [settings, setSettings] = useState<'pick' | 'api' | 'plugins'>();
   const [query, search] = useState('');
   const [nav, setNav] = useState(() => window.innerWidth > 760);
-  const [tasks, setTasks] = useState(false);
+  const [tasks, setTasks] = useState<false | TaskQuery['scope']>(false);
   const [details, setDetails] = useState<boolean | SelectedChange | GitView>(false);
   const reviewFile = useCallback((turnId: string, path?: string) => {
     setTasks(false);
@@ -353,8 +354,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
             disabled={!inputReady}
           />
           {discussion && <span className="phase">需求讨论</span>}
-          {project && (
-            <div className="headerActions">
+          <div className="headerActions">
+            {project && (
               <button
                 type="button"
                 className="transfer"
@@ -366,16 +367,18 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
                 <ExternalLink />
                 <span>在 VS Code 中打开</span>
               </button>
-              <button
-                type="button"
-                className="icon"
-                title="后台任务"
-                aria-label="后台任务"
-                aria-expanded={tasks}
-                onClick={() => setTasks(!tasks)}
-              >
-                <Terminal />
-              </button>
+            )}
+            <button
+              type="button"
+              className="icon"
+              title="后台任务"
+              aria-label="后台任务"
+              aria-expanded={!!tasks}
+              onClick={() => setTasks(tasks ? false : 'chat')}
+            >
+              <Terminal />
+            </button>
+            {project && (
               <button
                 type="button"
                 title={details && !tasks ? '收起右侧栏' : '打开右侧栏'}
@@ -390,8 +393,8 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               >
                 <PanelRight />
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </header>
         {project && project.status !== 'ready' && (
           <div className="folderAlert">
@@ -583,7 +586,7 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
               </button>
             </div>
           )}
-          {project && <TaskSummary turns={c.turns} open={() => setTasks(true)} />}
+          {project && <TaskSummary turns={c.turns} open={() => setTasks('chat')} />}
           {c.running && (pendingCommand || c.running.fileApproval || c.running.webApproval) ? (
             <ApprovalCard
               key={c.running.webApproval?.id ?? c.running.fileApproval?.id ?? pendingCommand?.id}
@@ -890,12 +893,22 @@ function Workspace({ client, expire }: { client: ChatClient; expire: () => void 
           {c.id && <UsageStrip turns={c.turns} context={contextUsage} />}
         </div>
       </main>
-      {project && (details || tasks) && (
+      {((project && details) || tasks) && (
         <RightPanel nav={nav}>
           {tasks && (
-            <TaskPanel key={c.id} turns={c.turns} client={client} close={() => setTasks(false)} />
+            <TaskPanel
+              key={`${c.id}:${project?.id}`}
+              chatId={c.id}
+              projectId={project?.id}
+              scope={tasks === 'project' && !project ? 'chat' : tasks}
+              select={setTasks}
+              events={c.taskEvents}
+              client={client}
+              close={() => setTasks(false)}
+            />
           )}
-          {details &&
+          {project &&
+            details &&
             (!discussion ? (
               <Suspense
                 fallback={

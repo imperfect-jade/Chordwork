@@ -93,6 +93,7 @@ async function session(t, reply, selectShell) {
     waitMs = 15000,
     input = 'check fixture',
     conversation = chatId,
+    targetProject = projectId,
   ) {
     const id = crypto.randomUUID();
     let handled = false;
@@ -101,7 +102,7 @@ async function session(t, reply, selectShell) {
         await web.send({
           id,
           chatId: conversation,
-          projectId,
+          projectId: targetProject,
           version,
           permission,
           initialShell: version === 0 ? 'powershell' : undefined,
@@ -1179,6 +1180,11 @@ for (const mode of ['deny', 'finish', 'cancel']) {
       await count.click();
       panel = page.getByRole('complementary', { name: '后台任务' });
       await panel.getByText('npm.cmd --offline run dev', { exact: true }).waitFor();
+      const range = panel.getByLabel('任务范围');
+      await range.selectOption('all');
+      await panel.getByText(/review \/ /).waitFor();
+      await count.click();
+      assert.equal(await range.inputValue(), 'chat');
       assert.equal(await panel.locator('pre').count(), 0);
       await panel.getByRole('button', { name: '查看日志' }).click();
       await panel
@@ -1445,3 +1451,134 @@ for (const mode of ['success', 'failure', 'cancel', 'conflict']) {
     assert.equal(await (await fetch(url)).text(), nonce);
   });
 }
+
+test('B8b T389 T392 scope, metadata, revocation and stable command identities', {
+  skip: liveShell,
+}, async (t) => {
+  let launches = 0;
+  const { origin, root, cli, web, chatId, projectId, run } = await session(
+    t,
+    (_body, n) =>
+      n % 2 === 1
+        ? {
+            tool: 'powershell',
+            args: { command: 'echo same', purpose: 'preview', userRequest: 'preview' },
+          }
+        : { parts: ['done'] },
+    async (kind) => ({
+      kind,
+      backgroundCommands: true,
+      prepareCommand: () => ({
+        cwd: root,
+        shell: { kind, path: 'powershell.exe' },
+        async run({ onStarted, onData, signal }) {
+          launches++;
+          onStarted();
+          onData('private-log');
+          if (launches < 3) {
+            await once(signal, 'abort');
+            return { state: 'cancelled', exitCode: 1 };
+          }
+          return { state: 'exited', exitCode: 0 };
+        },
+      }),
+    }),
+  );
+  await cli.setPermission({ projectId, mode: 'read-only' });
+  const other = await cli.createProject({
+    id: crypto.randomUUID(),
+    root: join(root, 'other'),
+    name: 'another',
+    createFolder: true,
+    defaultPermission: 'read-only',
+  });
+  for (const [id, project] of [
+    [chatId, projectId],
+    [crypto.randomUUID(), projectId],
+    [crypto.randomUUID(), other.id],
+  ]) {
+    const turn = await run(
+      0,
+      'read-only',
+      undefined,
+      15000,
+      id === chatId ? 'preview primary' : 'preview please',
+      id,
+      project,
+    );
+    assert.equal(turn.status, 'completed');
+  }
+  const local = await web.listTasks({ scope: 'chat', chatId });
+  assert.equal(local.length, 1);
+  assert.equal((await cli.listTasks({ scope: 'project', projectId })).length, 2);
+  const all = await web.listTasks({ scope: 'all' });
+  assert.equal(new Set(all.map((row) => row.command.id)).size, 3);
+  assert.doesNotMatch(JSON.stringify(all), /private-log|"userRequest"|"cwd"|"output"/);
+  const target = all.find((row) => row.projectName === 'another');
+  const ref = { chatId: target.turn.chatId, turnId: target.turn.id, id: target.command.id };
+  assert.match(
+    (await cli.controlCommand({ ...ref, action: 'read' })).command.output,
+    /private-log/,
+  );
+  let panel;
+  if (process.env.CHORDWORK_BROWSER_CHANNEL) {
+    const { chromium } = createRequire(import.meta.url)('playwright');
+    const browser = await chromium.launch({ channel: process.env.CHORDWORK_BROWSER_CHANNEL });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(`${origin}/#pair=${await cli.pairingCode()}`);
+    const open = page.getByRole('button', { name: '后台任务', exact: true });
+    await open.click();
+    panel = page.getByRole('complementary', { name: '后台任务' });
+    const select = panel.getByLabel('任务范围');
+    assert.equal(await select.locator('option[value=project]').count(), 0);
+    await open.click();
+    await page.getByText('preview primary', { exact: true }).first().click();
+    await open.click();
+    await panel.locator('article').first().waitFor();
+    assert.equal(await panel.locator('article').count(), 1);
+    await select.selectOption('project');
+    await panel.locator('article').nth(1).waitFor();
+    assert.equal(await panel.locator('article').count(), 2);
+    await select.selectOption('all');
+    await panel.locator('article').nth(2).waitFor();
+    const otherRow = panel.locator('article').filter({ hasText: 'another' });
+    await otherRow.getByText('查看日志').click();
+    await otherRow.getByText('private-log').waitFor();
+  }
+  await cli.setPermission({ projectId: other.id, mode: 'none' });
+  if (panel) await panel.getByText('private-log').waitFor({ state: 'detached' });
+  assert.equal((await web.listTasks({ scope: 'all' })).length, 2);
+  for (const action of ['read', 'stop'])
+    await assert.rejects(web.controlCommand({ ...ref, action }));
+  const own = local[0];
+  const sibling = all.find((row) => row.projectName === 'review' && row.turn.chatId !== chatId);
+  const stop = {
+    action: 'stop',
+    chatId: sibling.turn.chatId,
+    turnId: sibling.turn.id,
+    id: sibling.command.id,
+  };
+  await assert.rejects(web.controlCommand({ ...stop, id: own.command.id }));
+  const events = cli.events(AbortSignal.timeout(5000));
+  await events.next();
+  await web.controlCommand(stop);
+  for await (const event of events) {
+    if (
+      event.type === 'command-updated' &&
+      event.id === stop.id &&
+      (await cli.controlCommand({ ...stop, action: 'read' })).command.state === 'cancelled'
+    )
+      break;
+  }
+  const remaining = (await cli.listTasks({ scope: 'all' })).filter(
+    (row) => row.command.state === 'running',
+  );
+  assert.deepEqual(
+    remaining.map((row) => row.command.id),
+    [own.command.id],
+  );
+  await cli.controlCommand({ action: 'stop', chatId, turnId: own.turn.id, id: own.command.id });
+  assert.equal(launches, 3);
+});

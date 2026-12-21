@@ -214,6 +214,26 @@ export class ChatStore implements ConversationStore, ProjectStore {
     const row = this.db.prepare('SELECT data FROM chats WHERE id=?').get(id);
     return row ? JSON.parse(String(row.data)) : undefined;
   }
+  *taskCandidates(chatId: string) {
+    const rows = this.db
+      .prepare(`SELECT t.id, json_extract(t.data,'$.status') status,
+    json_extract(t.data,'$.bindingVersion') binding,
+    length(json_extract(c.value,'$.output'))+json_extract(c.value,'$.outputStart') outputSize,
+    json_remove(c.value,'$.output','$.baseline','$.inputs','$.review','$.toolchain','$.tracking') AS summary
+    FROM turns t JOIN json_each(t.data,'$.commands') c
+    WHERE t.chat=? AND json_extract(c.value,'$.managed')=1 AND json_extract(c.value,'$.startedAt') IS NOT NULL`)
+      .iterate(chatId);
+    for (const row of rows)
+      yield {
+        turn: { id: String(row.id), chatId, status: row.status as Turn['status'] },
+        binding: row.binding === null ? undefined : Number(row.binding),
+        outputSize: Number(row.outputSize),
+        command: JSON.parse(String(row.summary)) as Omit<
+          NonNullable<Turn['commands']>[number],
+          'output'
+        >,
+      };
+  }
   history(id: string): History | undefined {
     const chat = this.findChat(id);
     if (!chat) return;
