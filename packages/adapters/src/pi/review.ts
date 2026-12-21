@@ -123,7 +123,7 @@ export function reviewTools(
     name: 'file_history',
     label: '查询文件历史',
     description:
-      'List recorded file changes and turn tracking in this chat, newest first, including undone records. Rows without a path report coverage only. Optional exact path or turn. Use diff for text patches. A capture field means no original patch: temporary copies expire at service restart, expired, oversized or sensitive originals are unavailable. No Git required.',
+      'List file-tool changes and turn coverage in this chat. Shell changes have no undo snapshots. Use Git for workspace status. Order: newest first, including undone records. Rows without a path report coverage only. Optional exact path or turn. Use diff for text patches. A capture field means no original patch: temporary copies expire at service restart, expired, oversized or sensitive originals are unavailable. No Git required.',
     parameters: Type.Object(
       {
         ...scope,

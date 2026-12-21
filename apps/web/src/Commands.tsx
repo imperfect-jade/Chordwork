@@ -50,7 +50,7 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
         {runsOnHost(c) ? (
           <b>
             宿主执行 · {c.cwd}
-            {c.outputDirectory && ` · 追踪 ${c.outputDirectory}`}
+            {c.outputDirectory && ` · 工作区 ${c.outputDirectory}`}
           </b>
         ) : c.outputDirectory ? (
           <b>可写目录 · {c.outputDirectory}</b>
@@ -58,7 +58,11 @@ function CommandDetail({ command: c }: { command: CommandRecord }) {
           <span>项目只读 · {c.cwd}</span>
         )}
       </div>
-      {warning && <p className="commandWarning">{warning}</p>}
+      {warning && (
+        <p className="commandWarning" style={{ whiteSpace: 'pre-wrap' }}>
+          {warning}
+        </p>
+      )}
       <pre dir="ltr" className="commandSource">
         {c.command}
       </pre>
@@ -302,12 +306,13 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
   const failed = records.filter((c) =>
     ['failed', 'timed-out', 'interrupted'].includes(c.state),
   ).length;
+  const paths = [...new Set(records.flatMap((c) => c.observation?.paths ?? []))];
   const partial = records.some(
     (c) =>
       c.outputDirectory &&
       c.state !== 'denied' &&
       c.state !== 'running' &&
-      c.tracking?.state !== 'tracked',
+      (!c.observation || c.observation.partial),
   );
   return (
     <>
@@ -329,6 +334,21 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
           </div>
         );
       })}
+      {paths.length > 0 && (
+        <details className="commandHistory">
+          <summary>
+            命令期间变化 · {paths.length} 个路径{partial && ' · 范围有限'}
+          </summary>
+          <p>可能包含外部编辑或随后已还原的变化。命令修改不纳入撤销。</p>
+          <ul>
+            {paths.map((path) => (
+              <li key={path}>
+                <code>{path}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <details className="commandHistory">
         <summary>
           {records.some((c) => c.state === 'reviewing') && '独立审查中 · '}命令记录 ·{' '}

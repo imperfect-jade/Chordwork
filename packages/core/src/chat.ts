@@ -1817,7 +1817,6 @@ export class Conversations {
           : [],
       );
       entry.state = 'running';
-      if (prepared.outputDirectory) entry.tracking = { state: 'unavailable', files: 0 };
       clearTimeout(job.idle);
       const result = await this.processes.execute(
         { chatId: job.chat.id, turnId: job.turn.id, id: entry.id },

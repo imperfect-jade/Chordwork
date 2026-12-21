@@ -149,7 +149,6 @@ export interface RecordedChange {
   path: string;
   change: 'created' | 'modified' | 'deleted';
   undone: boolean;
-  command?: boolean;
   recovery?: NonNullable<FileChange['applied']>['recovery'];
 }
 
@@ -157,7 +156,7 @@ export type RevertedChange = RecordedChange & { undone: true };
 
 export interface TurnTracking {
   turn: number;
-  tracking: NonNullable<CommandRecord['tracking']>['state'];
+  tracking: 'tracked' | 'partial' | 'unavailable';
   complete: boolean;
   recordedFiles: number;
   recordedDirectories?: number;
@@ -279,11 +278,7 @@ export interface DirectoryChange {
   before: string | null;
   after: string | null;
 }
-export interface CommandChanges {
-  directories?: DirectoryChange[];
-  partial: boolean;
-  files: { path: string; before: TextFile | null; after: TextFile | null }[];
-}
+export type CommandChanges = NonNullable<CommandRecord['observation']>;
 
 export interface PreparedCommand {
   artifact?: string | undefined;

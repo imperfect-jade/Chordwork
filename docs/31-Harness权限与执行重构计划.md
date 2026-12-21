@@ -104,3 +104,19 @@ Windows 宿主默认检查通过 348 项，按条件跳过 72 项。随后收紧
 ```powershell
 node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="H0 |H1 |T116–122|B9 ARM64 approved host" tests/harness.test.mjs tests/approval.test.mjs tests/workspace-review.test.mjs
 ```
+
+### H2 文件观察与撤销分离
+
+可写命令复用 [MXC Git 查询](../packages/adapters/src/sandbox/git.ts)和[状态解析](../packages/adapters/src/sandbox/git-output.ts)。在[命令运行前后](../packages/adapters/src/sandbox/changes.ts)比较状态、索引对象与脏文件指纹，同分支 HEAD 改变时附加提交之间的变化路径并提示部分覆盖。分支切换或 Git 不可用时提示无法核对。不会静默改用宿主 Git。非 Git 项目只比对有限文件元数据，跳过依赖子树和受限路径。
+
+- 每次 Git 采样限时 5 秒，最多 512 条状态，单个文件指纹上限 1 MiB，合计 8 MiB。非 Git 遍历最多 512 项。每条命令最多展示 128 个路径。超限提示范围有限或无法核对，观察失败不重放命令。
+- 为覆盖同一回合内先后执行的命令，按命令区间记录，Web 汇总去重。CLI 与 Web 命令明细读取同一份 `observation`。期间变化可能已还原或来自外部编辑。常驻宿主预览不建立跨回合快照，忽略文件和工作区外影响需另核对。
+- 删除 Shell 文本与目录快照、与文件工具历史合并的分支和混合撤销标记。文件工具仍核验原件和当前版本，保留读取失效与构建产物并发写入检查。只改命令观察字段，没有新增数据库迁移或历史格式转换。同步修正了沙箱不可用时仍将宿主申请入口描述成离线命令的提示。
+- 默认 `npm run check` 通过 345 项，跳过 74 项，失败 0 项。实机定向组 17 项通过，含真实 MXC 下的 PowerShell、Git Bash、Git 索引不变、执行期间提交以及后台产物核验。另通过 Edge 和 CLI 重启历史对照。新增非 Git 敏感路径、依赖树、指纹与路径上限、空目录测试。旧的 Shell 撤销测试已按现行需求重写。
+
+```powershell
+# 真实 MXC，设置 CHORDWORK_TEST_MXC=1
+node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="T143/T254|B6c |H2 |T212 " tests/sandbox-command.test.mjs tests/workspace-review.test.mjs tests/command-changes.test.mjs
+# 浏览器组使用 Playwright 的 NODE_PATH 和 CHORDWORK_BROWSER_CHANNEL=msedge
+node --env-file=scripts/runtime.env --test --test-name-pattern="B1 T409 browser" tests/approval.browser.mjs
+```

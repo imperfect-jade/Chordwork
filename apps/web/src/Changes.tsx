@@ -68,9 +68,9 @@ export function Totals({ stats }: { stats: Summary }) {
       {(stats.unknown > 0 || stats.incomplete) && (
         <span
           className="changeState"
-          title={stats.incomplete ? '命令变更可能未全部记录' : '仅统计有文本差异的文件'}
+          title={stats.incomplete ? '仅统计文件工具，命令变化见命令记录' : '仅统计有文本差异的文件'}
         >
-          {stats.incomplete ? '记录不完整' : `${stats.unknown} 个无行数`}
+          {stats.incomplete ? '不含命令' : `${stats.unknown} 个无行数`}
         </span>
       )}
     </>

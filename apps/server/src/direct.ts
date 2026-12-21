@@ -73,9 +73,11 @@ export async function openDirectSession(options: DirectOptions): Promise<AgentSe
         : []),
       ...(options.workspace?.command && options.workspace.shell
         ? [
-            options.workspace.approvalMode === 'full'
-              ? `Host ${options.workspace.shell} starts in the project with unrestricted file and network access. Commands run without approval. Respect user intent. Never use commands to evade dedicated file or Git confirmations. Only supported project changes can be tracked.`
-              : `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root. Commands run in an offline sandbox. Non-routine writable commands may require review or user approval. ${options.workspace.editable ? 'The project is writable except protected metadata.' : 'The project is read-only.'} ${options.workspace.sandboxRequired ? 'No host exceptions are permitted.' : 'If an operation requires leaving the sandbox, request sandbox_permissions=require_escalated with a specific justification for this command. Do not retry a denied action or use escalation to bypass file confirmations.'}`,
+            options.workspace.hostOnly
+              ? 'Sandbox unavailable. Only explicitly justified single host requests are available. Never retry a denied action.'
+              : options.workspace.approvalMode === 'full'
+                ? `Host ${options.workspace.shell} starts in the project with unrestricted file and network access. Commands run without approval. Respect user intent. Never use commands to evade dedicated file or Git confirmations. Shell changes are not undoable. Check Git status for project changes.`
+                : `${options.workspace.shell === 'bash' ? 'Git Bash' : 'PowerShell'} starts at the project root. Commands run in an offline sandbox. Non-routine writable commands may require review or user approval. ${options.workspace.editable ? 'The project is writable except protected metadata.' : 'The project is read-only.'} ${options.workspace.sandboxRequired ? 'No host exceptions are permitted.' : 'If an operation requires leaving the sandbox, request sandbox_permissions=require_escalated with a specific justification for this command. Do not retry a denied action or use escalation to bypass file confirmations.'}`,
           ]
         : []),
       'If a change is denied or verification fails, report that explicitly.',

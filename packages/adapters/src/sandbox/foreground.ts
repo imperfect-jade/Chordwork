@@ -18,10 +18,11 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { identityFilter } from '../identity.js';
 import { containsSecret } from '../sensitive.js';
-import { trackOutput } from '../storage/command-changes.js';
+import { observeArtifact } from '../storage/command-changes.js';
 import { ProjectFiles } from '../storage/files.js';
 import { localFolders } from '../storage/folders.js';
 import { contains } from '../storage/paths.js';
+import { observeChanges } from './changes.js';
 import { queryGit } from './git.js';
 import { editGitIndex } from './git-edit.js';
 import { prepareGitOperation } from './git-version.js';
@@ -192,16 +193,20 @@ export function prepareWindowsCommand(
         try {
           const mask = identityFilter(scope.cwd, scratch);
           const emit = (text: string) => onData(mask(text));
-          let tracker: ReturnType<typeof trackOutput> | undefined;
+          const finish =
+            onChanges && outputDirectory && !hostPreview
+              ? await observeChanges(files, artifact?.directory ?? '', signal)
+              : undefined;
+          let tracker: ReturnType<typeof observeArtifact> | undefined;
           try {
             function verify() {
+              signal.throwIfAborted();
               toolchain.verify();
               scope.verify();
               artifact?.verify();
               beforeStart?.();
               if (input.purpose === 'preview') endPreview = trackPreview(scope.cwd);
-              if (onChanges && outputDirectory && !hostPreview)
-                tracker = trackOutput(files, artifact?.directory ?? '', outputDirectory);
+              if (artifact) tracker = observeArtifact(artifact.directory, artifact.full);
             }
             let result: CommandResult;
             if (host) {
@@ -266,7 +271,7 @@ export function prepareWindowsCommand(
                 stderr: publish,
               });
             }
-            const changes = await tracker?.finish();
+            const changes = await finish?.();
             if (changes) onChanges?.(changes);
             if (artifact && input.artifact && result.state === 'exited' && result.exitCode === 0) {
               try {

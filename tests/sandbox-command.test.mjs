@@ -27,6 +27,7 @@ import { ChatClient } from '@chordwork/client';
 import { CommandProcesses } from '@chordwork/core';
 import { ChatApi } from '../apps/server/dist/chat-api.js';
 import { createLocalServer } from '../apps/server/dist/server.js';
+import { observeChanges } from '../packages/adapters/dist/sandbox/changes.js';
 import { windowsToolchain } from '../packages/adapters/dist/sandbox/toolchain.js';
 import { initGit } from './support/git.mjs';
 import { modelServer, setupModel } from './support/model.mjs';
@@ -76,7 +77,10 @@ test('T279 Git pointers protect file edits, shared metadata, snapshots and pendi
   assert.equal(config.readOnly, true);
   assert.throws(() => files.save('common/config', 'replacement', config.version), { status: 403 });
   assert.throws(() => files.save('admin/new-file', 'new', null), { status: 403 });
-  assert.equal(files.outputSnapshot('').directories.has('common'), false);
+  assert.equal(
+    [...files.outputMetadata('').keys()].some((p) => p.startsWith('common/')),
+    false,
+  );
   await assert.rejects(files.prepareDeletion('common/config'), { status: 403 });
   assert.throws(() => files.deletionTree('admin'), { status: 403 });
   writeFileSync(pointer, 'gitdir: common\n');
@@ -256,9 +260,7 @@ for (const bash of [true, false]) {
       if (existing) {
         const git = initGit(project);
         assert.equal(git('branch', '--show-current').trim(), 'main');
-        const snapshot = files.outputSnapshot('');
-        assert.equal(snapshot.directories.has('.git'), false);
-        assert.equal(snapshot.entries.has('.git/HEAD'), false);
+        assert.ok(![...files.outputMetadata('').keys()].some((p) => p.startsWith('.git/')));
       }
       const head = join(gitDir, 'HEAD');
       const before = existing ? readFileSync(head) : undefined;
@@ -795,39 +797,18 @@ exit 7`
     assert.equal(readFileSync(source, 'utf8').trim(), 'changed');
     assert.equal(readFileSync(outside, 'utf8'), 'outside-content');
     const { turn } = approved;
-    assert.deepEqual(turn.changes.map((c) => c.path).sort(), [
-      'build/edit.txt',
-      'build/remove.txt',
-      'build/result.txt',
-      'source.txt',
-    ]);
-    assert.equal(approved.entry.tracking.state, 'partial');
+    assert.deepEqual(turn.changes, []);
+    assert.equal(approved.entry.observation.source, 'metadata');
+    for (const path of ['build/edit.txt', 'build/remove.txt', 'build/result.txt', 'source.txt'])
+      assert.ok(approved.entry.observation.paths.includes(path));
     assert.equal(denied.turn.changes.length, 0);
     assert.doesNotMatch(
       JSON.stringify(mock.requests),
       /修改前|restore me|fixture-credential-content/,
     );
-    assert.match(await cli.diffFile(turn.id, 'build/edit.txt'), /修改前/);
-    const removed = await web.diffFile(turn.id, 'build/remove.txt');
-    assert.match(removed, /deleted file mode 100644[\s\S]*\+\+\+ \/dev\/null\n@@.*\n-restore me/);
-    assert.equal(removed, await cli.diffFile(turn.id, 'build/remove.txt'));
+    await assert.rejects(cli.diffFile(turn.id, 'build/edit.txt'), { status: 404 });
     await assert.rejects(web.diffFile(turn.id, 'build/private.txt'), { status: 404 });
-    const target = { chatId: turn.chatId, turnId: turn.id, mode: 'turn', bindingVersion: 0 };
-    const preview = await web.previewRecovery(target);
-    assert.ok(preview.warning);
-    assert.ok(preview.confirmation);
-    writeFileSync(join(output, 'remove.txt'), 'user replacement');
-    await assert.rejects(cli.applyRecovery(target, preview.confirmation), { status: 409 });
-    assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'user replacement');
-    assert.match(readFileSync(join(output, 'edit.txt'), 'utf8'), /修改后/);
-    rmSync(join(output, 'remove.txt'));
-    const fresh = await web.previewRecovery(target);
-    assert.equal((await cli.applyRecovery(target, fresh.confirmation)).state, 'completed');
-    assert.equal(readFileSync(join(output, 'edit.txt'), 'utf8'), oldText);
-    assert.equal(readFileSync(source, 'utf8'), 'original');
-    assert.equal(readFileSync(join(output, 'remove.txt'), 'utf8'), 'restore me');
-    assert.ok(!existsSync(artifact));
-    await assert.rejects(web.applyRecovery(target, fresh.confirmation), { status: 409 });
+    assert.ok(existsSync(artifact));
   });
 
 test('T155 Windows MXC reads and writes UTF-8 by default and honors explicit encoding', {
@@ -1358,4 +1339,35 @@ test('B6c scoped MXC keeps project read-only outside artifact directory', {
         writable: true,
       }),
     );
+});
+
+test('H2 real MXC Git observation preserves the index and excludes ignored paths', {
+  skip: !live,
+  timeout: 30000,
+}, async (t) => {
+  const { root, project, files } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = initGit(project);
+  writeFileSync(join(project, '.gitignore'), 'ignored\n');
+  writeFileSync(join(project, 'dirty'), 'base');
+  git('add', 'dirty', '.gitignore');
+  const index = readFileSync(join(project, '.git', 'index'));
+  writeFileSync(join(project, 'dirty'), 'first');
+  const finish = await observeChanges(files, '', AbortSignal.timeout(10000));
+  assert.ok(finish);
+  writeFileSync(join(project, 'dirty'), 'other');
+  writeFileSync(join(project, 'ignored'), 'ignored');
+  writeFileSync(join(project, 'new'), 'created');
+  const result = await finish();
+  assert.equal(result.source, 'git');
+  assert.deepEqual(result.paths.sort(), ['dirty', 'new']);
+  assert.deepEqual(readFileSync(join(project, '.git', 'index')), index);
+  git('commit', '-qm', 'base');
+  const checkCommit = await observeChanges(files, '', AbortSignal.timeout(10000));
+  writeFileSync(join(project, 'committed'), 'added');
+  git('add', 'committed');
+  git('commit', '-qm', 'update');
+  const committed = await checkCommit();
+  assert.ok(committed.paths.includes('committed'));
+  assert.equal(committed.partial, true);
 });

@@ -194,11 +194,11 @@ const commandSchema = z.object({
     .array(z.object({ name: z.enum(['node', 'npm.cmd', 'git']), path: z.string() }))
     .optional(),
   outputDirectory: z.string().optional(),
-  tracking: z
+  observation: z
     .object({
-      state: z.enum(['tracked', 'partial', 'unavailable']),
-      files: count,
-      directories: count.optional(),
+      source: z.enum(['git', 'metadata']),
+      paths: z.array(z.string().max(4096)).max(128),
+      partial: z.boolean(),
     })
     .optional(),
   state: z.enum([

@@ -158,12 +158,7 @@ export async function fileCommand(
       return output({ path: value, undone: true }, `已撤销 ${value}`);
     }
     const diff = await client.diffFile(turnId, value);
-    return output(
-      { change, diff },
-      change.applied.command
-        ? `${changeLabel(change)} · 包含命令执行期间的变化，请核对是否有外部编辑。\n${diff}`
-        : diff,
-    );
+    return output({ change, diff }, diff);
   }
   throw new Error(`不支持的文件操作或参数，请检查命令。\n${fileUsage}`);
 }
@@ -182,8 +177,7 @@ export function fileSummary(turn: Turn) {
         .join('  '),
     ) ?? []),
     ...(turn.changes?.map(
-      (c) =>
-        `${changeLabel(c)}${c.applied.command ? ' · 含命令期间变更' : ''}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`,
+      (c) => `${changeLabel(c)}  ${c.path} · 回合 ${turn.id} · 使用 files review 查看差异`,
     ) ?? []),
     ...(turn.recoveries?.map((recovery) =>
       [

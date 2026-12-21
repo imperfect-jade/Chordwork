@@ -97,7 +97,6 @@ export function Diff({
         </p>
       )}
       {change.applied.movedTo && <p>移至 · {change.applied.movedTo}</p>}
-      {change.applied.command && <p>包含命令执行期间的变化，可能有外部编辑。撤销前请核对差异。</p>}
       {error && (
         <div role="alert" className="error">
           {error}

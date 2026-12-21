@@ -16,7 +16,6 @@ export const fileChangeSchema = z.strictObject({
       .object({ added: z.int().nonnegative(), removed: z.int().nonnegative() })
       .nullable()
       .optional(),
-    command: z.boolean().optional(),
     directory: z.boolean().optional(),
     source: path.optional(),
     operation: z.enum(['move', 'copy']).optional(),

@@ -54,9 +54,9 @@ export function prepareReview(
         const missing = source.changes?.some(
           (c) => c.applied.capture && c.applied.capture !== 'temporary',
         );
-        const tracking = commands?.some((c) => !c.tracking || c.tracking.state === 'unavailable')
+        const tracking = commands?.some((c) => !c.observation)
           ? 'unavailable'
-          : missing || commands?.some((c) => c.tracking?.state === 'partial')
+          : missing || commands?.length
             ? 'partial'
             : 'tracked';
         const changes = source.changes ?? [];
@@ -84,7 +84,6 @@ export function prepareReview(
               ...(applied.source && { source: applied.source, operation: applied.operation }),
               ...(applied.movedTo && { movedTo: applied.movedTo }),
               ...(applied.opaque && { opaque: true }),
-              ...(applied.command && { command: true }),
               ...(applied.capture && { capture: applied.capture }),
               ...(applied.undone && { recovery: applied.recovery }),
             },
@@ -97,7 +96,7 @@ export function prepareReview(
             disk: () => project.readForDiff(path),
           };
         }
-        // A command can leave no recoverable text, even when its capture failed.
+        // A shell-only turn has no file-tool patch.
         if (
           !matched &&
           (sequence !== undefined ||
@@ -177,14 +176,9 @@ export function prepareFiles(
   const observed = new Map<string, Observation>();
   const pending = new Map<string, { version: string; length: number; pages: Page[] }>();
   const changes = new Map<string, FileChange>();
-  // Both writers preserve the first baseline and the final version for each
+  // File tools preserve the first baseline and the final version for each
   // path. SQLite stores the diff text. A null version records absence.
-  function merge(
-    path: string,
-    before: TextFile | null,
-    after: TextFile | null,
-    command: boolean,
-  ): FileEdit {
+  function merge(path: string, before: TextFile | null, after: TextFile | null): FileEdit {
     const prior = changes.get(path);
     const version = prior ? prior.version : (before?.version ?? null);
     const final = after?.version ?? null;
@@ -196,7 +190,6 @@ export function prepareFiles(
         applied: {
           turnId,
           version: final,
-          ...((command || prior?.applied.command) && { command: true }),
           ...(prior?.applied.capture && { capture: prior.applied.capture }),
           ...(prior?.applied.source && {
             source: prior.applied.source,
@@ -207,7 +200,7 @@ export function prepareFiles(
     return { path, before: before ? raw(before) : null, after: after ? raw(after) : '' };
   }
 
-  function directory({ path, before, after }: DirectoryChange, command: boolean) {
+  function directory({ path, before, after }: DirectoryChange) {
     const prior = changes.get(path);
     if (prior && (!prior.applied.directory || prior.applied.version !== before))
       throw new ChatError(409, '本轮目录已变化，请核对历史');
@@ -221,41 +214,18 @@ export function prepareFiles(
           turnId,
           version: after,
           directory: true,
-          ...((command || prior?.applied.command) && { command: true }),
         },
       });
     return { path, before: null, after: '' };
   }
 
   function recordCommand(entry: CommandRecord, batch: CommandChanges) {
-    const edits: FileEdit[] = [];
-    let partial = batch.partial;
-    for (const { path, before, after } of batch.files) {
+    entry.observation = batch;
+    for (const path of batch.paths) {
       pending.delete(path);
       observed.delete(path);
-      const prior = changes.get(path);
-      if (prior && prior.applied.version !== (before?.version ?? null)) {
-        partial = true;
-        continue;
-      }
-      edits.push(merge(path, before, after, true));
     }
-    const files = edits.length;
-    for (const dir of batch.directories ?? []) {
-      try {
-        edits.push(directory(dir, true));
-      } catch (error) {
-        if (!(error instanceof ChatError)) throw error;
-        partial = true;
-      }
-    }
-    const directories = edits.length - files;
-    entry.tracking = {
-      state: partial ? 'partial' : 'tracked',
-      files,
-      ...(directories && { directories }),
-    };
-    record([...changes.values()], edits);
+    // No shell bytes enter the undo journal. Other paths are version-checked on access.
   }
   function open(path: string, mode: 'read' | 'edit' | 'write'): WorkspaceFile {
     if (!editable && mode !== 'read') throw new ChatError(403, '目录只读');
@@ -331,7 +301,7 @@ export function prepareFiles(
           pages: [],
           knownText: mode === 'write' || !!seen?.knownText,
         });
-        const edit = merge(path, file ?? null, saved, false);
+        const edit = merge(path, file ?? null, saved);
         record([...changes.values()], [edit]);
         return 'applied';
       },
@@ -363,7 +333,7 @@ export function prepareFiles(
       signal.throwIfAborted();
       scope?.check([path]);
       project.ensureDirectory(path, (change) => {
-        const edit = directory(change, false);
+        const edit = directory(change);
         record([...changes.values()], [edit]);
       });
     };
@@ -397,7 +367,6 @@ export function prepareFiles(
         applied: {
           turnId,
           version,
-          ...(prior?.applied.command && { command: true }),
           ...(backup && backup !== 'text' && { capture: backup }),
           ...(version && after === null && { opaque: true }),
           ...metadata,
@@ -520,7 +489,7 @@ export function prepareFiles(
           }
           for (const dir of tree.directories.reverse()) {
             project.removeEmptyDirectory(dir.path, dir.version);
-            edits.push(directory({ path: dir.path, before: dir.version, after: null }, false));
+            edits.push(directory({ path: dir.path, before: dir.version, after: null }));
           }
         } catch (error) {
           if (edits.length)

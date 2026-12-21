@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -6,7 +7,12 @@ import { ChatStore, localFolders, ProjectFiles } from '@chordwork/adapters';
 import { summarizeChanges } from '@chordwork/client';
 import { Projects } from '@chordwork/core';
 import { FileRecoveryService } from '../apps/server/dist/file-recovery.js';
-import { trackOutput } from '../packages/adapters/dist/storage/command-changes.js';
+import {
+  compareSamples,
+  observeChanges,
+  sampleGit,
+} from '../packages/adapters/dist/sandbox/changes.js';
+import { observeArtifact } from '../packages/adapters/dist/storage/command-changes.js';
 import { prepareFiles } from '../packages/core/dist/files.js';
 import { projectTemp } from './support/project-temp.mjs';
 
@@ -58,16 +64,13 @@ function fixture(t) {
       (version, bytes) => store.capture(chat.id, version, bytes),
     );
     async function run(operation) {
-      const tracker = trackOutput(files, 'build', output);
-      try {
-        operation();
-        const entry = { outputDirectory: output, state: 'completed' };
-        turn.commands.push(entry);
-        recordCommand(entry, await tracker.finish());
-        return entry.tracking;
-      } finally {
-        tracker.close();
-      }
+      const finish = await observeChanges(files, 'build', AbortSignal.timeout(5000));
+      operation();
+      const entry = { outputDirectory: output, state: 'completed', startedAt: 1 };
+      turn.commands.push(entry);
+      recordCommand(entry, await finish());
+      store.save(chat, turn);
+      return entry.observation;
     }
     return {
       turn,
@@ -94,18 +97,25 @@ test('T212 per-turn line totals follow original snapshots, undo and later disk c
   const { turn, output, store } = fixture(t);
   const item = turn();
   const file = join(output, 'old.txt');
-  const created = join(output, 'sub/old.txt');
+  const signal = AbortSignal.timeout(5000);
+  const write = async (path, before, after) => {
+    if (before) {
+      item.workspace.open(path, 'read').confirmRead(1, 10);
+      item.workspace.acceptReads();
+    }
+    assert.equal(
+      await item.workspace.open(path, 'write').replace({ before, after }, signal),
+      'applied',
+    );
+  };
   writeFileSync(file, 'first\r\nsecond\r\n');
-  await item.run(() => {
-    writeFileSync(file, 'middle');
-    mkdirSync(join(output, 'sub'));
-    writeFileSync(created, 'intermediate');
-    writeFileSync(join(output, 'empty'), '');
-  });
-  await item.run(() => {
-    writeFileSync(file, 'first\r\n+++ literal\r\n--- literal');
-    writeFileSync(created, 'one\ntwo\n');
-  });
+  await write('build/old.txt', 'first\nsecond\n', 'middle\n');
+  await item.workspace.mkdir('build/sub', signal);
+  await write('build/sub/old.txt', '', 'intermediate');
+  await write('build/empty', '', '');
+  await write('build/old.txt', 'middle\n', 'first\n+++ literal\n--- literal');
+  await write('build/sub/old.txt', 'intermediate', 'one\ntwo\n');
+  const created = join(output, 'sub/old.txt');
   const { changes, chatId, id } = item.turn;
   const expected = {
     files: 3,
@@ -135,14 +145,16 @@ test('T212 per-turn line totals follow original snapshots, undo and later disk c
     added: 2,
     removed: 0,
   });
-  saved.commands[0].tracking.state = 'partial';
+  saved.commands.push({ outputDirectory: output, state: 'completed', startedAt: 1 });
   assert.ok(summarizeChanges(saved).incomplete);
 });
 
 test('C6 T212 reading a turn with missing line counts preserves unknown statistics without rewriting history', async (t) => {
-  const { turn, output, store } = fixture(t);
+  const { turn, store } = fixture(t);
   const item = turn();
-  await item.run(() => writeFileSync(join(output, 'file'), 'content'));
+  await item.workspace
+    .open('build/file', 'write')
+    .replace({ before: '', after: 'content' }, AbortSignal.timeout(5000));
   const { id, chatId, changes } = item.turn;
   delete changes[0].applied.lines;
   store.save(store.findChat(chatId), item.turn);
@@ -153,7 +165,7 @@ test('C6 T212 reading a turn with missing line counts preserves unknown statisti
   assert.equal(summarizeChanges(loaded).unknown, 1);
 });
 
-test('C6 mixed Pi and command writes undo once after restart and reject external changes', async (t) => {
+test('H2 shell edits never overwrite Pi undo evidence after restart', async (t) => {
   const { turn, output, store, restart } = fixture(t);
   const item = turn();
   const file = join(output, 'file');
@@ -170,18 +182,15 @@ test('C6 mixed Pi and command writes undo once after restart and reject external
   await item.run(() => writeFileSync(file, 'command'));
   const { id, chatId } = item.turn;
   const { applied } = store.findTurn(id).changes[0];
-  assert.equal(applied.command, true);
-  assert.deepEqual(store.edit(id, path), { before: 'original', after: 'command' });
+  assert.deepEqual(store.edit(id, path), { before: 'original', after: 'pi' });
+  assert.deepEqual(store.findTurn(id).commands[0].observation.paths, [path]);
   const recovery = restart();
   const undo = () => recovery.undo(chatId, id, path, applied.version, 0);
-  writeFileSync(file, 'external');
   assert.throws(undo, { status: 409 });
-  assert.equal(readFileSync(file, 'utf8'), 'external');
-  writeFileSync(file, 'command');
+  assert.equal(readFileSync(file, 'utf8'), 'command');
+  writeFileSync(file, 'pi');
   undo();
   assert.equal(readFileSync(file, 'utf8'), 'original');
-  assert.throws(undo, { status: 409 });
-  assert.deepEqual(readFileSync(sibling), bytes);
 });
 
 test('T203 binary backups expire at restart but deleted text remains recoverable', async (t) => {
@@ -218,210 +227,12 @@ test('T203 binary backups expire at restart but deleted text remains recoverable
   assert.equal(existsSync(binPath), false);
 });
 
-test('T205 command directory deltas restore nested text and empty directories after restart', async (t) => {
-  const { turn, output, restart } = fixture(t);
-  mkdirSync(join(output, 'old/empty'), { recursive: true });
-  writeFileSync(join(output, 'old/x'), 'original');
-  const item = turn();
-  const summary = await item.run(() => {
-    renameSync(join(output, 'old'), join(output, 'new'));
-  });
-  assert.deepEqual(summary, { state: 'tracked', files: 2, directories: 4 });
-  const service = restart();
-  const preview = service.preview(item.target);
-  assert.ok(preview.confirmation, JSON.stringify(preview.entries));
-  assert.equal(service.apply(item.target, preview.confirmation).state, 'completed');
-  assert.ok(existsSync(join(output, 'old/empty')));
-  assert.equal(readFileSync(join(output, 'old/x'), 'utf8'), 'original');
-  assert.ok(!existsSync(join(output, 'new')));
-});
-
-test('T269 a partial workspace snapshot never invents changes as the entry limit shifts', async (t) => {
-  const { files } = fixture(t);
-  const cwd = files.checkAvailable();
-  const deps = join(cwd, 'node_modules');
-  mkdirSync(deps);
-  for (let i = 0; i < 515; i++) writeFileSync(join(deps, String(i)), 'old');
-  writeFileSync(join(cwd, 'source'), 'before');
-  const tracker = trackOutput(files, '', cwd);
-  try {
-    writeFileSync(join(cwd, 'source'), 'after');
-    writeFileSync(join(cwd, 'new'), 'created');
-    const batch = await tracker.finish();
-    assert.equal(batch.partial, true);
-    assert.deepEqual(batch.files.map((f) => f.path).sort(), ['new', 'source']);
-  } finally {
-    tracker.close();
-  }
-});
-
-test('T195 records a new workspace directory only on first creation', async (t) => {
-  const { files } = fixture(t);
-  for (const expected of [true, false]) {
-    const cwd = files.checkAvailable();
-    const tracker = trackOutput(files, '', cwd);
-    if (expected) mkdirSync(join(cwd, '_out'));
-    try {
-      assert.deepEqual(await tracker.finish(), {
-        partial: false,
-        files: [],
-        ...(expected && {
-          directories: [{ path: '_out', before: null, after: files.directoryVersion('_out') }],
-        }),
-      });
-    } finally {
-      tracker.close();
-    }
-  }
-});
-
-test('T170 renamed, deleted, empty and ignored text survive restart and checkpoint restore', async (t) => {
-  const { turn, output, restart } = fixture(t);
-  const old = join(output, 'ignored.txt');
-  const renamed = join(output, 'renamed.txt');
-  const source = '\uFEFF原样保留\r\n';
-  writeFileSync(join(output, '.ignore'), 'ignored.txt');
-  writeFileSync(old, source);
-  writeFileSync(join(output, 'empty'), '');
-  const first = turn();
-  await first.run(() => {
-    renameSync(old, renamed);
-    rmSync(join(output, 'empty'));
-  });
-  const second = turn();
-  await second.run(() => writeFileSync(renamed, 'updated'));
-  const service = restart();
-  assert.equal(service.preview(first.target).confirmation, null);
-  const target = { ...first.target, mode: 'checkpoint' };
-  const preview = service.preview(target);
-  assert.deepEqual(
-    preview.entries.map((e) => e.action),
-    ['restore', 'restore', 'delete'],
-  );
-  assert.equal(service.apply(target, preview.confirmation).state, 'completed');
-  assert.equal(readFileSync(old, 'utf8'), source);
-  assert.equal(readFileSync(join(output, 'empty'), 'utf8'), '');
-  assert.ok(!existsSync(renamed));
-  assert.equal(readFileSync(join(output, '.ignore'), 'utf8'), 'ignored.txt');
-});
-
-test('C2 undo restores a deleted empty file and removes only the created empty file', async (t) => {
-  const { turn, output, restart } = fixture(t);
-  const old = join(output, '旧 file.txt');
-  const added = join(output, '新 file.txt');
-  writeFileSync(old, '');
-  const item = turn();
-  await item.run(() => {
-    rmSync(old);
-    writeFileSync(added, '');
-  });
-  const created = item.turn.changes.find((c) => c.path === 'build/新 file.txt');
-  const removed = item.turn.changes.find((c) => c.path === 'build/旧 file.txt');
-  assert.equal(created.version, null);
-  assert.equal(removed.applied.version, null);
-  assert.match(created.applied.version, /^[a-f0-9]{64}$/);
-  assert.equal(created.applied.version, removed.version);
-  const service = restart();
-  const { confirmation } = service.preview(item.target);
-  assert.ok(confirmation);
-  const result = service.apply(item.target, confirmation);
-  assert.equal(result.state, 'completed', JSON.stringify(result));
-  assert.equal(readFileSync(old).length, 0);
-  assert.equal(existsSync(added), false);
-});
-
-test('T171 command and Pi edits preserve the first baseline, invalidate reads and coalesce net zero', async (t) => {
-  const { turn, output, store } = fixture(t);
-  const item = turn();
-  const name = 'build/file';
-  const file = join(output, 'file');
-  writeFileSync(file, 'initial');
-  const { workspace } = item;
-  workspace.open(name, 'read').confirmRead(1, 1);
-  workspace.acceptReads();
-  await workspace
-    .open(name, 'write')
-    .replace({ before: 'initial', after: 'pi' }, AbortSignal.timeout(3000));
-  await item.run(() => writeFileSync(file, 'command'));
-  assert.throws(() => workspace.open(name, 'edit'), { status: 403 });
-  assert.deepEqual(store.edit(item.turn.id, name), { before: 'initial', after: 'command' });
-  assert.equal(item.turn.changes[0].applied.command, true);
-  await item.run(() => rmSync(file));
-  assert.equal(item.turn.changes[0].applied.version, null);
-  await workspace
-    .open(name, 'write')
-    .replace({ before: '', after: 'initial' }, AbortSignal.timeout(3000));
-  assert.deepEqual(item.turn.changes, []);
-  assert.equal(store.edit(item.turn.id, name), undefined);
-});
-
-test('T172 skipped, sensitive and concurrently saved files do not enter command history', async (t) => {
-  const { turn, output, files, db, store } = fixture(t);
-  const item = turn();
-  const secret = 'API_KEY=fixture-sensitive-content';
-  writeFileSync(join(output, 'old'), secret);
-  const summary = await item.run(() => {
-    files.save('build/manual', 'user edit', null);
-    writeFileSync(join(output, 'old'), 'safe');
-    writeFileSync(join(output, 'new'), secret);
-    writeFileSync(join(output, 'binary'), Buffer.from([0, 1]));
-    writeFileSync(join(output, 'large'), 'x'.repeat(1024 * 1024 + 1));
-    writeFileSync(join(output, 'mixed'), 'a\r\nb\n');
-    writeFileSync(join(output, 'ok'), 'tracked');
-  });
-  assert.deepEqual(summary, { state: 'partial', files: 1 });
-  assert.deepEqual(
-    item.turn.changes.map((c) => c.path),
-    ['build/ok'],
-  );
-  for (const name of ['manual', 'old', 'new', 'binary', 'large', 'mixed'])
-    assert.equal(store.edit(item.turn.id, `build/${name}`), undefined);
-  assert.ok(!readFileSync(db).includes(Buffer.from(secret)));
-});
-
-test('T173 replacing the output root or exceeding the walk limit cannot imply deletions', async (t) => {
-  const { files, output } = fixture(t);
-  writeFileSync(join(output, 'old'), 'original');
-  const tracker = trackOutput(files, 'build', output);
-  try {
-    renameSync(output, `${output}-old`);
-    mkdirSync(output);
-    assert.equal(await tracker.finish(), undefined);
-  } finally {
-    tracker.close();
-  }
-  writeFileSync(join(output, 'original'), 'keep');
-  const growing = trackOutput(files, 'build', output);
-  try {
-    rmSync(join(output, 'original'));
-    for (let i = 0; i < 513; i++) writeFileSync(join(output, String(i)), '');
-    assert.equal(await growing.finish(), undefined);
-  } finally {
-    growing.close();
-  }
-  const oversized = trackOutput(files, 'build', output);
-  try {
-    assert.equal(await oversized.finish(), undefined);
-  } finally {
-    oversized.close();
-  }
-});
-
-test('T176 output snapshots bound the total bytes and never treat skipped paths as absent', (t) => {
-  const { files, output } = fixture(t);
-  const text = Buffer.alloc(1024 * 1024, 65);
-  for (let i = 0; i < 9; i++) writeFileSync(join(output, String(i)), text);
-  const { entries } = files.outputSnapshot('build');
-  assert.equal(entries.size, 9);
-  assert.equal([...entries.values()].filter((item) => item === null).length, 1);
-});
-
 test('T174 undo of a deletion requires an explicit absent version and an unused path', async (t) => {
   const { turn, output, restart } = fixture(t);
   const deleted = join(output, 'deleted');
   writeFileSync(deleted, 'original');
   const item = turn();
-  assert.deepEqual(await item.run(() => rmSync(deleted)), { state: 'tracked', files: 1 });
+  await item.workspace.remove('build/deleted', AbortSignal.timeout(5000));
   const service = restart();
   const undo = (version) =>
     service.undo(item.target.chatId, item.target.turnId, 'build/deleted', version, 0);
@@ -435,28 +246,141 @@ test('T174 undo of a deletion requires an explicit absent version and an unused 
   assert.throws(() => undo(null), { status: 409 });
 });
 
-test('T175 replacing a nested output directory or overlapping command scopes prevents attribution', async (t) => {
+test('H2 metadata tracks paths without copying shell bytes or inventing undo records', async (t) => {
+  const { turn, output, store, restart } = fixture(t);
+  const item = turn();
+  const path = join(output, 'old');
+  writeFileSync(path, 'before');
+  item.workspace.open('build/old', 'read').confirmRead(1, 1);
+  item.workspace.acceptReads();
+  const tracking = await item.run(() => {
+    renameSync(path, join(output, 'new'));
+    writeFileSync(join(output, 'binary'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(output, 'other'), 'private-fixture-content');
+  });
+  assert.deepEqual(tracking.paths.sort(), [
+    'build/binary',
+    'build/new',
+    'build/old',
+    'build/other',
+  ]);
+  assert.equal(tracking.partial, true);
+  assert.throws(() => item.workspace.open('build/old', 'edit'), { status: 403 });
+  assert.deepEqual(item.turn.changes, []);
+  assert.doesNotMatch(JSON.stringify(store.findTurn(item.turn.id)), /private-fixture-content/);
+  const preview = restart().preview(item.target);
+  assert.equal(preview.confirmation, null);
+  assert.match(preview.warning, /Shell/);
+});
+
+test('H2 excessive metadata walk does not imply deletion', async (t) => {
   const { files, output } = fixture(t);
-  const nested = join(output, 'nested');
-  mkdirSync(nested);
-  writeFileSync(join(nested, 'old'), 'original');
-  const tracker = trackOutput(files, 'build', output);
+  const finish = await observeChanges(files, 'build', AbortSignal.timeout(5000));
+  for (let i = 0; i < 513; i++) writeFileSync(join(output, String(i)), '');
+  assert.equal(await finish(), undefined);
+});
+
+test('H2 artifact verification keeps concurrent write and nested scope checks', (t) => {
+  const { files, output } = fixture(t);
+  const outer = observeArtifact('build', output);
   try {
-    renameSync(nested, join(output, 'moved'));
-    mkdirSync(nested);
-    assert.equal(await tracker.finish(), undefined);
-  } finally {
-    tracker.close();
-  }
-  const outer = trackOutput(files, 'build', output);
-  const inner = trackOutput(files, 'build/nested', nested);
-  try {
-    writeFileSync(join(nested, 'shared'), 'unknown author');
-    assert.equal(await inner.finish(), undefined);
+    files.save('build/file', 'edit', null);
+    assert.ok(outer.touched('build/file'));
+    assert.equal(outer.touched('build/other'), false);
+    const inner = observeArtifact('build/sub', join(output, 'sub'));
+    assert.ok(outer.touched('build/other'));
+    assert.ok(inner.touched('build/sub/result'));
     inner.close();
-    assert.equal(await outer.finish(), undefined);
   } finally {
     outer.close();
-    inner.close();
   }
+});
+
+test('H2 Git distinguishes dirty edits, restaging, deletion, untracked and ignored files', async (t) => {
+  const { files, output } = fixture(t);
+  const cwd = join(output, '..');
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+  git('init', '-q');
+  const write = (name, text) => writeFileSync(join(output, name), text);
+  write('same', 'unchanged');
+  write('dirty', 'base');
+  write('index', 'original');
+  write('gone', 'delete');
+  write('.gitignore', 'hidden\n');
+  git('add', 'build');
+  write('index', 'staged');
+  git('add', 'build/index');
+  write('index', 'worktree');
+  write('dirty', 'first');
+  write('untracked', 'one');
+  const sample = () => sampleGit(files, async (args) => git(...args), AbortSignal.timeout(5000));
+  const before = await sample();
+  write('dirty', 'other');
+  write('index', 'second');
+  git('add', 'build/index');
+  write('index', 'worktree');
+  write('hidden', 'ignored');
+  write('untracked', 'two');
+  write('new', 'new');
+  rmSync(join(output, 'gone'));
+  const after = await sample();
+  const result = await compareSamples(files, before, after, '');
+  assert.deepEqual(result.paths.sort(), [
+    'build/dirty',
+    'build/gone',
+    'build/index',
+    'build/new',
+    'build/untracked',
+  ]);
+  assert.equal(result.partial, false);
+  assert.equal(
+    await compareSamples(files, before, { ...after, branch: 'different' }, ''),
+    undefined,
+  );
+  assert.ok((await compareSamples(files, before, { ...after, head: 'changed' }, '')).partial);
+});
+
+test('H2 T172 T269 metadata omits sensitive names and skips dependency trees', async (t) => {
+  const { files, output } = fixture(t);
+  const deps = join(output, 'node_modules');
+  mkdirSync(deps);
+  const finish = await observeChanges(files, 'build', AbortSignal.timeout(5000));
+  writeFileSync(join(output, 'API_KEY=private-fixture'), 'test');
+  writeFileSync(join(deps, 'library.js'), 'test');
+  writeFileSync(join(output, 'safe.txt'), 'test');
+  const result = await finish();
+  assert.deepEqual(result.paths, ['build/safe.txt']);
+  assert.equal(result.partial, true);
+});
+
+test('H2 T176 fingerprint and path limits report partial coverage', async (t) => {
+  const { files, output } = fixture(t);
+  const names = Array.from({ length: 9 }, (_, i) => `build/file-${i}`);
+  for (let i = 0; i < 9; i++) writeFileSync(join(output, `file-${i}`), Buffer.alloc(1024 * 1024));
+  const response = [
+    '# branch.oid (initial)',
+    '# branch.head main',
+    ...names.map((n) => `? ${n}`),
+    '',
+  ].join('\0');
+  const before = await sampleGit(files, async () => response, AbortSignal.timeout(5000));
+  assert.equal(before.partial, true);
+  const after = { ...before, entries: new Map(before.entries) };
+  for (let i = 0; i < 150; i++) after.entries.set(`build/new-${i}`, 'new');
+  const result = await compareSamples(files, before, after, 'build');
+  assert.equal(result.paths.length, 128);
+  assert.equal(result.partial, true);
+  assert.ok(result.paths.every((p) => p.startsWith('build/new-')));
+});
+
+test('H2 T195 T205 empty directories are outside shell observation and undo', async (t) => {
+  const { output, turn } = fixture(t);
+  const item = turn();
+  const result = await item.run(() => mkdirSync(join(output, 'empty')));
+  assert.deepEqual(result.paths, []);
+  assert.deepEqual(item.turn.changes, []);
 });

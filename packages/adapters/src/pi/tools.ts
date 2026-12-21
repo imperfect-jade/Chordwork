@@ -55,7 +55,6 @@ export function workspaceTools(
             ? 'deleted'
             : 'modified',
       ...(applied?.directory ? { directory: true } : applied && { lines: applied.lines ?? null }),
-      ...(applied?.command && { includesCommandOutput: true }),
     };
     const notice = applied
       ? 'Net change recorded in Chordwork file history for this turn.'

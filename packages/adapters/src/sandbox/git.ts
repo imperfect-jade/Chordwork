@@ -57,7 +57,7 @@ function page(root: string, result: Omit<GitResult, 'version'>, query: GitQuery,
   };
 }
 
-async function visible(files: ProjectFiles, path: string) {
+export async function visible(files: ProjectFiles, path: string) {
   if (unsupported(path)) return false;
   try {
     files.gitPath(path);
@@ -112,6 +112,20 @@ async function patch(
   return safeText(data.slice(split + 2));
 }
 
+export async function readStatus(run: RunGit, untracked: boolean, index?: Map<string, string>) {
+  return parseStatus(
+    await run([
+      'status',
+      '--porcelain=v2',
+      '--branch',
+      untracked ? '--untracked-files=all' : '--untracked-files=no',
+      '--ignore-submodules=dirty',
+      '-z',
+    ]),
+    index,
+  );
+}
+
 export async function inspectGit(
   files: ProjectFiles,
   query: GitQuery,
@@ -123,18 +137,7 @@ export async function inspectGit(
   const scope = query.action === 'diff' ? query.scope : query.action;
   const path = 'path' in query ? query.path : undefined;
   if (path && !(await visible(files, path))) throw new ChatError(403, '不允许查询该路径');
-  const status = parseStatus(
-    await run([
-      'status',
-      '--porcelain=v2',
-      '--branch',
-      scope === 'status' || scope === 'untracked'
-        ? '--untracked-files=all'
-        : '--untracked-files=no',
-      '--ignore-submodules=dirty',
-      '-z',
-    ]),
-  );
+  const status = await readStatus(run, scope === 'status' || scope === 'untracked');
   if (
     forIndex &&
     path &&

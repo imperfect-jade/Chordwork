@@ -164,10 +164,7 @@ export class FileRecoveryService {
       .flatMap((turn) => turn.commands ?? [])
       .filter((command) => command.outputDirectory && command.state !== 'denied');
     const warning = commands.length
-      ? '仅恢复已记录的文件。命令执行期间可能有外部修改，请先核对差异。' +
-        (commands.some((command) => command.tracking?.state !== 'tracked')
-          ? '部分输出未纳入撤销范围。'
-          : '')
+      ? '仅恢复文件工具记录的改动。Shell 和外部程序的修改不在撤销范围内。'
       : undefined;
     const groups = new Map<string, FileChange[]>();
     for (const turn of selected.reverse()) {

@@ -147,6 +147,9 @@ test('B1 T409 browser and terminal read the same interrupted and exited commands
             timeout: 12,
             timeoutSource: 'agent',
             exitCode: 7,
+            outputDirectory: root,
+            execution: 'workspace-write',
+            observation: { source: 'git', paths: ['src/edited.ts'], partial: false },
             exitedAt: 3,
           },
           { ...base, id: crypto.randomUUID(), state: 'running' },
@@ -186,17 +189,30 @@ test('B1 T409 browser and terminal read the same interrupted and exited commands
     .locator('summary')
     .filter({ hasText: /命令记录/ })
     .click();
+  const observed = page
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: '命令期间变化' }) });
+  await observed.locator('summary').click();
+  await observed.getByText('src/edited.ts').waitFor();
+  await observed.locator('summary').click();
+  assert.ok(printed.includes('src/edited.ts'));
   for (const title of await page.locator('summary .commandTitle').all()) await title.click();
   for (const text of [
     'Agent 指定 12 秒',
     '未设进程时限',
     '退出码 7',
+    '命令修改不纳入撤销',
     '进程状态未知',
     '已省略较早的输出',
     'last lines',
   ]) {
     assert.ok(printed.includes(text), text);
-    await page.getByText(text).first().waitFor();
+    await page
+      .locator('.commandHistory')
+      .filter({ hasText: '命令记录' })
+      .getByText(text)
+      .first()
+      .waitFor();
   }
   assert.deepEqual(await cli.history(chatId), history);
 });

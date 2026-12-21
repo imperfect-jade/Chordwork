@@ -219,7 +219,7 @@ export class ChatStore implements ConversationStore, ProjectStore {
       .prepare(`SELECT t.id, json_extract(t.data,'$.status') status,
     json_extract(t.data,'$.bindingVersion') binding,
     length(json_extract(c.value,'$.output'))+json_extract(c.value,'$.outputStart') outputSize,
-    json_remove(c.value,'$.output','$.baseline','$.inputs','$.review','$.toolchain','$.tracking') AS summary
+    json_remove(c.value,'$.output','$.baseline','$.inputs','$.review','$.toolchain','$.observation') AS summary
     FROM turns t JOIN json_each(t.data,'$.commands') c
     WHERE t.chat=? AND json_extract(c.value,'$.managed')=1 AND json_extract(c.value,'$.startedAt') IS NOT NULL`)
       .iterate(chatId);

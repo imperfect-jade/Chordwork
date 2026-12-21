@@ -257,7 +257,7 @@ test('T194 Pi reports scoped tracking gaps even when a turn has no visible patch
   const output = (state) => ({
     outputDirectory: 'private-host-output',
     state: 'completed',
-    tracking: state && { state, files: 0 },
+    observation: state && { source: 'git', partial: state === 'partial', paths: [] },
   });
   const turn = (...commands) => ({ bindingVersion: 2, changes: [], commands });
   const previous = [
@@ -313,7 +313,7 @@ test('T194 Pi reports scoped tracking gaps even when a turn has no visible patch
       [7, 'partial', false, 1, 'shown.txt'],
       [6, 'unavailable', false, 0, undefined],
       [5, 'partial', false, 0, undefined],
-      [4, 'tracked', true, 0, undefined],
+      [4, 'partial', false, 0, undefined],
     ],
   );
   assert.match(page(3), /partial/);
@@ -327,7 +327,7 @@ test('T194 Pi reports scoped tracking gaps even when a turn has no visible patch
   assert.doesNotMatch(JSON.stringify(mock.requests), /private-host-output/);
 });
 
-test('T199 command deletion uses an absent baseline and reads only the bound historical path', async (t) => {
+test('T199 file tool deletion uses an absent baseline and reads only the bound historical path', async (t) => {
   const path = 'build/deleted.txt';
   const reads = [];
   const review = prepareReview(
@@ -341,12 +341,12 @@ test('T199 command deletion uses an absent baseline and reads only the bound his
     [
       {
         id: 'previous',
-        changes: [{ path, version: 'initial', applied: { version: null, command: true } }],
+        changes: [{ path, version: 'initial', applied: { version: null } }],
         commands: [
           {
             state: 'completed',
             outputDirectory: 'build',
-            tracking: { state: 'partial', files: 1 },
+            observation: { source: 'git', partial: true, paths: [path] },
           },
         ],
       },

@@ -339,10 +339,10 @@ export class ProjectFiles {
       closeSync(fd);
     }
   }
-  private snapshot(path: string, budget?: { remaining: number }) {
-    const data = this.readBytes(path, budget);
+  private snapshot(path: string) {
+    const data = this.readBytes(path);
     const file = decode(path, data.buffer);
-    if (!budget && this.metadata(path)) file.readOnly = true;
+    if (this.metadata(path)) file.readOnly = true;
     return { ...data, file };
   }
 
@@ -779,61 +779,48 @@ export class ProjectFiles {
   }
 
   // Only called after approval. Do not infer deletion from an incomplete walk.
-  // Null marks a known but unsupported file, never an absent one.
-  outputSnapshot(output: string) {
+  // Only dirty Git paths need a content comparison. No bytes enter history.
+  dirtyVersion(path: string, budget: { remaining: number }) {
+    return digest(this.readBytes(path, budget).buffer);
+  }
+
+  // Non-repositories have no index. Bound the walk and read metadata only.
+  outputMetadata(output: string) {
     const metadata = this.gitDirectories();
-    const directories = new Map<string, string>();
-    const entries = new Map<string, TextFile | null>();
+    const entries = new Map<string, string>();
     const pending = [output];
-    const incomplete = new Set<string>();
-    const budget = { remaining: 8 * maxBytes };
     let remaining = 512;
     while (pending.length) {
       const path = pending.pop() as string;
       const directory = this.locate(path, 'directory');
-      directories.set(path, this.directoryVersion(path));
       const dir = opendirSync(directory);
       try {
         for (let item = dir.readSync(); item; item = dir.readSync()) {
-          if (--remaining < 0) {
-            if (output) return;
-            incomplete.add(path);
-            for (const rest of pending) incomplete.add(rest);
-            pending.length = 0;
-            break;
-          }
+          if (--remaining < 0) return;
           const name = path ? `${path}/${item.name}` : item.name;
           if (
-            !output &&
-            (this.metadata(name, metadata) ||
-              this.protectedPath(join(directory, item.name)) ||
-              item.name.startsWith(temporaryPrefix))
+            this.metadata(name, metadata) ||
+            this.protectedPath(join(directory, item.name)) ||
+            item.name.startsWith(temporaryPrefix) ||
+            item.isSymbolicLink()
           )
             continue;
-          if (item.isDirectory() && !item.isSymbolicLink()) {
-            if (!output && item.name === 'node_modules') pending.unshift(name);
-            else pending.push(name);
-            continue;
-          }
-          let text: TextFile | null = null;
-          if (item.isFile() && name.length <= 4096) {
+          if (item.isDirectory()) {
+            if (item.name !== 'node_modules') pending.push(name);
+          } else if (item.isFile()) {
             try {
-              const { file } = this.snapshot(name, budget);
-              if (file.eol !== 'mixed' && !file.readOnly) text = file;
+              const stat = lstatSync(this.locate(name, 'file'), { bigint: true });
+              entries.set(name, [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/'));
             } catch (error) {
-              if (!(error instanceof ChatError) || error.status >= 500) throw error;
+              if (!(error instanceof ChatError) || ![400, 403].includes(error.status)) throw error;
             }
           }
-          entries.set(name, text);
         }
       } finally {
         dir.closeSync();
       }
     }
-    for (const [path, expected] of directories) {
-      if (this.directoryVersion(path) !== expected) return;
-    }
-    return { directories, entries, incomplete };
+    return entries;
   }
 
   searchTarget(path: string, allowFile: boolean): SearchTarget {

@@ -10,7 +10,7 @@ function fields(data: string) {
 }
 
 // Only split the fixed prefix. Names can start with spaces and rename records have two paths.
-export function parseStatus(data: string) {
+export function parseStatus(data: string, index?: Map<string, string>) {
   const rows = fields(data);
   const entries: GitEntry[] = [];
   let head: string | null | undefined;
@@ -33,6 +33,7 @@ export function parseStatus(data: string) {
       const status = pieces[1];
       const from = kind === '2' ? rows[++i] : undefined;
       if (!path || status?.length !== 2 || (kind === '2' && !from)) malformed();
+      index?.set(path, pieces.slice(6, kind === 'u' ? 10 : 8).join(' '));
       entries.push({
         path,
         status,

@@ -209,7 +209,7 @@ export function shellLabel(command: CommandRecord) {
 }
 export const approvalNames = { ask: '询问我', review: '帮我批准', full: '完全访问' };
 export const fullWarning =
-  '完全访问允许宿主命令直接联网、读写、覆盖或删除当前账户可访问的文件，项目外修改可能无法撤销。仅对可信项目开启。';
+  '完全访问允许宿主命令直接联网、读写、覆盖或删除当前账户可访问的文件，命令修改不纳入撤销。仅对可信项目开启。';
 export function runsOnHost(command: CommandRecord) {
   return command.execution === 'escalated' || command.approval === 'full';
 }
@@ -271,26 +271,36 @@ export function commandFileStatus(command: CommandRecord) {
   if (command.artifact && command.state === 'waiting')
     return `后台构建将获得整个输出子目录的写入权限，可覆盖或删除其中的文件。预期产物为 ${command.artifact.path}。本轮停止时清理进程。`;
   if (command.execution === 'escalated' && command.state === 'waiting')
-    return '仅此一次离开沙箱。该命令及子进程可读写、删除账户可访问的文件并联网。项目外修改无法撤销。';
+    return '仅此一次离开沙箱。该命令及子进程可读写、删除账户可访问的文件并联网。命令修改不纳入撤销。';
   if (command.state === 'reviewing') return '审查结果只对本次命令生效。';
   if (command.state === 'waiting')
-    return '可覆盖或删除目录内的已有文件。通过检查的文本变更将随会话保存在本机。敏感、二进制或超限内容等可能无法撤销。';
+    return '可覆盖或删除目录内的已有文件。命令修改不纳入撤销，结束后请核对工作区。';
   if (waitingForWrite(command)) return '等待重叠目录的写入结束，命令尚未启动。终止本轮可取消等待。';
-  if (command.state === 'running') return '正在跟踪命令变更，请避免同时编辑。';
+  if (command.state === 'running') return '命令运行中，结束后核对项目变化。';
   if (
     command.queuedAt !== undefined &&
     command.startedAt === undefined &&
     command.state !== 'interrupted'
   )
     return '等待结束，命令未启动。';
-  const tracking = command.tracking;
-  if (!tracking || tracking.state === 'unavailable')
-    return '没有可靠的命令文件记录，请手动核对工作区。';
-  const summary = `执行期间记录了 ${tracking.files} 个文件${tracking.directories ? `、${tracking.directories} 个目录` : ''}的变化。`;
+  const tracking = command.observation;
   const artifact = command.artifact
     ? `产物 ${command.artifact.path} · ${command.artifact.verifiedAt ? '交付时核验通过' : '未核验通过'}。`
     : '';
-  return artifact + (tracking.state === 'partial' ? `${summary}部分内容未纳入撤销范围。` : summary);
+  if (!tracking) return `${artifact}无法核对命令期间的文件变化，请检查工作区。命令修改不纳入撤销。`;
+  const label = tracking.source === 'git' ? 'Git' : '文件元数据';
+  const summary = tracking.paths.length
+    ? `期间观察到 ${tracking.paths.length} 个路径变化，可能包含外部编辑。`
+    : '未观察到路径变化。';
+  return (
+    artifact +
+    label +
+    ' · ' +
+    summary +
+    (tracking.partial ? '观察范围有限。' : '忽略文件未列出。') +
+    '命令修改不纳入撤销。' +
+    (tracking.paths.length ? `\n${tracking.paths.join('\n')}` : '')
+  );
 }
 
 export function recoveryLabel(entry: RecoveryPreview['entries'][number]) {
@@ -348,7 +358,7 @@ export function summarizeChanges(turn: Turn) {
       cmd.outputDirectory &&
       cmd.state !== 'waiting' &&
       cmd.state !== 'denied' &&
-      cmd.tracking?.state !== 'tracked',
+      cmd.startedAt !== undefined,
   );
   return { files, directories, added, removed, unknown, incomplete };
 }

@@ -76,7 +76,7 @@ settings 可分别修改 use、learn、instructions。override 带 chatId 和需
 
 对整轮撤销或历史恢复，先预览，再在同一条命令末尾加 `--confirm 预览确认码` 执行。脚本可重复使用 `--path 路径` 预览和确认指定文件。交互终端可用 `/undo-turn 回合ID` 或 `/restore 回合ID` 处理当前会话。历史消息和差异保留，可用 `/history` 查看恢复结果。
 
-命令结束后核对记录文件数和遗漏提示。工作区中已记录的文本变化使用相同的 `files review` 和撤销命令。先查看差异，确认没有混入编辑器等程序的修改。详见[命令变更追踪与撤销验收](../../docs/15-命令变更追踪与撤销验收.md)。
+命令结束后查看期间变化的路径和覆盖范围。Git 项目可通过 Git 核对工作区与暂存区。文件工具的差异与撤销仍使用 `files review` 等命令，Shell 修改不纳入撤销。参见[变更展示](../../docs/31-Harness权限与执行重构计划.md)。
 
 用 `history 对话ID` 查看操作与修改。详见[项目文件限制](../../docs/modules/files.md)。
 
