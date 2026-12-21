@@ -11,10 +11,22 @@ import { projectTemp } from './support/project-temp.mjs';
 const options = { signal: new AbortController().signal, onData() {} };
 const host = { sandbox_permissions: 'require_escalated', justification: '需要宿主工具链' };
 
-async function fixture(t, offline = true, sandboxRequired = false, access) {
+async function fixture(
+  t,
+  offline = true,
+  sandboxRequired = false,
+  access,
+  approvalMode = 'ask',
+  permission = 'workspace-write',
+) {
   const store = new ChatStore(':memory:');
   const projectId = crypto.randomUUID();
-  const project = { id: projectId, defaultPermission: 'workspace-write', sandboxRequired };
+  const project = {
+    id: projectId,
+    defaultPermission: permission,
+    defaultApproval: approvalMode,
+    sandboxRequired,
+  };
   store.findProject = () => project;
   const ready = Promise.withResolvers();
   const done = Promise.withResolvers();
@@ -41,19 +53,19 @@ async function fixture(t, offline = true, sandboxRequired = false, access) {
         if (access) return access.selectShell('powershell', _signal, outside);
         return {
           kind: 'bash',
-          backgroundCommands: !outside,
+          backgroundCommands: true,
           prepareCommand({ command }, execution) {
             events.push([command, execution]);
             return {
               cwd: '/fixture',
               shell: { kind: 'bash', path: '/bin/bash' },
-              host: execution === 'escalated',
-              outputDirectory: outside ? '/fixture' : undefined,
+              host: execution === 'escalated' || execution === 'full',
+              outputDirectory: execution !== 'read-only' ? '/fixture' : undefined,
               async run({ onStarted, signal, beforeStart }) {
                 beforeStart?.();
                 events.push('start');
                 onStarted();
-                if (command === 'preview') {
+                if (command === 'preview' || command === 'build') {
                   await new Promise((resolve) =>
                     signal.addEventListener('abort', resolve, { once: true }),
                   );
@@ -77,7 +89,8 @@ async function fixture(t, offline = true, sandboxRequired = false, access) {
       chatId: crypto.randomUUID(),
       projectId,
       input: 'preview',
-      permission: 'workspace-write',
+      permission,
+      approvalMode,
       modelKey: model.key,
       version: 0,
     },
@@ -161,17 +174,24 @@ for (const decision of ['allow', 'deny', 'revoke'])
     assert.equal(events.filter((e) => e === 'start').length, decision === 'allow' ? 1 : 0);
   });
 
-test('H0 finite host build is rejected before preparation or approval', async (t) => {
-  const { workspace, turn, events } = await fixture(t);
-  await assert.rejects(
-    workspace.command({ ...host, command: 'build', background: true }, options),
-    { status: 409, message: '当前权限不支持此后台执行方式' },
-  );
-  assert.deepEqual(events, ['sandbox']);
-  assert.equal(turn.commands?.length ?? 0, 0);
-});
+for (const offline of [true, false])
+  test(`H3 approved host background build starts once and cannot outlive cancellation · sandbox ${offline}`, async (t) => {
+    const { workspace, turn, events, engine } = await fixture(t, offline);
+    const run = workspace.command({ ...host, command: 'build', background: true }, options);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(turn.commands[0].state, 'waiting');
+    assert.ok(!events.includes('start'));
+    const ref = { chatId: turn.chatId, turnId: turn.id, id: turn.commands[0].id };
+    engine.decideCommand({ ...ref, allow: true });
+    assert.deepEqual(await run, { state: 'running', id: ref.id });
+    assert.equal(turn.commands[0].execution, 'escalated');
+    assert.equal(events.filter((v) => v === 'start').length, 1);
+    assert.throws(() => engine.controlCommand({ ...ref, action: 'retain' }), { status: 409 });
+    await engine.close();
+    assert.equal(turn.commands[0].state, 'cancelled');
+  });
 
-test('H0 active preview blocks an independent writable command before preparation', async (t) => {
+test('H3 active preview permits an independent writable command', async (t) => {
   const { workspace, turn, events, engine } = await fixture(t);
   await workspace.command(
     { command: 'preview', purpose: 'preview', userRequest: 'preview', background: true },
@@ -179,12 +199,16 @@ test('H0 active preview blocks an independent writable command before preparatio
   );
   try {
     assert.equal(turn.commands[0].state, 'running');
-    await assert.rejects(workspace.command({ command: 'npm test' }, options), {
-      status: 409,
-      message: /后台命令仍在运行/,
-    });
-    assert.deepEqual(events, ['sandbox', ['preview', 'read-only'], 'start']);
-    assert.equal(turn.commands.length, 1);
+    const result = await workspace.command({ command: 'npm test' }, options);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(events, [
+      'sandbox',
+      ['preview', 'read-only'],
+      'start',
+      ['npm test', 'workspace-write'],
+      'start',
+    ]);
+    assert.equal(turn.commands[0].state, 'running');
   } finally {
     engine.controlCommand({
       chatId: turn.chatId,
@@ -214,4 +238,69 @@ test('H0 Git porcelain alone misses a second edit to an already dirty staged pat
   const after = sample('other');
   assert.deepEqual(before.status, after.status);
   assert.notDeepEqual(before.diff, after.diff);
+});
+
+test('H3 read-only session cannot request a writable background sandbox', async (t) => {
+  const { workspace, events } = await fixture(t, true, false, undefined, 'ask', 'read-only');
+  await assert.rejects(
+    workspace.command({ command: 'npm test', background: true, workspaceWrite: true }, options),
+    { status: 403 },
+  );
+  assert.deepEqual(events, ['sandbox']);
+});
+
+test('H3 writable task does not grant authority to preview or combine with escalation', async (t) => {
+  const { workspace, events } = await fixture(t);
+  for (const extra of [
+    { purpose: 'preview', userRequest: 'preview' },
+    host,
+    { artifact: 'build/output' },
+    { purpose: 'temporary' },
+  ]) {
+    await assert.rejects(
+      workspace.command(
+        { command: 'npm test', workspaceWrite: true, background: true, ...extra },
+        options,
+      ),
+      { status: 403 },
+    );
+  }
+  assert.deepEqual(events, ['sandbox']);
+});
+
+test('H3 full access permits a quoted preview and finite host tasks without hidden sandbox work', async (t) => {
+  const { workspace, turn, engine, events } = await fixture(t, true, false, undefined, 'full');
+  await assert.rejects(workspace.command({ command: 'preview', purpose: 'preview' }, options), {
+    status: 400,
+  });
+  await workspace.command(
+    { command: 'preview', purpose: 'preview', userRequest: 'preview' },
+    options,
+  );
+  await workspace.command({ command: 'build', background: true }, options);
+  const [preview, build] = turn.commands;
+  assert.equal(preview.approval, 'full');
+  assert.ok(preview.retained);
+  assert.ok(build.backgroundAt);
+  assert.ok(!build.retained);
+  assert.deepEqual(events, ['host', ['preview', 'full'], 'start', ['build', 'full'], 'start']);
+  await engine.close();
+  assert.equal(build.state, 'cancelled');
+});
+
+test('H3 manually moving a writable command preserves the process and stop handle', async (t) => {
+  const { workspace, turn, engine, events } = await fixture(t);
+  const result = workspace.command({ command: 'build' }, options);
+  await new Promise((resolve) => setImmediate(resolve));
+  const ref = { chatId: turn.chatId, turnId: turn.id, id: turn.commands[0].id };
+  engine.decideCommand({ ...ref, allow: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(turn.commands[0].backgroundAt, undefined);
+  engine.controlCommand({ ...ref, action: 'background' });
+  assert.deepEqual(await result, { state: 'running', id: ref.id });
+  engine.controlCommand({ ...ref, action: 'background' });
+  assert.equal(events.filter((v) => v === 'start').length, 1);
+  engine.controlCommand({ ...ref, action: 'stop' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(turn.commands[0].state, 'cancelled');
 });

@@ -90,10 +90,16 @@ export function foregroundTool(
             'For finite tasks. List relevant project text files to recheck before writable execution or at background result delivery. inputs_changed or inputs_unverified cannot prove the current version passed. declared_inputs_match covers only listed files, not other dependencies.',
         }),
       ),
+      workspaceWrite: Type.Optional(
+        Type.Boolean({
+          description:
+            'Only for a finite background task needing the current writable sandbox workspace. Keep false for isolated tests. Incompatible with artifact, host execution and preview.',
+        }),
+      ),
       background: Type.Optional(
         Type.Boolean({
           description:
-            'Sandbox background project access is read-only except for an explicitly approved artifact directory. Use private TEMP/TMPDIR for disposable outputs; print report before exit. Return a running ID immediately. Only read-only foreground commands release after 10s. Continue independent work only. Do not poll, rerun or assume success.',
+            'Run once and return a running ID. Use for slow builds, including approved host commands. Sandbox background is read-only by default; use TEMP for disposable outputs. Continue independent work, then wait_commands for results. Foreground commands can release after 10s. Never poll, rerun or assume success.',
         }),
       ),
       timeout: Type.Optional(
@@ -110,7 +116,7 @@ export function foregroundTool(
     ...definition,
     executionMode: 'sequential',
     description: hostOnly
-      ? 'Sandbox unavailable. Only request a single host command with explicit justification. Never include credentials or bypass file confirmations.'
+      ? 'Sandbox unavailable. Each host command needs explicit justification. Only a user-requested preview may persist. Never include credentials or bypass file confirmations.'
       : mode === 'full'
         ? `Run ${shell} on the host with full file and network access. Never include credentials. Do not use commands to bypass file confirmations.`
         : (shell === 'bash'
@@ -135,6 +141,12 @@ export function foregroundTool(
           {
             command: parameters.properties.command,
             timeout: parameters.properties.timeout,
+            ...(backgroundCommands && {
+              background: parameters.properties.background,
+              purpose: parameters.properties.purpose,
+              inputs: parameters.properties.inputs,
+              userRequest: parameters.properties.userRequest,
+            }),
             sandbox_permissions: Type.Literal('require_escalated'),
             justification: Type.String({ minLength: 1, maxLength: 500 }),
           },
@@ -151,7 +163,9 @@ export function foregroundTool(
                 'purpose',
                 'userRequest',
                 'inputs',
-                ...(editable ? ['artifact' as const, 'requiresArtifact' as const] : []),
+                ...(editable && mode !== 'full'
+                  ? ['artifact' as const, 'requiresArtifact' as const, 'workspaceWrite' as const]
+                  : []),
               ],
               {
                 additionalProperties: false,
@@ -161,7 +175,7 @@ export function foregroundTool(
         : backgroundCommands
           ? editable
             ? parameters
-            : Type.Omit(parameters, ['artifact', 'requiresArtifact'], {
+            : Type.Omit(parameters, ['artifact', 'requiresArtifact', 'workspaceWrite'], {
                 additionalProperties: false,
               })
           : Type.Pick(parameters, ['command', 'timeout', 'sandbox_permissions', 'justification'], {

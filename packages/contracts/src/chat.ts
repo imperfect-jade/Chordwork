@@ -565,6 +565,16 @@ export const taskListSchema = z.array(
 );
 export type TaskSummaryRecord = z.infer<typeof taskListSchema>[number];
 export const taskPanelDelayMs = 60000;
+export function approvedHostPreview(
+  command: Pick<CommandRecord, 'execution' | 'approval' | 'purpose'>,
+) {
+  return (
+    command.purpose === 'preview' &&
+    ((command.execution === 'escalated' && command.approval === 'user') ||
+      (command.execution === 'full' && command.approval === 'full'))
+  );
+}
+
 export function taskVisibleAt(command: Omit<CommandRecord, 'output'>) {
   if (!command.managed || command.startedAt === undefined) return Infinity;
   if (command.retained || command.purpose === 'preview') return 0;

@@ -120,7 +120,7 @@ function commandSummary(command: CommandRecord, chatId: string, turnId: string) 
         ]
       : []),
     runsOnHost(command)
-      ? `宿主执行 · 追踪目录 ${command.outputDirectory ?? '无'} · ${commandTimeout(command)}`
+      ? `宿主执行 · 工作目录 ${command.outputDirectory ?? '无'} · ${commandTimeout(command)}`
       : `可写目录 ${command.outputDirectory ?? '项目只读'} · 禁用网络 · ${commandTimeout(command)}`,
     ...(command.outputDirectory && command.state !== 'denied' ? [commandFileStatus(command)] : []),
     ...(command.state === 'reviewing'

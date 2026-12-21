@@ -257,6 +257,7 @@ export interface CommandRequest {
   artifact?: string | undefined;
   inputs?: string[] | undefined;
   background?: boolean | undefined;
+  workspaceWrite?: boolean | undefined;
   command: string;
   sandbox_permissions?: 'use_default' | 'require_escalated' | undefined;
   justification?: string | undefined;

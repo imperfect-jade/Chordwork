@@ -52,7 +52,7 @@ Web 在额度菜单内按作用范围设置金额，CLI 例如 `spending global 
 
 ## 执行时长
 
-单 Agent 在 Web 额度菜单或 CLI `duration global 600`、`duration project <项目 ID> inherit`、`duration chat <会话 ID> unlimited` 单独设置，单位为秒。只影响新回合。服务端记录执行毫秒数，执行上限与 120 秒无活动超时分开判定。仅剩问题或人工审批等待时停止执行计时。若只读后台命令仍在运行，等待期间继续计时，并发区间只计一次，到达上限后取消当前会话并禁止新派发。界面展示最近一次事件记录的时长。
+单 Agent 在 Web 额度菜单或 CLI `duration global 600`、`duration project <项目 ID> inherit`、`duration chat <会话 ID> unlimited` 单独设置，单位为秒。只影响新回合。服务端记录执行毫秒数，执行上限与 120 秒无活动超时分开判定。仅剩问题或人工审批等待时停止执行计时。若未保留的后台命令仍在运行，等待期间继续计时，并发区间只计一次，到达上限后取消当前会话并禁止新派发。界面展示最近一次事件记录的时长。
 
 Web 的「单条命令时限」与 CLI `command-timeout project <项目 ID> 480` 共用 `commandSeconds`，按会话、项目、全局依次查找。未设置时不限。Web 填 0 或 CLI 使用 `unlimited` 可明确取消该层限制，项目和会话留空保存或使用 `inherit` 恢复跟随。与执行时长共用设置修订号，新回合读取一次。
 

@@ -1,4 +1,4 @@
-import type { CommandRecord } from '@chordwork/contracts';
+import { approvedHostPreview, type CommandRecord } from '@chordwork/contracts';
 
 export type CommandRef = { chatId: string; turnId: string; id: string };
 export type CommandEvent =
@@ -21,9 +21,7 @@ export function applyCommandEvent(command: CommandRecord, event: CommandEvent): 
   if (event.kind === 'ready') {
     if (
       command.state !== 'running' ||
-      command.purpose !== 'preview' ||
-      command.execution !== 'escalated' ||
-      command.approval !== 'user' ||
+      !approvedHostPreview(command) ||
       !command.retained ||
       command.stopReason ||
       command.preview ||

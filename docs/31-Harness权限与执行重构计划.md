@@ -120,3 +120,19 @@ node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-patt
 # 浏览器组使用 Playwright 的 NODE_PATH 和 CHORDWORK_BROWSER_CHANNEL=msedge
 node --env-file=scripts/runtime.env --test --test-name-pattern="B1 T409 browser" tests/approval.browser.mjs
 ```
+
+### H3 并发与生命周期
+
+已移除同一回合存在后台进程时拒绝所有可写或宿主命令的 409。复用 Pi Operations、MXC、现有命令记录和事件交付，无新增依赖。手动转后台和 10 秒自动交还控制权都不重新启动进程，也不重置执行时限。
+
+- 后台 MXC 默认只读项目。在具备写权限的会话中，有限任务可明确指定 `background: true, workspaceWrite: true`，沿用可写前台审批。已有 `artifact` 仍用于有独立输出目录并需要核验的场景。
+- 宿主有限任务支持直接后台运行、单次提权与完全访问。停止本轮清理未保留进程，不能把有限宿主任务转为跨回合常驻。用户预览仍要求原文，单次提权预览由本人批准。完全访问沿用用户明确授予的权限。核实预览地址后才提供可点击链接。
+- 预览不再独占整个工作区。普通有限写命令仍按根目录或专用产物目录协调，重叠范围排队并重验授权与输入。未知退出保护和分支切换确认保留。宿主程序的外部资源、端口、缓存和未声明的脚本副作用没有通用冲突识别，预览与测试共用同一输出时仍需核对。
+- Windows 默认检查 350 项通过、76 项按条件跳过。定向组 27 项通过，含模拟授权边界和真实进程。追加 Edge、分支切换、自动交还控制权、输入变化和前台命令回归 7 项通过。测试使用模拟模型服务、真实 Pi 及临时工程。Windows 进程、MXC 和 NDK 均为本机执行。MXC 内 NDK 不可用时退出 42，未认可旧产物。宿主 NDK 前后台均生成真实 ARM64 目标文件。
+
+实机组按 B9 设置 MXC、回环、NDK 和图形验证变量。第二组额外通过 NODE_PATH 提供 Playwright，设置 CHORDWORK_BROWSER_CHANNEL 为 msedge。
+
+```powershell
+node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="H3 |B9 ARM64|B9 T370|B9 T403|B6b T404 two|B6c T374|B7b T370|B4 T375|H1 failed sandbox|T116–122" tests/harness.test.mjs tests/workspace-review.test.mjs tests/approval.test.mjs
+node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="B7b T370.*finish|B6c T408|B4 T376|B6a writable|B9 T403|B1 T409 browser" tests/workspace-review.test.mjs tests/git-version.test.mjs tests/approval.browser.mjs
+```

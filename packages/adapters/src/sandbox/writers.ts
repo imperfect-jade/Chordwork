@@ -7,23 +7,20 @@ const writers = new Set<{
   root: string;
   done: EventTarget;
   unknown: boolean;
-  persistent: boolean;
+  preview: boolean;
 }>();
 
 export async function reserveWriter(
   root: string,
   signal: AbortSignal,
   onQueued?: () => void,
-  persistent = false,
+  preview = false,
 ) {
   signal.throwIfAborted();
-  const current = { root, done: new EventTarget(), unknown: false, persistent };
-  const conflicts = [...writers].filter((w) => overlaps(root, w.root));
-  if (conflicts.some((w) => w.persistent && !w.unknown))
-    throw new ChatError(
-      409,
-      '重叠目录存在已申请的宿主预览。请先核对命令记录并停止该预览，或取消当前操作。',
-    );
+  const current = { root, done: new EventTarget(), unknown: false, preview };
+  // A live preview watches its inputs. It does not own the whole tree.
+  // Still wait for earlier writes during startup and fail closed on unknown exit.
+  const conflicts = [...writers].filter((w) => overlaps(root, w.root) && (!w.preview || w.unknown));
   writers.add(current);
   const release = (unknown = false) => {
     if (unknown) current.unknown = true;

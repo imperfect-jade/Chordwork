@@ -19,6 +19,7 @@ export * from './questions.js';
 export * from './quota.js';
 
 import {
+  approvedHostPreview,
   type CommandRecord,
   type FileChange,
   type GitEdit,
@@ -157,11 +158,9 @@ export function fileApprovalDetail(file: NonNullable<Turn['fileApproval']>) {
 
 export function previewUrl(command: TaskSummaryRecord['command']) {
   if (
-    command.purpose === 'preview' &&
     command.state === 'running' &&
     command.stopRequestedAt === undefined &&
-    command.execution === 'escalated' &&
-    command.approval === 'user' &&
+    approvedHostPreview(command) &&
     command.retained
   )
     return command.preview?.url;
@@ -211,7 +210,7 @@ export const approvalNames = { ask: '询问我', review: '帮我批准', full: '
 export const fullWarning =
   '完全访问允许宿主命令直接联网、读写、覆盖或删除当前账户可访问的文件，命令修改不纳入撤销。仅对可信项目开启。';
 export function runsOnHost(command: CommandRecord) {
-  return command.execution === 'escalated' || command.approval === 'full';
+  return command.execution === 'escalated' || command.execution === 'full';
 }
 export function commandApproval(command: CommandRecord) {
   const review = command.review;
@@ -263,7 +262,7 @@ export function waitingForWrite(command: CommandRecord) {
 
 export function commandFileStatus(command: CommandRecord) {
   if (!command.outputDirectory || command.state === 'denied') return '';
-  if (command.execution === 'escalated' && command.purpose === 'preview') {
+  if (runsOnHost(command) && command.purpose === 'preview') {
     if (command.state === 'waiting')
       return '将以当前用户权限在沙箱外启动预览，能访问账户文件和网络。本轮完成或终止后仍会运行，请在命令记录中单独停止。服务产生的文件修改不纳入本轮撤销。';
     return '宿主预览的文件修改不纳入本轮撤销。';

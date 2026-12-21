@@ -1,4 +1,4 @@
-import type { CommandRecord } from '@chordwork/contracts';
+import { approvedHostPreview, type CommandRecord } from '@chordwork/contracts';
 import { applyCommandEvent, type CommandEvent, type CommandRef } from './command-events.js';
 import { ChatError } from './error.js';
 import type { CommandResult, PreparedCommand, RunningCommand } from './workspace.js';
@@ -67,20 +67,18 @@ export class CommandProcesses {
     const control = new AbortController();
     const ready = new AbortController();
     const canBackground = prepared.host
-      ? command.execution === 'escalated' &&
-        command.approval === 'user' &&
-        command.purpose === 'preview' &&
-        !!command.userRequest &&
-        options.direct &&
+      ? !!prepared.outputDirectory &&
         !prepared.artifact &&
-        !!prepared.outputDirectory
-      : prepared.artifact
-        ? command.execution === 'workspace-write' &&
-          !!prepared.outputDirectory &&
-          prepared.artifact === command.artifact?.path
-        : command.execution === 'read-only' && !prepared.outputDirectory;
-    if (prepared.host && options.direct && !canBackground)
-      throw new ChatError(403, '宿主后台预览需要本人批准');
+        (command.purpose === 'preview'
+          ? options.direct && !!command.userRequest && approvedHostPreview(command)
+          : (command.execution === 'escalated' &&
+              (command.approval === 'user' || command.approval === 'reviewer')) ||
+            (command.execution === 'full' && command.approval === 'full'))
+      : command.execution === 'workspace-write'
+        ? !!prepared.outputDirectory && prepared.artifact === command.artifact?.path
+        : command.execution === 'read-only' && !prepared.outputDirectory && !prepared.artifact;
+    if (options.direct && !canBackground)
+      throw new ChatError(403, '后台命令的执行环境或授权与请求不一致');
     const background = () => {
       if (
         !options.release ||

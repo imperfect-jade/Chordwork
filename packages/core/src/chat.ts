@@ -824,8 +824,7 @@ export class Conversations {
             workspace.sandboxRequired = job.sandboxRequired;
             workspace.approvalMode = effective;
             workspace.shell = selected.kind;
-            job.backgroundCommands = workspace.backgroundCommands =
-              !!selected.backgroundCommands && turn.approvalMode !== 'full';
+            job.backgroundCommands = workspace.backgroundCommands = !!selected.backgroundCommands;
             const versionOf = (path: string) => files.read(path).version;
             const artifactVersion = (path: string) => files.artifactVersion?.(path);
             if (job.backgroundCommands)
@@ -1220,7 +1219,7 @@ export class Conversations {
             preview:
               !current && c.preview
                 ? { state: 'recheck_required' }
-                : (c.preview ?? { state: c.execution === 'escalated' ? 'unverified' : 'offline' }),
+                : (c.preview ?? { state: c.execution === 'read-only' ? 'offline' : 'unverified' }),
           }),
         ...(c.artifact && {
           artifact: {
@@ -1279,7 +1278,7 @@ export class Conversations {
             if (items.length !== 1 || !target || target.c.purpose !== 'preview')
               throw new ChatError(400, '请选择一个预览服务等待就绪');
             const limit = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(20000)]);
-            if (target.c.execution === 'escalated')
+            if (target.c.execution !== 'read-only')
               await this.processes.waitForPreview(target.ref, limit);
             const recheck = !target.current && target.c.preview;
             const confirmed = recheck && (await this.processes.recheckPreview(target.ref, limit));
@@ -1701,6 +1700,16 @@ export class Conversations {
     const direct = !!request.background || purpose !== 'task';
     const artifact = request.artifact !== undefined;
     if (
+      request.workspaceWrite &&
+      (!request.background ||
+        purpose !== 'task' ||
+        artifact ||
+        escalate ||
+        job.turn.approvalMode === 'full' ||
+        job.turn.permission !== 'workspace-write')
+    )
+      throw new ChatError(403, '只有可写沙箱中的后台有限任务能申请工作区写入');
+    if (
       artifact &&
       (!request.artifact ||
         !request.background ||
@@ -1717,18 +1726,11 @@ export class Conversations {
         ? 'full'
         : escalate
           ? 'escalated'
-          : (!direct || artifact) && job.turn.permission === 'workspace-write'
+          : (!direct || artifact || request.workspaceWrite) &&
+              job.turn.permission === 'workspace-write'
             ? 'workspace-write'
             : 'read-only';
-    if (
-      !artifact &&
-      execution !== 'read-only' &&
-      job.turn.commands?.some((c) => c.backgroundAt !== undefined && c.state === 'running')
-    )
-      throw new ChatError(409, '后台命令仍在运行，当前无法并发执行宿主或全项目可写命令');
-    const hostPreview = execution === 'escalated' && purpose === 'preview';
-    const managed =
-      job.backgroundCommands && (execution === 'read-only' || artifact || hostPreview);
+    const managed = !!job.backgroundCommands;
     const userRequest = request.userRequest?.trim();
     if (
       (purpose === 'preview' || request.userRequest !== undefined) &&
@@ -1761,13 +1763,17 @@ export class Conversations {
       throw new ChatError(409, '命令执行环境与审批范围不一致');
     if (
       prepared.artifact !== request.artifact ||
-      (direct && !!prepared.outputDirectory !== (artifact || hostPreview)) ||
+      (direct && !!prepared.outputDirectory !== (execution !== 'read-only')) ||
       (artifact && prepared.outputDirectory === prepared.cwd)
     )
       throw new ChatError(409, '无法核实后台任务的独立输出目录');
     const entry: CommandRecord = {
       ...(managed &&
-        (!prepared.outputDirectory || direct) && { managed: true, purpose, userRequest }),
+        (execution === 'read-only' || prepared.outputDirectory) && {
+          managed: true,
+          purpose,
+          userRequest,
+        }),
       requiresArtifact: request.requiresArtifact,
       ...(request.artifact && { artifact: { path: request.artifact } }),
       projectId: job.chat.projectId,

@@ -284,6 +284,7 @@ export function ProcessActions({
             <span>{compact ? '已保留' : '本轮结束后继续运行'}</span>
           ) : (
             command.backgroundAt !== undefined &&
+            command.execution === 'read-only' &&
             turn.status === 'running' && (
               <button type="button" disabled={busy} onClick={() => void act('retain')}>
                 本轮结束后保留
@@ -326,7 +327,7 @@ export function CommandHistory({ client, turn }: { client: ChatClient; turn: Tur
               <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
                 打开本机预览 · {url}
               </a>
-            ) : c.execution === 'escalated' ? (
+            ) : runsOnHost(c) ? (
               '预览进程运行中 · 尚未确认访问地址'
             ) : (
               '离线预览 · 宿主浏览器不可达'

@@ -1110,7 +1110,12 @@ for (const mode of ['deny', 'only', 'finish', 'cancel']) {
         if (n === 4 && mode === 'finish')
           return {
             tool: 'powershell',
-            args: { command: 'Get-Content notes.md', background: true, inputs: ['notes.md'] },
+            args: {
+              command: 'npm.cmd test',
+              background: true,
+              workspaceWrite: true,
+              inputs: ['notes.md'],
+            },
           };
         if (n === 5 && mode === 'finish') {
           const ids = Array.from(
@@ -1126,7 +1131,14 @@ for (const mode of ['deny', 'only', 'finish', 'cancel']) {
     );
     writeFileSync(
       join(root, 'package.json'),
-      JSON.stringify({ name: 'fixture', scripts: { dev: 'node serve.cjs' } }),
+      JSON.stringify({
+        name: 'fixture',
+        scripts: { dev: 'node serve.cjs', test: 'node verify.cjs' },
+      }),
+    );
+    writeFileSync(
+      join(root, 'verify.cjs'),
+      "const fs=require('node:fs');fs.appendFileSync('tested.txt','1');console.log(fs.readFileSync('notes.md','utf8'));",
     );
     writeFileSync(
       join(root, 'serve.cjs'),
@@ -1186,8 +1198,10 @@ for (const mode of ['deny', 'only', 'finish', 'cancel']) {
     if (mode === 'finish') {
       assert.equal(await (await fetch(`${url}notes`)).text(), 'independent work');
       const check = turn.commands[1];
-      assert.equal(check?.execution, 'read-only');
-      assert.equal(check?.exitCode, 0);
+      assert.equal(check?.execution, 'workspace-write');
+      assert.equal(check?.exitCode, 0, JSON.stringify(check));
+      assert.equal(readFileSync(join(root, 'tested.txt'), 'utf8'), '1');
+      assert.ok(check.observation.paths.includes('tested.txt'));
       assert.match(check.output, /independent work/);
       writeFileSync(join(root, 'external.txt'), 'outside');
     }
@@ -1323,15 +1337,19 @@ test('B7b explicit host preview still requires user approval and a scoped quote'
   assert.equal(launched, 0);
 });
 
-test('B7b overlapping writers do not hang behind a persistent host preview', async () => {
+test('H3 active host preview allows writers without disabling writer exclusion', async () => {
   const root = join(process.cwd(), crypto.randomUUID());
   const signal = AbortSignal.timeout(2500);
   const release = await reserveWriter(root, signal, undefined, true);
   try {
-    await assert.rejects(reserveWriter(join(root, 'build'), signal), {
-      status: 409,
-      message: /宿主预览/,
+    const build = await reserveWriter(join(root, 'build'), signal);
+    let queued = false;
+    const next = reserveWriter(root, signal, () => {
+      queued = true;
     });
+    assert.equal(queued, true);
+    build();
+    (await next)();
     (await reserveWriter(`${root}-other`, signal))();
   } finally {
     release();
@@ -1638,45 +1656,64 @@ test('B8b T389 T392 scope, metadata, revocation and stable command identities', 
   assert.equal(launches, 3);
 });
 
-test('B9 ARM64 approved host Clang produces a real AArch64 object once', {
-  skip: !liveShell || !process.env.CHORDWORK_TEST_NDK_CLANG,
-  timeout: 50000,
-}, async (t) => {
-  const compiler = process.env.CHORDWORK_TEST_NDK_CLANG;
-  assert.match(compiler, /^[a-z]:\\[^'\r\n]+\\clang\.exe$/i);
-  const { root, run, cli, requests } = await session(t, (_, n) =>
-    n === 1
-      ? {
-          tool: 'powershell',
-          args: {
-            command: `Add-Content -Path starts.txt -Value start; & '${compiler}' --target=aarch64-linux-android24 -c sample.c -o sample.o; exit $LASTEXITCODE`,
-            sandbox_permissions: 'require_escalated',
-            justification: '使用指定的本机 NDK 将临时测试源码交叉编译为 ARM64 对象文件',
-          },
-        }
-      : { parts: ['done'] },
-  );
-  writeFileSync(join(root, 'sample.c'), 'int twice(int x){return 2*x;}');
-  writeFileSync(join(root, 'sample.o'), 'stale');
-  let approvals = 0;
-  const turn = await run(
-    0,
-    'workspace-write',
-    (d) => {
-      approvals++;
-      return cli.decideCommand(d);
-    },
-    40000,
-    '编译 ARM64 目标',
-  );
-  assert.equal(approvals, 1);
-  assert.equal(turn.commands[0].exitCode, 0, turn.commands[0].output);
-  assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8').trim(), 'start');
-  const object = readFileSync(join(root, 'sample.o'));
-  assert.equal(object.toString('hex', 0, 6), '7f454c460201');
-  assert.equal(object.readUInt16LE(18), 183);
-  assert.equal(requests.length, 2);
-});
+for (const background of [false, true])
+  test(background
+    ? 'H3 ARM64 host build overlaps Pi documentation and delivers once'
+    : 'B9 ARM64 approved host Clang produces a real AArch64 object once', {
+    skip: !liveShell || !process.env.CHORDWORK_TEST_NDK_CLANG,
+    timeout: 50000,
+  }, async (t) => {
+    const compiler = process.env.CHORDWORK_TEST_NDK_CLANG;
+    assert.match(compiler, /^[a-z]:\\[^'\r\n]+\\clang\.exe$/i);
+    const barrier = background
+      ? 'for ($i=0; $i -lt 200 -and !(Test-Path notes.md); $i++) {Start-Sleep -Milliseconds 50}; if (!(Test-Path notes.md)) {exit 91}; '
+      : '';
+    const { root, run, cli, requests } = await session(t, (body, n) => {
+      if (background && n === 2)
+        return { tool: 'write', args: { path: 'notes.md', content: 'parallel notes' } };
+      if (background && n === 3) {
+        const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+        if (id) return { tool: 'wait_commands', args: { ids: [id] } };
+      }
+      return n === 1
+        ? {
+            tool: 'powershell',
+            args: {
+              ...(background && { background: true, inputs: ['sample.c'] }),
+              command: `Add-Content -Path starts.txt -Value start; ${barrier}& '${compiler}' --target=aarch64-linux-android24 -c sample.c -o sample.o; exit $LASTEXITCODE`,
+              sandbox_permissions: 'require_escalated',
+              justification: '使用指定的本机 NDK 将临时测试源码交叉编译为 ARM64 对象文件',
+            },
+          }
+        : { parts: ['done'] };
+    });
+    writeFileSync(join(root, 'sample.c'), 'int twice(int x){return 2*x;}');
+    writeFileSync(join(root, 'sample.o'), 'stale');
+    let approvals = 0;
+    const turn = await run(
+      0,
+      'workspace-write',
+      (d) => {
+        approvals++;
+        return cli.decideCommand(d);
+      },
+      40000,
+      '编译 ARM64 目标',
+    );
+    assert.equal(approvals, 1);
+    assert.equal(turn.commands[0].exitCode, 0, turn.commands[0].output);
+    assert.equal(readFileSync(join(root, 'starts.txt'), 'utf8').trim(), 'start');
+    const object = readFileSync(join(root, 'sample.o'));
+    assert.equal(object.toString('hex', 0, 6), '7f454c460201');
+    assert.equal(object.readUInt16LE(18), 183);
+    if (background) {
+      assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'parallel notes');
+      assert.ok(turn.commands[0].backgroundAt);
+      assert.equal(turn.commands[0].delivery, 'delivered');
+      assert.match(JSON.stringify(requests.at(-1).body.messages), /declared_inputs_match/);
+    }
+    assert.equal(requests.length, background ? 4 : 2);
+  });
 
 test('B9 T403 read-only helper and Pi editing stay independent in a writable turn', {
   skip: !liveShell,
@@ -1711,9 +1748,11 @@ test('B9 T403 read-only helper and Pi editing stay independent in a writable tur
   assert.equal(last.exitCode, 0);
   assert.ok(last.startedAt < first.exitedAt);
   assert.match(last.output, /draft/);
-  t.diagnostic(
-    `foreground read dispatched=${turn.commands.length === 3}, broad conflict=${JSON.stringify(requests[3].body.messages).includes('当前无法并发')}`,
-  );
+  assert.equal(turn.commands.length, 3);
+  assert.equal(turn.commands[1].execution, 'workspace-write');
+  assert.equal(turn.commands[1].exitCode, 0);
+  assert.match(turn.commands[1].output, /draft/);
+  assert.doesNotMatch(JSON.stringify(requests[3].body.messages), /当前无法并发/);
 });
 
 test('B9 ARM64 scoped MXC reports compiler availability and never certifies stale output', {
@@ -1817,4 +1856,47 @@ test('B9 T370 hidden WinForms render is checked and the temporary helper stopped
   assert.ok(c.exitedAt);
   assert.equal(showInTaskPanel(c), false);
   assert.equal(requests.length, 3);
+});
+
+test('H3 cancelling the turn stops the approved host verification child process', {
+  skip: !liveShell,
+  timeout: 40000,
+}, async (t) => {
+  const { root, run, web, cli, chatId } = await session(t, (body, n) => {
+    if (n === 1)
+      return {
+        tool: 'powershell',
+        args: {
+          command: 'node verify.cjs',
+          purpose: 'temporary',
+          sandbox_permissions: 'require_escalated',
+          justification: '用宿主 Node 验证临时进程树的停止',
+        },
+      };
+    const id = JSON.stringify(body.messages).match(/Command ([a-f0-9-]+) is running/)?.[1];
+    if (n === 2 && id) return { tool: 'wait_commands', args: { ids: [id] } };
+    return { parts: ['done'] };
+  });
+  writeFileSync(
+    join(root, 'verify.cjs'),
+    "console.log('verification-ready',process.pid);setTimeout(()=>process.exit(1),25000)",
+  );
+  const stream = web.events(AbortSignal.timeout(30000));
+  await stream.next();
+  const result = run(0, 'workspace-write', (d) => cli.decideCommand(d), 35000);
+  let pid;
+  for await (const event of stream) {
+    if (event.turn?.status && event.turn.status !== 'running') break;
+    const c = event.turn?.commands?.[0];
+    const ready = c?.output.match(/verification-ready (\d+)/);
+    if (!ready || !c.backgroundAt) continue;
+    pid = Number(ready[1]);
+    assert.equal(showInTaskPanel(c), false);
+    await web.cancel(chatId, event.turn.id);
+    break;
+  }
+  const turn = await result;
+  assert.ok(pid, JSON.stringify(turn.commands));
+  assert.equal(turn.commands[0].state, 'cancelled');
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
