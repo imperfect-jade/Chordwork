@@ -61,7 +61,7 @@ export async function session(t, reply, selectShell) {
     targetProject = projectId,
   ) {
     const id = crypto.randomUUID();
-    let handled = false;
+    const handled = new Set();
     for await (const e of cli.events(AbortSignal.timeout(waitMs))) {
       if (e.type === 'ready')
         await web.send({
@@ -75,11 +75,11 @@ export async function session(t, reply, selectShell) {
           input,
         });
       if (e.type !== 'turn' || e.turn.id !== id) continue;
-      const command = e.turn.commands?.[0];
-      if (command?.state === 'waiting' && !handled) {
-        handled = true;
+      for (const command of e.turn.commands ?? []) {
+        if (command.state !== 'waiting' || handled.has(command.id)) continue;
+        handled.add(command.id);
         assert.ok(onWaiting);
-        await onWaiting({ chatId, turnId: id, id: command.id, allow: true });
+        await onWaiting({ chatId: conversation, turnId: id, id: command.id, allow: true });
       }
       if (e.turn.status !== 'running') return e.turn;
     }

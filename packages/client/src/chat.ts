@@ -416,7 +416,10 @@ export class ChatClient {
     return turnSchema.parse(await (await this.request('messages', input)).json());
   }
   async cancel(chatId: string, id: string) {
-    return turnSchema.parse(await (await this.request('cancel', { chatId, id })).json());
+    // The server confirms cancellation only after temporary processes exit.
+    return turnSchema.parse(
+      await (await this.request('cancel', { chatId, id }, AbortSignal.timeout(35000))).json(),
+    );
   }
   async recent(chatId: string, id: string, details = false) {
     return recentSchema.parse(await (await this.request('recent', { chatId, id, details })).json());

@@ -2,7 +2,7 @@
 
 [产品设计](02-产品设计.md) · [权限模块](modules/policy.md) · [后台任务验收](29-后台任务管理开发计划.md) · [并发调研](28-后台任务与工作区并发调研.md)
 
-本文承接 B9。产品方向已确认，以下实现方案待分阶段验证。当前运行行为仍以代码和已完成的验收记录为准。
+本文承接 B9。第 1 至 7 节保留设计和重构前的调查。当前实现与实测边界见第 8 节和 [H5 综合验收](#h5-综合验收)。
 
 ## 1. 已确认的边界
 
@@ -163,4 +163,28 @@ $env:CHORDWORK_TEST_BLENDER = 'D:\软件目录\blender.exe' # 替换为实际安
 $env:CHORDWORK_TEST_DOCKER = '1'
 $env:CHORDWORK_TEST_GH_READ = '1'
 node --env-file=scripts/runtime.env --test --test-concurrency=1 tests/host-tools.test.mjs
+```
+
+### H5 综合验收
+
+Windows 临时工程使用真实 Pi、本地服务、Web 与 CLI 客户端。模型回复和审批决定由脚本提供。Edge 实际操作了预览链接、面板、终止本轮和接管拒绝，ConPTY 驱动实际 CLI 停止预览。其余步骤通过同一服务的客户端验证。
+
+| 场景 | 实测结果 | 真实模型手测提示词 |
+| --- | --- | --- |
+| 只启动预览 | 宿主申请一次，npm 启动一次，链接进入模型上下文，回合结束后仍可访问。 | 请运行 npm run dev，确认能打开页面后只发给我访问链接，保留服务。 |
+| 预览并开发 | 预览期间 Pi 写入文件，页面读到新内容。可写 MXC 执行 npm 测试一次，产物进入文件观察。 | 请启动预览，把首页标题改成“联调验收”，运行 npm test 并验证修改，留着预览给我看。 |
+| 慢编译与文档 | 宿主构建等待文档落盘后才可继续，Pi 独立完成写入。NDK 输出 AArch64，结果仅交付一次。限定目录 MXC 无法使用该编译器，退出 42，未采信旧产物。 | 请用本机 Android NDK 把 sample.c 编译成 ARM64 对象文件。编译期间写 BUILD.md，结束后核对目标架构。 |
+| 临时图形验证 | 隐藏 WinForms 窗口绘制位图，校验像素，Agent 停止并确认退出。临时项不进入面板。未覆盖真实 GPU 渲染。 | 请运行示例图形程序，核对首帧背景色，验证结束就关闭程序。 |
+| 预览中停止本轮 | 暂停后同一预览仍可访问，可从 CLI 单独停止。 | 请启动预览供我访问，再运行耗时测试。预览不要关闭。 |
+| 测试中停止本轮 | 宿主验证子进程已退出。混合场景同时取消构建后处理和 MXC 辅助进程，保留已生成的 ARM64 文件与预览。 | 请运行耗时测试，完成后汇报结果。 |
+| 拒绝与隔离 | 拒绝宿主预览后零启动。浏览器接管拒绝后迟到的代审同意不生效。取消对已有服务的检查后，原服务仍可访问。 | 请启动本机预览并写一份启动说明。如果我拒绝启动，仍请完成说明。 |
+
+手测用自备可丢弃项目，先确认脚本、示例和工具链存在。停止场景等目标进程实际运行后点击输入框的终止按钮。拒绝场景选择询问审批并拒绝启动。记录真实模型是否主动说明提权理由、重复申请或轮询、错误等待以及是否报告实际结果。本轮没有指定可用于验收的模型连接，未调用个人账户。Linux、宿主崩溃后的进程树清理和真实远端发布未验收。
+
+**取消等待。** 并行运行两套验收时，已有服务检查的取消请求超过客户端通用 12 秒期限，另有一次 Pi 原生停止超过测试的 18 秒看门狗。单独串行复测两者通过。服务端等清理结束才返回，Web 和 CLI 现在只对取消本轮采用 35 秒期限，收到结果即返回。保留真实退出检查，不重试、不提前确认。模拟 15 秒等待的客户端回归在修改前失败、修改后通过。未改变 Pi 的进程树终止实现，重负载仍可能延迟退出。
+
+**复跑。** 默认组 `npm run check` 类型检查、构建及测试通过，352 项通过、83 项按环境跳过。保留已有 CSS 优先级警告和两条提示。Windows 专项组单独串行执行，39 项全部通过，无跳过。与默认组有重叠，结果不相加。按 H3 准备 MXC、NDK、回环、图形与 Edge 环境，另设 `CHORDWORK_TEST_PTY=1`。在仓库根目录执行以下命令。
+
+```powershell
+node --env-file=scripts/runtime.env --test --test-concurrency=1 --test-name-pattern="B7b T370|B9 |H3 ARM64|H3 cancelling|B6a writable|B6b T404 two|B6c |B1 T409 browser|T116–122|H1 failed sandbox|B7d T372 external|B4 T376|H2 real MXC Git|B6b T404 nested|H5 T393|T117 owner|B4 T375 T399|B7 T136" tests/workspace-review.test.mjs tests/git-version.test.mjs tests/approval.browser.mjs tests/preview.browser.mjs tests/approval.test.mjs tests/harness.test.mjs tests/sandbox-command.test.mjs
 ```

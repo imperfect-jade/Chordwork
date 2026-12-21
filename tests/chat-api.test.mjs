@@ -698,7 +698,15 @@ test('cancel from a second client preserves partial text and does not retry', as
     if (event.type === 'ready') await web.send(input);
     if (event.type === 'turn' && event.turn.answer) {
       assert.equal(event.turn.answer, '开头');
+      // Simulate Windows process cleanup outlasting the ordinary request deadline.
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const deadline = t.mock.method(AbortSignal, 'timeout', (ms) =>
+        ms <= 15000
+          ? AbortSignal.abort(new DOMException('cleanup pending', 'TimeoutError'))
+          : timeout(ms),
+      );
       const stopped = await cli.cancel(input.chatId, input.id);
+      deadline.mock.restore();
       assert.equal(stopped.status, 'cancelled');
       assert.equal(stopped.answer, '开头');
       break;

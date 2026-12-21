@@ -988,6 +988,19 @@ for (const scenario of ['new', 'replaced', 'old', 'failed', 'changed', 'denied']
   });
 }
 
+async function confirmPreviewStopped(cli, ref, url) {
+  for await (const event of cli.events(AbortSignal.timeout(22000))) {
+    if (event.type !== 'ready' && !(event.type === 'command-updated' && event.id === ref.id))
+      continue;
+    const { command } = await cli.controlCommand({ ...ref, action: 'read' });
+    if (command.state === 'running') continue;
+    assert.equal(command.state, 'cancelled');
+    await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
+    return;
+  }
+  assert.fail('missing preview exit');
+}
+
 for (const mode of ['deny', 'only', 'finish', 'cancel']) {
   test(`B7b T370 explicit host preview approval and cleanup: ${mode}`, {
     skip: !liveShell || process.env.CHORDWORK_TEST_LOOPBACK !== '1',
@@ -1150,20 +1163,10 @@ for (const mode of ['deny', 'only', 'finish', 'cancel']) {
       assert.equal(await panel.getByRole('link').getAttribute('href'), `${url}app/`);
     }
     const ref = { chatId, turnId: turn.id, id: command.id };
-    const events = cli.events(AbortSignal.timeout(22000));
-    await events.next();
     if (mode === 'cancel' && process.env.CHORDWORK_TEST_PTY === '1') await terminal(`${url}app/`);
     else if (panel) await panel.getByRole('button', { name: '停止命令' }).click();
     else await web.controlCommand({ ...ref, action: 'stop' });
-    for await (const event of events) {
-      if (
-        event.type === 'command-updated' &&
-        event.id === command.id &&
-        (await cli.controlCommand({ ...ref, action: 'read' })).command.state === 'cancelled'
-      )
-        break;
-    }
-    await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1500) }));
+    await confirmPreviewStopped(cli, ref, url);
     if (mode === 'finish' || mode === 'only') {
       assert.equal(command.preview?.url, `${url}app/`);
       assert.ok(JSON.stringify(requests.at(-1).body.messages).includes(`${url}app/`));
@@ -1806,4 +1809,122 @@ test('H3 cancelling the turn stops the approved host verification child process'
   assert.ok(pid, JSON.stringify(turn.commands));
   assert.equal(turn.commands[0].state, 'cancelled');
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('H5 T393 Web stop cancels the host build and MXC helper but CLI can still manage the preview', {
+  skip:
+    !liveShell ||
+    process.env.CHORDWORK_TEST_LOOPBACK !== '1' ||
+    !process.env.CHORDWORK_TEST_NDK_CLANG,
+  timeout: 55000,
+}, async (t) => {
+  const compiler = process.env.CHORDWORK_TEST_NDK_CLANG;
+  assert.match(compiler, /^[a-z]:\\[^'\r\n]+\\clang\.exe$/i);
+  const input = '请为我启动预览，同时交叉编译 ARM64 并运行临时验证';
+  const { root, run, web, cli, chatId, requests } = await session(t, (body, n) => {
+    const ids = Array.from(
+      JSON.stringify(body.messages).matchAll(/Command ([a-f0-9-]+) is running/g),
+      (m) => m[1],
+    );
+    if (n === 1)
+      return {
+        tool: 'powershell',
+        args: {
+          command: 'node preview.cjs',
+          purpose: 'preview',
+          userRequest: '请为我启动预览',
+          sandbox_permissions: 'require_escalated',
+          justification: '在本机回环地址提供预览',
+        },
+      };
+    if (n === 2) return { tool: 'wait_commands', args: { ids, mode: 'ready' } };
+    if (n === 3)
+      return {
+        tool: 'powershell',
+        args: {
+          command: `& '${compiler}' --target=aarch64-linux-android24 -c sample.c -o sample.o; if ($LASTEXITCODE) {exit $LASTEXITCODE}; node postbuild.cjs`,
+          background: true,
+          inputs: ['sample.c', 'postbuild.cjs'],
+          sandbox_permissions: 'require_escalated',
+          justification: '用本机 NDK 编译并执行构建后处理',
+        },
+      };
+    if (n === 4)
+      return {
+        tool: 'powershell',
+        args: {
+          command: 'Write-Output helper-ready; Start-Sleep -Seconds 35',
+          purpose: 'temporary',
+        },
+      };
+    if (n === 5) return { tool: 'wait_commands', args: { ids: ids.slice(1) } };
+    return { parts: ['done'] };
+  });
+  writeFileSync(
+    join(root, 'preview.cjs'),
+    `
+    const server=require('node:http').createServer((req,res)=>res.end('still running'));
+    server.listen(0,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:'+server.address().port+'/'));
+    setTimeout(()=>process.exit(1),45000);
+  `,
+  );
+  writeFileSync(join(root, 'sample.c'), 'int twice(int x){return 2*x;}');
+  writeFileSync(
+    join(root, 'postbuild.cjs'),
+    "console.log('build-ready',process.pid);setTimeout(()=>process.exit(1),35000)",
+  );
+  const approvals = [];
+  const stream = web.events(AbortSignal.timeout(40000));
+  await stream.next();
+  const result = run(
+    0,
+    'workspace-write',
+    (d) => {
+      approvals.push(d.id);
+      return cli.decideCommand(d);
+    },
+    45000,
+    input,
+  );
+  let pid, commands, turnId;
+  for await (const e of stream) {
+    if (e.type === 'turn') {
+      if (e.turn.status !== 'running') break;
+      commands = e.turn.commands;
+      turnId = e.turn.id;
+    } else if (e.type !== 'command-updated') continue;
+    if (!commands?.[2]?.backgroundAt) continue;
+    const [build, helper] = await Promise.all(
+      commands
+        .slice(1)
+        .map(
+          async ({ id }) =>
+            (await cli.controlCommand({ chatId, turnId, id, action: 'read' })).command,
+        ),
+    );
+    const match = build.output.match(/build-ready (\d+)/);
+    if (!match || !helper.output.includes('helper-ready')) continue;
+    pid = Number(match[1]);
+    await web.cancel(chatId, turnId);
+    break;
+  }
+  const turn = await result;
+  assert.ok(pid, JSON.stringify(turn.commands));
+  const [preview, build, helper] = turn.commands;
+  assert.deepEqual(approvals, [preview.id, build.id]);
+  assert.equal(turn.status, 'paused');
+  assert.equal(build.state, 'cancelled');
+  assert.equal(helper.state, 'cancelled');
+  assert.equal(helper.execution, 'read-only');
+  assert.equal(showInTaskPanel(helper), false);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  assert.equal(readFileSync(join(root, 'sample.o')).readUInt16LE(18), 183);
+  assert.equal(preview.retained, true);
+  assert.equal(preview.state, 'running');
+  const url = preview.preview.url;
+  assert.equal(await (await fetch(url)).text(), 'still running');
+  const ref = { chatId, turnId: turn.id, id: preview.id };
+  await cli.controlCommand({ ...ref, action: 'stop' });
+  await confirmPreviewStopped(cli, ref, url);
+  assert.ok(requests.length <= 5);
 });
